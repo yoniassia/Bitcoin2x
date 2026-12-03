@@ -369,6 +369,9 @@ def main():
     ap.add_argument("--drongo-classpath")
     ap.add_argument("--ckpool")
     a = ap.parse_args()
+    for k in ("bitcoind", "electrum", "bdk_example", "ckpool"):
+        if getattr(a, k):
+            setattr(a, k, os.path.abspath(getattr(a, k)))
     node = Node(a.bitcoind)
     results, failed = {}, False
     checks = [("reference", lambda: check_reference(node))]

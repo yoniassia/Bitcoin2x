@@ -1,0 +1,149 @@
+From b1e6f4ee307dcfe16755a394504b1abef1b48b7e Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 22:03:12 +0000
+Subject: [PATCH] Add networks.btcxtest (BIP 360 P2MR test network)
+
+Testnet prefixes with the tbtcx bech32 HRP. Witness v2 (P2MR) addresses
+already encode and decode through the future segwit version path; the new
+test covers it on btcxtest.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cjs/networks.cjs  | 19 ++++++++++++++++++-
+ src/cjs/networks.d.ts |  7 +++++++
+ src/esm/networks.js   | 17 +++++++++++++++++
+ test/btcxtest.spec.ts | 22 ++++++++++++++++++++++
+ ts_src/networks.ts    | 17 +++++++++++++++++
+ 5 files changed, 81 insertions(+), 1 deletion(-)
+ create mode 100644 test/btcxtest.spec.ts
+
+diff --git a/src/cjs/networks.cjs b/src/cjs/networks.cjs
+index 26aa44e..4da600e 100644
+--- a/src/cjs/networks.cjs
++++ b/src/cjs/networks.cjs
+@@ -1,6 +1,6 @@
+ 'use strict';
+ Object.defineProperty(exports, '__esModule', { value: true });
+-exports.testnet = exports.regtest = exports.bitcoin = void 0;
++exports.btcxtest = exports.testnet = exports.regtest = exports.bitcoin = void 0;
+ /**
+  * Represents the Bitcoin network configuration.
+  */
+@@ -67,3 +67,20 @@ exports.testnet = {
+   scriptHash: 0xc4,
+   wif: 0xef,
+ };
++/**
++ * Represents the btcxtest network configuration: the BTCX public test network
++ * for BIP 360 Pay-to-Merkle-Root (witness v2, `tbtcx1z...`) and post-quantum
++ * signatures. Testnet prefixes with its own bech32 HRP.
++ * See https://github.com/yoniassia/Bitcoin2x
++ */
++exports.btcxtest = {
++  messagePrefix: '\x18Bitcoin Signed Message:\n',
++  bech32: 'tbtcx',
++  bip32: {
++    public: 0x043587cf,
++    private: 0x04358394,
++  },
++  pubKeyHash: 0x6f,
++  scriptHash: 0xc4,
++  wif: 0xef,
++};
+diff --git a/src/cjs/networks.d.ts b/src/cjs/networks.d.ts
+index f35f4b7..7e362de 100644
+--- a/src/cjs/networks.d.ts
++++ b/src/cjs/networks.d.ts
+@@ -32,4 +32,11 @@ export declare const regtest: Network;
+  * Represents the testnet network configuration.
+  */
+ export declare const testnet: Network;
++/**
++ * Represents the btcxtest network configuration: the BTCX public test network
++ * for BIP 360 Pay-to-Merkle-Root (witness v2, `tbtcx1z...`) and post-quantum
++ * signatures. Testnet prefixes with its own bech32 HRP.
++ * See https://github.com/yoniassia/Bitcoin2x
++ */
++export declare const btcxtest: Network;
+ export {};
+diff --git a/src/esm/networks.js b/src/esm/networks.js
+index f562097..b7065ec 100644
+--- a/src/esm/networks.js
++++ b/src/esm/networks.js
+@@ -64,3 +64,20 @@ export const testnet = {
+   scriptHash: 0xc4,
+   wif: 0xef,
+ };
++/**
++ * Represents the btcxtest network configuration: the BTCX public test network
++ * for BIP 360 Pay-to-Merkle-Root (witness v2, `tbtcx1z...`) and post-quantum
++ * signatures. Testnet prefixes with its own bech32 HRP.
++ * See https://github.com/yoniassia/Bitcoin2x
++ */
++export const btcxtest = {
++  messagePrefix: '\x18Bitcoin Signed Message:\n',
++  bech32: 'tbtcx',
++  bip32: {
++    public: 0x043587cf,
++    private: 0x04358394,
++  },
++  pubKeyHash: 0x6f,
++  scriptHash: 0xc4,
++  wif: 0xef,
++};
+diff --git a/test/btcxtest.spec.ts b/test/btcxtest.spec.ts
+new file mode 100644
+index 0000000..2192045
+--- /dev/null
++++ b/test/btcxtest.spec.ts
+@@ -0,0 +1,22 @@
++import * as assert from 'assert';
++import { describe, it } from 'mocha';
++import * as tools from 'uint8array-tools';
++import { address as baddress, networks } from 'bitcoinjs-lib';
++
++// From integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x
++const P2MR =
++  'tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc';
++const P2MR_SPK =
++  '52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b';
++
++describe('btcxtest', () => {
++  it('has the tbtcx bech32 prefix', () => {
++    assert.strictEqual(networks.btcxtest.bech32, 'tbtcx');
++  });
++  it('round trips a BIP 360 P2MR (witness v2) address', () => {
++    const spk = baddress.toOutputScript(P2MR, networks.btcxtest);
++    assert.strictEqual(tools.toHex(spk), P2MR_SPK);
++    assert.strictEqual(baddress.fromOutputScript(spk, networks.btcxtest), P2MR);
++    assert.throws(() => baddress.toOutputScript(P2MR, networks.testnet));
++  });
++});
+diff --git a/ts_src/networks.ts b/ts_src/networks.ts
+index 0d62a9e..23922a5 100644
+--- a/ts_src/networks.ts
++++ b/ts_src/networks.ts
+@@ -88,3 +88,20 @@ export const testnet: Network = {
+   scriptHash: 0xc4,
+   wif: 0xef,
+ };
++/**
++ * Represents the btcxtest network configuration: the BTCX public test network
++ * for BIP 360 Pay-to-Merkle-Root (witness v2, `tbtcx1z...`) and post-quantum
++ * signatures. Testnet prefixes with its own bech32 HRP.
++ * See https://github.com/yoniassia/Bitcoin2x
++ */
++export const btcxtest: Network = {
++  messagePrefix: '\x18Bitcoin Signed Message:\n',
++  bech32: 'tbtcx',
++  bip32: {
++    public: 0x043587cf,
++    private: 0x04358394,
++  },
++  pubKeyHash: 0x6f,
++  scriptHash: 0xc4,
++  wif: 0xef,
++};
+-- 
+2.43.0
+

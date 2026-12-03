@@ -1,4 +1,4 @@
-From 5c1886058ba58215ad98d3989342d630d68bae7f Mon Sep 17 00:00:00 2001
+From 8b1f36634f4c904e42658c400bf536b59afe31b9 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:54:57 +0000
 Subject: [PATCH] Add the btcxtest network and BIP 360 P2MR addresses with
@@ -16,13 +16,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../com/sparrowwallet/drongo/Network.java     |  16 +-
  .../sparrowwallet/drongo/address/Address.java |  10 ++
  .../drongo/address/P2MRAddress.java           |  32 ++++
- .../com/sparrowwallet/drongo/p2mr/P2MR.java   | 115 +++++++++++++
+ .../com/sparrowwallet/drongo/p2mr/P2MR.java   | 118 ++++++++++++++
  .../com/sparrowwallet/drongo/p2mr/PQKey.java  | 124 ++++++++++++++
- .../drongo/protocol/ScriptType.java           | 125 ++++++++++++++-
+ .../drongo/protocol/ScriptType.java           | 125 +++++++++++++-
  .../drongo/protocol/Transaction.java          |  10 +-
  src/main/resources/checkpoints/btcxtest.txt   |  74 +++++++++
- .../sparrowwallet/drongo/p2mr/P2MRTest.java   | 151 ++++++++++++++++++
- 10 files changed, 652 insertions(+), 7 deletions(-)
+ .../sparrowwallet/drongo/p2mr/P2MRTest.java   | 152 ++++++++++++++++++
+ 10 files changed, 656 insertions(+), 7 deletions(-)
  create mode 100644 src/main/java/com/sparrowwallet/drongo/address/P2MRAddress.java
  create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
  create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java
@@ -158,10 +158,10 @@ index 0000000..9371fff
 +}
 diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
 new file mode 100644
-index 0000000..3f3a8fd
+index 0000000..9bc6cf8
 --- /dev/null
 +++ b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,118 @@
 +package com.sparrowwallet.drongo.p2mr;
 +
 +import com.sparrowwallet.drongo.Network;
@@ -247,6 +247,9 @@ index 0000000..3f3a8fd
 +        byte[] signature = key.sign(p2mr.getSignatureHash(transaction, inputIndex, spentUtxos, sigHash).getBytes());
 +        if(sigHash != SigHash.DEFAULT) {
 +            signature = concat(signature, new byte[]{sigHash.value});
++        }
++        if(!transaction.isSegwit()) {
++            transaction.setSegwitFlag(Transaction.DEFAULT_SEGWIT_FLAG);
 +        }
 +        List<byte[]> witness = new ArrayList<>(List.of(signature, p2mr.getLeafScript(), p2mr.getControlBlock()));
 +        transaction.getInputs().get(inputIndex).setWitness(new TransactionWitness(transaction, witness));
@@ -670,10 +673,10 @@ index 0000000..8bde2db
 +00000000007899e1a91526d0258948b023f565a35fe0b0d2f9c898a39906495b 190295cb
 diff --git a/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java b/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java
 new file mode 100644
-index 0000000..04329e1
+index 0000000..c8ba711
 --- /dev/null
 +++ b/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,152 @@
 +package com.sparrowwallet.drongo.p2mr;
 +
 +import com.sparrowwallet.drongo.Network;
@@ -822,6 +825,7 @@ index 0000000..04329e1
 +        Assertions.assertTrue(PQKey.verify(key.getPublicKey(), witness.get(0), p2mr.getSignatureHash(tx, 0, spent, SigHash.DEFAULT).getBytes()));
 +        Transaction parsed = new Transaction(tx.bitcoinSerialize());
 +        Assertions.assertEquals(tx.getTxId(), parsed.getTxId());
++        Assertions.assertEquals(3, parsed.getInputs().get(0).getWitness().getPushes().size(), "witness must be serialized");
 +        Assertions.assertThrows(IllegalArgumentException.class, () -> P2MR.signInput(tx, 1, spent, key, SigHash.DEFAULT));
 +    }
 +}

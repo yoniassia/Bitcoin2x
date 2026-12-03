@@ -105,7 +105,34 @@ jobs:
         working-directory: work/ckpool
         run: |
           ./autogen.sh && ./configure && make -j"$(nproc)"
-          make -C test check TESTS=validate_address
+          make -C test validate_address && test/validate_address
+
+  smaller-patches:
+    name: public-pool, DATUM, embit and bitcoinjs-lib patches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply
+        run: |
+          for d in public-pool datum specter bluewallet/bitcoinjs-lib; do integrations/tools/apply.sh "integrations/$d" "$WORK"; done
+      - name: public-pool
+        working-directory: work/public-pool
+        run: npm ci --no-audit --no-fund --ignore-scripts && npx jest src/models/btcx.spec.ts src/models/MiningJob.spec.ts
+      - name: DATUM address decoding
+        run: integrations/datum/test/run.sh work/datum_gateway
+      - name: embit
+        working-directory: work/embit/tests
+        run: PYTHONPATH=../src python run_tests.py
+      - name: bitcoinjs-lib
+        working-directory: work/bitcoinjs-lib
+        run: npm ci --no-audit --no-fund && npm run build && npx mocha -r ts-node/register test/btcxtest.spec.ts test/address.spec.ts
 
   e2e:
     name: end to end against a BTCX node
@@ -156,6 +183,7 @@ jobs:
           (cd work/drongo && ./gradlew -q classes && ./gradlew -q -I ../../integrations/tools/e2e/print-classpath.gradle printClasspath | tail -1 > ../drongo.cp)
           (cd work/ckpool && ./autogen.sh && ./configure && make -j"$(nproc)")
       - name: End-to-end checks
+        shell: bash
         run: |
           python integrations/tools/e2e/run_e2e.py --bitcoind core/build/bin/bitcoind \
             --electrum work/electrum \
