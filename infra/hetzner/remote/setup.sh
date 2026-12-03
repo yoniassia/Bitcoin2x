@@ -101,7 +101,7 @@ if has explorer; then
   if [[ ! -e /etc/btcx/explorer.env ]]; then
     umask 077
     cat > /etc/btcx/explorer.env <<ENV
-BTCX_RPC_URL=http://127.0.0.1:19778
+BTCX_RPC_URL=http://127.0.0.1:19776
 BTCX_RPC_COOKIE=$DATA/btcxtest/.cookie
 BTCX_FAUCET_WALLET=faucet
 BTCX_FAUCET_LOG=/var/lib/btcx-explorer/faucet-claims.jsonl

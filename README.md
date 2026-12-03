@@ -202,7 +202,7 @@ Full description: [`docs/btcxtest.md`](docs/btcxtest.md).
 | First BTCX block | 163,296, mined at the new minimum difficulty |
 | Proof-of-work limit after the fork | `0x1e00ffff`, 256 times easier than testnet4, so CPUs can mine |
 | Network magic | `f3 b7 58 d2` |
-| Ports | P2P 19777, RPC 19778 |
+| Ports | P2P 19777, RPC 19776 |
 | Address prefix | `tbtcx` (P2MR: `tbtcx1z...`); Base58 prefixes as testnet |
 | Data directory | `~/.bitcoin/btcxtest/` (Bitcoin Core's data directory, own subdirectory) |
 | DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` (not running yet) |

@@ -18,7 +18,7 @@ Coins on btcxtest have no value, the same as testnet coins.
 | First BTCX block | height 163,296 | |
 | Network magic | `f3 b7 58 d2` | `1c 16 3f 28` |
 | P2P port | 19777 | 48333 |
-| RPC port | 19778 | 48332 |
+| RPC port | 19776 (19778 is the default Tor onion bind port, P2P + 1) | 48332 |
 | Bech32 prefix | `tbtcx` (P2MR: `tbtcx1z...`) | `tb` |
 | Base58 prefixes | testnet ones | same |
 | Proof-of-work limit | `0x1e00ffff` after the fork | `0x1d00ffff` |
@@ -61,7 +61,7 @@ serve the history, import it from a synced testnet4 node:
     bitcoind -btcxtest -server -rpcuser=btcx -rpcpassword=...
     contrib/import-parent-blocks.py \
         --source http://t4:PASS@127.0.0.1:48332 \
-        --dest http://btcx:PASS@127.0.0.1:19778
+        --dest http://btcx:PASS@127.0.0.1:19776
 
 Each block is fully validated by the BTCX node.
 

@@ -17,7 +17,7 @@ if (( btcx_blocks < fork )); then
   if (( t4_blocks < btcx_blocks + 1 )); then echo "waiting for testnet4 to sync"; exit 0; fi
   cookie_url() { echo "http://$(sudo -u bitcoin cat "$DATA/$1/.cookie")@127.0.0.1:$2"; }
   # Credentials go through the environment, not the command line.
-  SRC_URL=$(cookie_url testnet4 48332) DST_URL=$(cookie_url btcxtest 19778) \
+  SRC_URL=$(cookie_url testnet4 48332) DST_URL=$(cookie_url btcxtest 19776) \
     python3 -I - "$fork" <<'PY'
 import os, runpy, sys
 fork = sys.argv[1]

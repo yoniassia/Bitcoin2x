@@ -130,7 +130,7 @@ index bab4384841444175994666ecfe26649b7ee2c958..2ff818eae6f2159d2bfc789bdbae017c
          auto opts = CChainParams::SigNetOptions{};
          ReadSigNetArgs(args, opts);
 diff --git a/src/chainparamsbase.cpp b/src/chainparamsbase.cpp
-index f62e455fac45a2aa924d46ee20c1bc7e5e09eced..7c0b3c6d29e604c8534a3f3d74b683988e75a99a 100644
+index f62e455fac45a2aa924d46ee20c1bc7e5e09eced..6bd4a33439bcf6463e194ed0aa849f06ee0ec88d 100644
 --- a/src/chainparamsbase.cpp
 +++ b/src/chainparamsbase.cpp
 @@ -19,6 +19,7 @@ void SetupChainParamsBaseOptions(ArgsManager& argsman)
@@ -146,7 +146,7 @@ index f62e455fac45a2aa924d46ee20c1bc7e5e09eced..7c0b3c6d29e604c8534a3f3d74b68398
      case ChainType::REGTEST:
          return std::make_unique<CBaseChainParams>("regtest", 18443);
 +    case ChainType::BTCXTEST:
-+        return std::make_unique<CBaseChainParams>("btcxtest", 19778);
++        return std::make_unique<CBaseChainParams>("btcxtest", 19776);
      }
      assert(false);
  }

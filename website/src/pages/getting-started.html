@@ -55,7 +55,7 @@ cd btcx-&lt;version&gt;/bin
 # build a P2MR address for that key
 ./bitcoin-cli -btcxtest createp2mraddress '[{"pubkey":"&lt;pubkey from pqkeygen&gt;"}]'</code></pre>
   <p>BTCX keeps Bitcoin Core's binary names (<code>bitcoind</code>, <code>bitcoin-cli</code>, ...) so that its changes to Bitcoin Core stay small. Run them from the BTCX folder, and don't install them over a Bitcoin Core you use for mainnet.</p>
-  <p>The node listens on P2P port <b>19777</b> and serves RPC on <b>19778</b>. P2MR addresses on the BTCX testnet start with <code>tbtcx1z</code>.</p>
+  <p>The node listens on P2P port <b>19777</b> and serves RPC on <b>19776</b>. P2MR addresses on the BTCX testnet start with <code>tbtcx1z</code>.</p>
   <p class="note"><strong>No release yet.</strong> Binaries will be published on the <a href="https://github.com/yoniassia/Bitcoin2x/releases">GitHub releases page</a>. Until then you can <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/docs/btcx-node.md">build from source</a>. Testnet data lives in <code>~/.bitcoin/btcxtest</code>. Run <code>bitcoin-cli -btcxtest help createp2mraddress</code> for the options.</p>
 
   <h3>Configuration file</h3>
@@ -65,7 +65,7 @@ server=1
 txindex=1          # needed if you run an explorer
 rpcbind=127.0.0.1
 rpcallowip=127.0.0.1
-rpcport=19778
+rpcport=19776
 port=19777</code></pre>
 
   <h2 id="miners">For miners</h2>

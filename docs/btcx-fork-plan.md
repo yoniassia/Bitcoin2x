@@ -26,7 +26,7 @@ can integrate and test them before the Bitcoin community agrees on activation.
 | Key derivation | `SHAKE256("BTCX/pqc/keygen/v1" || algo || seed)` from a 32-byte seed | Deterministic, portable between wallets |
 | Depth-zero trees | Consensus follows BIP 360 (succeed without script); tools always add a second leaf | A depth-zero tree is anyone-can-spend once the leaf is known |
 | Difficulty | First BTCX block resets to a new limit `0x1e00ffff` (256x easier than testnet4) | testnet4 hash rate will not follow; CPUs can mine |
-| Network identity | Magic `f3b758d2`, ports 19777/19778, bech32 prefix `tbtcx`, data in `~/.bitcoin/btcxtest/` | Never mixes with testnet4 or BTQ peers |
+| Network identity | Magic `f3b758d2`, ports 19777/19776, bech32 prefix `tbtcx`, data in `~/.bitcoin/btcxtest/` | Never mixes with testnet4 or BTQ peers |
 | Binaries and names | Bitcoin Core's names (`bitcoind`, `bitcoin-cli`, `bitcoin.conf`, `~/.bitcoin`), no rebranding | Smaller diff against Core; upstream test suite keeps working. Changed on 3 Dec 2026 from `btcxd` links and `~/.btcx` |
 | Regtest | P2MR active from block 0, prefix stays `bcrt` | Upstream tests unchanged |
 | Replay protection | Deferred | Acceptable for a testnet; required before any value-bearing split |

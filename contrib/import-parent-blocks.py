@@ -15,7 +15,7 @@ Example:
     bitcoind -btcxtest -server -rpcuser=btcx -rpcpassword=...
     contrib/import-parent-blocks.py \
         --source http://t4:PASS@127.0.0.1:48332 \
-        --dest http://btcx:PASS@127.0.0.1:19778
+        --dest http://btcx:PASS@127.0.0.1:19776
 
 Only the Python standard library is used.
 """
