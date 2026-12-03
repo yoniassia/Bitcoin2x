@@ -53,9 +53,28 @@ where no split and therefore no replay problem exists.
     bitcoind -btcxtest -daemon
     bitcoin-cli -btcxtest getblockchaininfo
 
+A new node finds peers through the DNS seeds `seed.testnet.bitcoin2x.org` and
+`seed2.testnet.bitcoin2x.org`. The public BTCX seed nodes are:
+
+| Seed node | Address | Location |
+|---|---|---|
+| btcx-seed1 | `178.105.98.246:19777` | Nuremberg, Germany |
+| btcx-seed2 | `5.222.62.161:19777` | Helsinki, Finland |
+
+To connect to them directly, add them to `bitcoin.conf`:
+
+    [btcxtest]
+    addnode=178.105.98.246:19777
+    addnode=5.222.62.161:19777
+
+The seed nodes serve the whole chain, including the shared testnet4 history, so a
+new node syncs from them like any Bitcoin node. The block explorer and faucet are
+at https://explorer.bitcoin2x.org (also https://5-222-62-161.sslip.io). The servers
+are set up by `infra/hetzner/` (see its README).
+
 BTCX nodes use their own magic from block 0, so they never connect to testnet4
-nodes and cannot download the shared history from them. Until BTCX seed nodes
-serve the history, import it from a synced testnet4 node:
+nodes and cannot download the shared history from them. To build a seed node
+from scratch, import the history from a synced testnet4 node instead:
 
     bitcoind -testnet4 -server -rpcuser=t4 -rpcpassword=...
     bitcoind -btcxtest -server -rpcuser=btcx -rpcpassword=...
