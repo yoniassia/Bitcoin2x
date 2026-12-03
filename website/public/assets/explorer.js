@@ -105,9 +105,11 @@
       '<div class="stat"><b>' + num(m.recentPQSpends) + "</b><span>Post-quantum spends, last 10 blocks</span></div>" +
       "</div>" +
       (syncing
-        ? '<div class="note"><strong>The node is still syncing.</strong> It has ' + num(c.height) + " of " + num(c.headers) +
-          " blocks" + (pct != null ? " (" + pct.toFixed(1) + "% verified)" : "") +
-          ". Older blocks are Bitcoin testnet4 history; BTCX blocks start after the fork height.</div>"
+        ? '<div class="note"><strong>The node is still syncing.</strong> ' +
+          (c.headers > c.height
+            ? "It has " + num(c.height) + " of " + num(c.headers) + " blocks" + (pct != null ? " (" + pct.toFixed(1) + "% verified)" : "") + ". "
+            : "It is connecting to peers and downloading block headers. ") +
+          "Older blocks are Bitcoin testnet4 history; BTCX blocks start after the fork height. This page refreshes every 30 seconds.</div>"
         : "") +
       '<p class="x-meta">Chain <code>' + esc(c.name) + "</code> · node " + esc(node.subversion) + " · " +
       num(node.connections) + " peers · difficulty " + esc(c.difficulty != null ? Number(c.difficulty).toPrecision(4) : "–") +
