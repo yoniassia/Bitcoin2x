@@ -1,0 +1,40 @@
+From c533d6b94b3bbacc6481ebc742e6e0367344d11b Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 21:40:40 +0000
+Subject: [PATCH] Add the btcxtest network (BIP 360 P2MR test network)
+
+COIN=Bitcoin NET=btcxtest serves a BTCX node (bitcoind -btcxtest).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/electrumx/lib/coins.py | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/src/electrumx/lib/coins.py b/src/electrumx/lib/coins.py
+index 39e9701..ea676e1 100644
+--- a/src/electrumx/lib/coins.py
++++ b/src/electrumx/lib/coins.py
+@@ -442,6 +442,20 @@ class BitcoinTestnet4(BitcoinTestnetMixin, Bitcoin):
+     RPC_PORT = 48332
+ 
+ 
++class BitcoinBTCXTest(BitcoinTestnetMixin, Bitcoin):
++    '''btcxtest: Bitcoin testnet4 history plus BIP 360 (P2MR) and post-quantum
++    signatures from height 163,296. Run against a BTCX node (bitcoind -btcxtest).
++    See https://bitcoin2x.org/developers/'''
++    NET = "btcxtest"
++    GENESIS_HASH = ('00000000da84f2bafbbc53dee25a72ae'
++                    '507ff4914b867c565be350b0da8bf043')
++    PEERS = []
++    TX_COUNT = 14_500_000
++    TX_COUNT_HEIGHT = 163_408
++    TX_PER_BLOCK = 100
++    RPC_PORT = 19776
++
++
+ ######################################################################
+ # Non-Bitcoin stuff goes strictly below this line.
+ ######################################################################
+-- 
+2.43.0
+

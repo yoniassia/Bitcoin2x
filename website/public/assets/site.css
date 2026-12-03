@@ -199,3 +199,8 @@ nav.main a.gh svg { flex: none; }
 .form .checks input { width: auto; }
 .form button { margin-top: 18px; }
 .s-val { font-family: "JetBrains Mono", monospace; }
+/* Ecosystem page: integration status labels */
+.eco-status { display: inline-block; font-size: 0.8rem; font-weight: 600; padding: 2px 8px; border-radius: 3px; margin: 0 0 6px !important; background: #eef0f4; color: var(--heading); }
+.eco-e2e, .eco-native { background: #e3f4e8; color: #17633a; }
+.eco-unit { background: #fff1dc; color: #8a4b00; }
+.eco-config { background: #eef0f4; color: #3b4252; }

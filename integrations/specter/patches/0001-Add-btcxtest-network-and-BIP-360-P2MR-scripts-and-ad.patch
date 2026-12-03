@@ -1,0 +1,143 @@
+From 47f778a833eb5951530169089543cbfa2665fa3f Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 22:02:23 +0000
+Subject: [PATCH] Add btcxtest network and BIP 360 P2MR scripts and addresses
+
+NETWORKS['btcxtest'] (bech32 prefix tbtcx), script_type() 'p2mr' for
+OP_2 <32 bytes>, script.p2mr(), and witness v2 addresses in
+address_to_scriptpubkey().
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/embit/networks.py    | 19 +++++++++++++++++++
+ src/embit/script.py      | 17 ++++++++++++++---
+ tests/tests/__init__.py  |  1 +
+ tests/tests/test_p2mr.py | 29 +++++++++++++++++++++++++++++
+ 4 files changed, 63 insertions(+), 3 deletions(-)
+ create mode 100644 tests/tests/test_p2mr.py
+
+diff --git a/src/embit/networks.py b/src/embit/networks.py
+index 6f1a541..cc482aa 100644
+--- a/src/embit/networks.py
++++ b/src/embit/networks.py
+@@ -73,4 +73,23 @@ NETWORKS = {
+         "Zpub": b"\x02\x57\x54\x83",
+         "bip32": const(1),
+     },
++    # btcxtest: BIP 360 (P2MR) test network, https://github.com/yoniassia/Bitcoin2x
++    "btcxtest": {
++        "name": "BTCX Testnet",
++        "wif": b"\xEF",
++        "p2pkh": b"\x6F",
++        "p2sh": b"\xC4",
++        "bech32": "tbtcx",
++        "xprv": b"\x04\x35\x83\x94",
++        "xpub": b"\x04\x35\x87\xcf",
++        "yprv": b"\x04\x4a\x4e\x28",
++        "zprv": b"\x04\x5f\x18\xbc",
++        "Yprv": b"\x02\x42\x85\xb5",
++        "Zprv": b"\x02\x57\x50\x48",
++        "ypub": b"\x04\x4a\x52\x62",
++        "zpub": b"\x04\x5f\x1c\xf6",
++        "Ypub": b"\x02\x42\x89\xef",
++        "Zpub": b"\x02\x57\x54\x83",
++        "bip32": const(1),
++    },
+ }
+diff --git a/src/embit/script.py b/src/embit/script.py
+index cd12288..1c637e0 100644
+--- a/src/embit/script.py
++++ b/src/embit/script.py
+@@ -27,7 +27,7 @@ class Script(EmbitBase):
+             d = network["p2sh"] + data[2:22]
+             return base58.encode_check(d)
+ 
+-        if script_type in ["p2wpkh", "p2wsh", "p2tr"]:
++        if script_type in ["p2wpkh", "p2wsh", "p2tr", "p2mr"]:
+             ver = data[0]
+             # FIXME: should be one of OP_N
+             if ver > 0:
+@@ -57,6 +57,9 @@ class Script(EmbitBase):
+         # OP_1 <x-only-pubkey>
+         if len(data) == 34 and data[:2] == b"\x51\x20":
+             return "p2tr"
++        # OP_2 <32:script tree merkle root> (BIP 360 Pay-to-Merkle-Root)
++        if len(data) == 34 and data[:2] == b"\x52\x20":
++            return "p2mr"
+         # unknown type
+         return None
+ 
+@@ -187,9 +190,9 @@ def address_to_scriptpubkey(addr):
+         # fail - then it's bech32 address
+         hrp = addr.split("1")[0]
+         ver, data = bech32.decode(hrp, addr)
+-        if ver not in [0, 1] or len(data) not in [20, 32]:
++        if ver not in [0, 1, 2] or len(data) not in [20, 32]:
+             raise EmbitError("Invalid bech32 address")
+-        if ver == 1 and len(data) != 32:
++        if ver in [1, 2] and len(data) != 32:
+             raise EmbitError("Invalid bech32 address")
+         # OP_1..OP_N
+         if ver > 0:
+@@ -197,6 +200,14 @@ def address_to_scriptpubkey(addr):
+         return Script(bytes([ver, len(data)] + data))
+ 
+ 
++def p2mr(merkle_root):
++    """BIP 360 Pay-to-Merkle-Root output for a script tree Merkle root (32 bytes).
++    Only spendable on networks that enforce BIP 360, such as btcxtest."""
++    if len(merkle_root) != 32:
++        raise EmbitError("Merkle root must be 32 bytes")
++    return Script(b"\x52\x20" + merkle_root)
++
++
+ def script_sig_p2pkh(signature, pubkey, sighash=SIGHASH_ALL):
+     sec = pubkey.sec()
+     der = signature.serialize() + bytes([sighash])
+diff --git a/tests/tests/__init__.py b/tests/tests/__init__.py
+index 5049803..7cc5e69 100644
+--- a/tests/tests/__init__.py
++++ b/tests/tests/__init__.py
+@@ -21,3 +21,4 @@ if sys.implementation.name != "micropython":
+     from .test_ripemd160 import *
+     from .test_bindings import *
+     from .test_threading import *
++from .test_p2mr import *
+diff --git a/tests/tests/test_p2mr.py b/tests/tests/test_p2mr.py
+new file mode 100644
+index 0000000..d0c796f
+--- /dev/null
++++ b/tests/tests/test_p2mr.py
+@@ -0,0 +1,29 @@
++from unittest import TestCase
++
++from embit import script
++from embit.networks import NETWORKS
++
++# From integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x
++ROOT = bytes.fromhex("9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b")
++ADDR = "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc"
++ADDR_RT = "bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt"
++
++
++class P2MRTest(TestCase):
++    def test_network(self):
++        net = NETWORKS["btcxtest"]
++        self.assertEqual(net["bech32"], "tbtcx")
++        self.assertEqual(net["xpub"], NETWORKS["test"]["xpub"])
++
++    def test_address(self):
++        sc = script.p2mr(ROOT)
++        self.assertEqual(sc.script_type(), "p2mr")
++        self.assertEqual(sc.address(NETWORKS["btcxtest"]), ADDR)
++        self.assertEqual(sc.address(NETWORKS["regtest"]), ADDR_RT)
++        self.assertEqual(script.address_to_scriptpubkey(ADDR), sc)
++        self.assertEqual(script.address_to_scriptpubkey(ADDR_RT), sc)
++
++    def test_btcxtest_v0(self):
++        sc = script.address_to_scriptpubkey("tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9")
++        self.assertEqual(sc.script_type(), "p2wpkh")
++        self.assertEqual(sc.address(NETWORKS["btcxtest"]), "tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9")
+-- 
+2.43.0
+

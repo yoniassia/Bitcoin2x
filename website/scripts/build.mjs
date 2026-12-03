@@ -68,7 +68,7 @@ ${body}
 <footer class="site"><div class="wrap">
   <div class="cols">
     <div><h4>The plan</h4><a href="/plan/">Two tracks</a><a href="/migration/">Migration options</a><a href="/lifeboat/">Lifeboat mainnet</a><a href="/trigger/">Trigger rules</a><a href="/decisions/">Decision log</a><a href="/status/">Status</a></div>
-    <div><h4>Testnet</h4><a href="/testnet/">Testnet and faucet</a><a href="/run-a-node/">Run a node</a><a href="/getting-started/">Get started</a><a href="/download/">Download</a><a href="/explorer/">Block explorer</a><a href="/join/">Help test</a></div>
+    <div><h4>Testnet</h4><a href="/testnet/">Testnet and faucet</a><a href="/run-a-node/">Run a node</a><a href="/getting-started/">Get started</a><a href="/download/">Download</a><a href="/explorer/">Block explorer</a><a href="/ecosystem/">Wallets and pools</a><a href="/join/">Help test</a></div>
     <div><h4>Learn</h4><a href="/how-it-works/">How it works</a><a href="/bip-360/">BIP 360 explained</a><a href="/faq/">FAQ</a><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a></div>
     <div><h4>Community</h4><a href="/community/">Get involved</a><a href="${GITHUB}">GitHub repository</a><a href="/community/#security">Report a vulnerability</a><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 spec</a></div>
   </div>
@@ -145,6 +145,7 @@ function llmsTxt() {
 - [Faucet](${SITE}/testnet/#faucet)
 
 ## Docs
+- [Wallet and pool integrations](${SITE}/ecosystem/): patches for open-source wallets and pools, wallet profile at https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md
 - [The plan: two tracks](${SITE}/plan/)
 - [Migration options and legacy-coin policy](${SITE}/migration/)
 - [Lifeboat mainnet (dormant) and spec](${SITE}/lifeboat/)

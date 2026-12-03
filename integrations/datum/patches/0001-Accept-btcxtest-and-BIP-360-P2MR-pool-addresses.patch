@@ -1,0 +1,55 @@
+From 1a42ecf4d332a79e6c077e52f5821b476acb2425 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 22:04:11 +0000
+Subject: [PATCH] Accept btcxtest and BIP 360 P2MR pool addresses
+
+addr_2_output_script() now decodes tbtcx1... addresses (btcxtest, the BIP 360
+test network) and witness v2 programs of 32 bytes (P2MR).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/datum_utils.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/datum_utils.c b/src/datum_utils.c
+index a0be546..7dea2de 100644
+--- a/src/datum_utils.c
++++ b/src/datum_utils.c
+@@ -41,12 +41,14 @@
+ #include <stdio.h>
+ #include <stdarg.h>
+ #include <stdlib.h>
++#include <strings.h>
+ #include <time.h>
+ #include <unistd.h>
+ #include <math.h>
+ #include <stdbool.h>
+ #include <ctype.h>
+ #include <string.h>
++#include <strings.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <sys/time.h>
+@@ -421,13 +423,18 @@ int addr_2_output_script(const char *addr, unsigned char *script, int max_len) {
+ 		// bitcoin mainnet and testnet BIP 0173
+ 		if (addr[0] == 't') {
+ 			hrp = "tb";
++			if (!strncasecmp(addr, "tbtcx1", 6)) {
++				// btcxtest, the BIP 360 (P2MR) test network
++				hrp = "tbtcx";
++			}
+ 		}
+ 		i = segwit_addr_decode(&witver, witprog, &witprog_len, hrp, addr);
+ 		if (!i) {
+ 			return 0;
+ 		}
+ 		
+-		if (!(((witver == 0) && ((witprog_len == 20) || (witprog_len == 32))) || ((witver == 1) && (witprog_len == 32)))) {
++		// witness v2 with a 32-byte program is BIP 360 Pay-to-Merkle-Root (P2MR), enforced on btcxtest
++		if (!(((witver == 0) && ((witprog_len == 20) || (witprog_len == 32))) || ((witver == 1) && (witprog_len == 32)) || ((witver == 2) && (witprog_len == 32)))) {
+ 			// enforcing length restrictions and known witness versions
+ 			// TODO: Add any new witness version/len combos that are valid
+ 			return 0;
+-- 
+2.43.0
+

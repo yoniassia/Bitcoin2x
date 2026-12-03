@@ -94,6 +94,7 @@ real integration data.
 | [`core/`](core/) | BTCX node, wallet and command-line tools: Bitcoin Core v32.1 plus P2MR, the post-quantum leaf and the btcxtest chain. | [`docs/btcx-node.md`](docs/btcx-node.md) |
 | [`patches/`](patches/) | The whole difference between `core/` and Bitcoin Core v32.1, as patch files, with a summary of every changed file | [`patches/README.md`](patches/README.md) |
 | [`core/src/pqc/`](core/src/pqc/) | Vendored post-quantum signature code (MIT) and its provenance | [`core/src/pqc/README.md`](core/src/pqc/README.md) |
+| [`integrations/`](integrations/) | BTCX patches and proposals for open-source wallets and mining pools (Electrum, Sparrow, BDK, ckpool and ten more), the shared wallet profile and test vectors | [`integrations/README.md`](integrations/README.md) |
 | [`explorer/`](explorer/) | Block explorer and testnet faucet (Node.js, zero dependencies) | [`explorer/README.md`](explorer/README.md) |
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build) | [`website/README.md`](website/README.md) |
 | [`docs/`](docs/) | Fork plan, node guide and specifications: [post-quantum leaf](docs/btcx-pq-leaf.md), [btcxtest network](docs/btcxtest.md) | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
@@ -377,6 +378,10 @@ against a real testnet4 node, the explorer against a real node, and the Qt GUI.
 - **Explorers and analytics.** Classify `OP_2 <32 bytes>` outputs as P2MR. In spends, the last witness
   element (after any annex) is the control block, the one before it the leaf script; leaf version
   `0xc2` means a post-quantum leaf.
+
+**Wallet and pool support.** [`integrations/README.md`](integrations/README.md) lists every
+supported wallet and pool with its status and upstream pull request, and the same list is on the
+website at [bitcoin2x.org/ecosystem](https://bitcoin2x.org/ecosystem/).
 
 Please report what breaks: that data is the point of stage one.
 

@@ -1,0 +1,196 @@
+From b2c40fe3b4f85974831c3d16c7bd906376cd3635 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 22:01:38 +0000
+Subject: [PATCH] Support NETWORK=btcxtest, the BIP 360 (P2MR) test network
+
+Payout addresses on btcxtest (tbtcx1..., including P2MR tbtcx1z...) are
+validated and turned into coinbase scripts with bitcoinjs-lib directly, because
+bitcoin-address-validation only knows Bitcoin's own prefixes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/models/MiningJob.ts                       |  5 ++
+ src/models/StratumV1Client.ts                 |  3 ++
+ src/models/bitcoin-rpc/IMiningInfo.ts         |  2 +-
+ src/models/btcx.spec.ts                       | 49 +++++++++++++++++++
+ src/models/btcx.ts                            | 38 ++++++++++++++
+ .../validators/bitcoin-address.validator.ts   |  4 ++
+ 6 files changed, 100 insertions(+), 1 deletion(-)
+ create mode 100644 src/models/btcx.spec.ts
+ create mode 100644 src/models/btcx.ts
+
+diff --git a/src/models/MiningJob.ts b/src/models/MiningJob.ts
+index ad4bc91..e117e6d 100644
+--- a/src/models/MiningJob.ts
++++ b/src/models/MiningJob.ts
+@@ -1,3 +1,4 @@
++import { btcxOutputScript, isBtcxNetwork } from './btcx';
+ import { AddressType, getAddressInfo } from 'bitcoin-address-validation';
+ import * as bitcoinjs from 'bitcoinjs-lib';
+ 
+@@ -203,6 +204,10 @@ export class MiningJob {
+     }
+ 
+     private getPaymentScript(address: string): Buffer {
++        if (isBtcxNetwork(this.network)) {
++            // btcxtest addresses (tbtcx1...) are not known to bitcoin-address-validation; this also covers P2MR
++            return btcxOutputScript(address);
++        }
+         const addressInfo = getAddressInfo(address);
+         switch (addressInfo.type) {
+             case AddressType.p2wpkh: {
+diff --git a/src/models/StratumV1Client.ts b/src/models/StratumV1Client.ts
+index 541fe96..7506558 100644
+--- a/src/models/StratumV1Client.ts
++++ b/src/models/StratumV1Client.ts
+@@ -1,3 +1,4 @@
++import { btcxtest, BTCX_NETWORK_NAME } from './btcx';
+ import { ConfigService } from '@nestjs/config';
+ import * as bitcoinjs from 'bitcoinjs-lib';
+ import { plainToInstance } from 'class-transformer';
+@@ -442,6 +443,8 @@ export class StratumV1Client {
+             network = bitcoinjs.networks.testnet;
+         } else if (networkConfig === 'regtest') {
+             network = bitcoinjs.networks.regtest;
++        } else if (networkConfig === BTCX_NETWORK_NAME) {
++            network = btcxtest;
+         } else {
+             throw new Error('Invalid network configuration');
+         }
+diff --git a/src/models/bitcoin-rpc/IMiningInfo.ts b/src/models/bitcoin-rpc/IMiningInfo.ts
+index 3adcedb..b4c3e6d 100644
+--- a/src/models/bitcoin-rpc/IMiningInfo.ts
++++ b/src/models/bitcoin-rpc/IMiningInfo.ts
+@@ -6,6 +6,6 @@ export interface IMiningInfo {
+     difficulty: number,
+     networkhashps: number,
+     pooledtx: number,
+-    chain: 'main' | 'test' | 'regtest',
++    chain: 'main' | 'test' | 'regtest' | 'btcxtest',
+     warnings: string
+ }
+\ No newline at end of file
+diff --git a/src/models/btcx.spec.ts b/src/models/btcx.spec.ts
+new file mode 100644
+index 0000000..8cd4ce9
+--- /dev/null
++++ b/src/models/btcx.spec.ts
+@@ -0,0 +1,49 @@
++import { ConfigService } from '@nestjs/config';
++import * as bitcoinjs from 'bitcoinjs-lib';
++
++import { btcxOutputScript, btcxtest, isBtcxNetwork, isValidBtcxAddress } from './btcx';
++import { IJobTemplate } from '../services/stratum-v1-jobs.service';
++import { MiningJob } from './MiningJob';
++import { BitcoinAddressValidator } from './validators/bitcoin-address.validator';
++
++// From integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x
++const P2MR = 'tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc';
++const P2MR_SPK = '52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b';
++const P2WPKH = 'tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9';
++
++describe('btcxtest', () => {
++    it('recognises btcxtest addresses, including P2MR', () => {
++        expect(isBtcxNetwork(btcxtest)).toBe(true);
++        expect(isBtcxNetwork(bitcoinjs.networks.testnet)).toBe(false);
++        expect(btcxOutputScript(P2MR).toString('hex')).toBe(P2MR_SPK);
++        expect(btcxOutputScript(P2WPKH).subarray(0, 2).toString('hex')).toBe('0014');
++        expect(isValidBtcxAddress('tb1qr2ylpdgp9ejpt6v2uxlqrn9penp82rzz2grnns')).toBe(false);
++        expect(isValidBtcxAddress(P2MR.slice(0, -1) + 'q')).toBe(false);
++    });
++
++    it('validates payout addresses with NETWORK=btcxtest', () => {
++        const validator = new BitcoinAddressValidator({ get: () => 'btcxtest' } as unknown as ConfigService);
++        expect(validator.validate(P2MR)).toBe(true);
++        expect(validator.validate(P2WPKH)).toBe(true);
++        expect(validator.validate('tb1qr2ylpdgp9ejpt6v2uxlqrn9penp82rzz2grnns')).toBe(false);
++    });
++
++    it('pays the coinbase to a P2MR address', () => {
++        const block = new bitcoinjs.Block();
++        block.witnessCommit = Buffer.alloc(32);
++        block.prevHash = Buffer.alloc(32);
++        block.merkleRoot = Buffer.alloc(32);
++        block.transactions = [];
++        const jobTemplate = {
++            block,
++            merkle_branch: [],
++            blockData: { id: '1', creation: Date.now(), coinbasevalue: 5000000000, networkDifficulty: 0, height: 163400, clearJobs: false },
++        } as IJobTemplate;
++        const config = { get: () => null } as unknown as ConfigService;
++        const job = new MiningJob(config, btcxtest, '1', [{ address: P2MR, percent: 100 }], jobTemplate);
++        const params = JSON.parse(job.response(jobTemplate)).params;
++        const coinb2: string = params[3];
++        // value 50 BTC (little endian), then the 34-byte P2MR script
++        expect(coinb2).toContain('00f2052a01000000' + '22' + P2MR_SPK);
++    });
++});
+diff --git a/src/models/btcx.ts b/src/models/btcx.ts
+new file mode 100644
+index 0000000..b6a6e70
+--- /dev/null
++++ b/src/models/btcx.ts
+@@ -0,0 +1,38 @@
++import * as bitcoinjs from 'bitcoinjs-lib';
++
++/**
++ * btcxtest: the BTCX public test network for BIP 360 (Pay-to-Merkle-Root, witness v2)
++ * and post-quantum signatures. Bitcoin testnet4 history up to height 163,295.
++ * Run a BTCX node (bitcoind -btcxtest, RPC port 19776) and set NETWORK=btcxtest.
++ * See https://github.com/yoniassia/Bitcoin2x
++ */
++export const btcxtest: bitcoinjs.networks.Network = {
++    ...bitcoinjs.networks.testnet,
++    bech32: 'tbtcx',
++};
++
++export const BTCX_NETWORK_NAME = 'btcxtest';
++
++export function isBtcxNetwork(network: bitcoinjs.networks.Network): boolean {
++    return network.bech32 === btcxtest.bech32;
++}
++
++/** scriptPubKey for any btcxtest address, including P2MR (tbtcx1z...). */
++export function btcxOutputScript(address: string): Buffer {
++    const warn = console.warn;
++    console.warn = () => { }; // bitcoinjs warns about every witness v2+ address; P2MR is enforced on btcxtest
++    try {
++        return bitcoinjs.address.toOutputScript(address, btcxtest);
++    } finally {
++        console.warn = warn;
++    }
++}
++
++export function isValidBtcxAddress(address: string): boolean {
++    try {
++        btcxOutputScript(address);
++        return true;
++    } catch {
++        return false;
++    }
++}
+diff --git a/src/models/validators/bitcoin-address.validator.ts b/src/models/validators/bitcoin-address.validator.ts
+index bd7dac0..6c95557 100644
+--- a/src/models/validators/bitcoin-address.validator.ts
++++ b/src/models/validators/bitcoin-address.validator.ts
+@@ -1,6 +1,7 @@
+ import { Injectable } from '@nestjs/common';
+ import { ConfigService } from '@nestjs/config';
+ import { validate } from 'bitcoin-address-validation';
++import { BTCX_NETWORK_NAME, isValidBtcxAddress } from '../btcx';
+ import { registerDecorator, ValidationOptions, ValidatorConstraint, ValidatorConstraintInterface } from 'class-validator';
+ 
+ 
+@@ -13,6 +14,9 @@ export class BitcoinAddressValidator implements ValidatorConstraintInterface {
+     ) { }
+ 
+     validate(value: string): boolean {
++        if (this.configService.get('NETWORK') === BTCX_NETWORK_NAME) {
++            return isValidBtcxAddress(value);
++        }
+         return validate(value, this.configService.get('NETWORK'));
+     }
+ 
+-- 
+2.43.0
+

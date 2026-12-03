@@ -1,0 +1,834 @@
+From 8b1f36634f4c904e42658c400bf536b59afe31b9 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 21:54:57 +0000
+Subject: [PATCH] Add the btcxtest network and BIP 360 P2MR addresses with
+ post-quantum signing
+
+Network.BTCXTEST (HRP tbtcx, testnet4 genesis and checkpoints), P2MRAddress and
+ScriptType.P2MR for witness v2, a leaf version parameter for the BIP 341/342
+script path signature hash, and com.sparrowwallet.drongo.p2mr with the BTCX
+single-key template and ML-DSA keys (BouncyCastle) that sign byte-identically
+to the BTCX node.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../com/sparrowwallet/drongo/ExtendedKey.java |   2 +-
+ .../com/sparrowwallet/drongo/Network.java     |  16 +-
+ .../sparrowwallet/drongo/address/Address.java |  10 ++
+ .../drongo/address/P2MRAddress.java           |  32 ++++
+ .../com/sparrowwallet/drongo/p2mr/P2MR.java   | 118 ++++++++++++++
+ .../com/sparrowwallet/drongo/p2mr/PQKey.java  | 124 ++++++++++++++
+ .../drongo/protocol/ScriptType.java           | 125 +++++++++++++-
+ .../drongo/protocol/Transaction.java          |  10 +-
+ src/main/resources/checkpoints/btcxtest.txt   |  74 +++++++++
+ .../sparrowwallet/drongo/p2mr/P2MRTest.java   | 152 ++++++++++++++++++
+ 10 files changed, 656 insertions(+), 7 deletions(-)
+ create mode 100644 src/main/java/com/sparrowwallet/drongo/address/P2MRAddress.java
+ create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
+ create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java
+ create mode 100644 src/main/resources/checkpoints/btcxtest.txt
+ create mode 100644 src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java
+
+diff --git a/src/main/java/com/sparrowwallet/drongo/ExtendedKey.java b/src/main/java/com/sparrowwallet/drongo/ExtendedKey.java
+index 682bbee..e6a8666 100644
+--- a/src/main/java/com/sparrowwallet/drongo/ExtendedKey.java
++++ b/src/main/java/com/sparrowwallet/drongo/ExtendedKey.java
+@@ -219,7 +219,7 @@ public class ExtendedKey {
+ 
+         public static List<Header> getHeaders(Network network) {
+             return Arrays.stream(Header.values())
+-                    .filter(header -> header.getNetwork() == network || (header.getNetwork() == Network.TESTNET && network == Network.REGTEST) || (header.getNetwork() == Network.TESTNET && network == Network.SIGNET) || (header.getNetwork() == Network.TESTNET && network == Network.TESTNET4) || (header.getNetwork() == Network.TESTNET && network == Network.TESTNET5))
++                    .filter(header -> header.getNetwork() == network || (header.getNetwork() == Network.TESTNET && network == Network.REGTEST) || (header.getNetwork() == Network.TESTNET && network == Network.SIGNET) || (header.getNetwork() == Network.TESTNET && network == Network.TESTNET4) || (header.getNetwork() == Network.TESTNET && network == Network.TESTNET5) || (header.getNetwork() == Network.TESTNET && network == Network.BTCXTEST))
+                     .collect(Collectors.toList());
+         }
+ 
+diff --git a/src/main/java/com/sparrowwallet/drongo/Network.java b/src/main/java/com/sparrowwallet/drongo/Network.java
+index 35f3bfd..7b2c6d0 100644
+--- a/src/main/java/com/sparrowwallet/drongo/Network.java
++++ b/src/main/java/com/sparrowwallet/drongo/Network.java
+@@ -15,7 +15,9 @@ public enum Network {
+     REGTEST("regtest", "Regtest", "regtest", 111, "mn", 196, "2", "bcrt", "sprt", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 18443),
+     SIGNET("signet", "Signet", "signet", 111, "mn", 196, "2", "tb", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 38332),
+     TESTNET4("testnet4", "Testnet4", "testnet4", 111, "mn", 196, "2", "tb", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 48332),
+-    TESTNET5("testnet5", "Testnet5", "testnet5", 111, "mn", 196, "2", "tb", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 18352);
++    TESTNET5("testnet5", "Testnet5", "testnet5", 111, "mn", 196, "2", "tb", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 18352),
++    /** BTCX public test network: testnet4 history to height 163,295, then BIP 360 (P2MR) and post-quantum signatures. Coins have no value. */
++    BTCXTEST("btcxtest", "BTCX Testnet", "btcxtest", 111, "mn", 196, "2", "tbtcx", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 19776);
+ 
+     public static final String BLOCK_HEIGHT_PROPERTY = "com.sparrowwallet.blockHeight";
+     private static final Network[] CANONICAL_VALUES = new Network[]{MAINNET, TESTNET, REGTEST, SIGNET};
+@@ -123,6 +125,9 @@ public enum Network {
+             return Utils.decodeCompactBits(0x1e0377aeL);
+         } else if(this == TESTNET5) {
+             return Utils.decodeCompactBits(0x1a0fffffL);
++        } else if(this == BTCXTEST) {
++            //testnet4's 0x1d00ffff until the fork, 256 times easier from block 163,296
++            return Utils.decodeCompactBits(0x1e00ffffL);
+         }
+ 
+         return Utils.decodeCompactBits(0x1d00ffffL);
+@@ -147,7 +152,7 @@ public enum Network {
+             case TESTNET -> "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff001d1aa4ae18";
+             case REGTEST -> "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000";
+             case SIGNET -> "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a008f4d5fae77031e8ad22203";
+-            case TESTNET4 -> "0100000000000000000000000000000000000000000000000000000000000000000000004e7b2b9128fe0291db0693af2ae418b767e657cd407e80cb1434221eaea7a07a046f3566ffff001dbb0c7817";
++            case TESTNET4, BTCXTEST -> "0100000000000000000000000000000000000000000000000000000000000000000000004e7b2b9128fe0291db0693af2ae418b767e657cd407e80cb1434221eaea7a07a046f3566ffff001dbb0c7817";
+             case TESTNET5 -> "00c0302200000000000000000000000000000000000000000000000000000000000000008de2a6b556ecb56779c34481ede767f09b2ae214f37ab1ad34085b5cb699588c91ebf76affff0f1a31913d65";
+         };
+     }
+@@ -169,6 +174,11 @@ public enum Network {
+         return false;
+     }
+ 
++    /** Whether BIP 360 Pay-to-Merkle-Root outputs are consensus-enforced, and so safe to receive to. */
++    public boolean isP2MREnforced() {
++        return this == BTCXTEST;
++    }
++
+     public boolean hasP2SHAddressPrefix(String address) {
+         return address.startsWith(p2shAddressPrefix);
+     }
+@@ -182,7 +192,7 @@ public enum Network {
+     }
+ 
+     public static Network getCanonical() {
+-        return get() == TESTNET4 || get() == TESTNET5 ? TESTNET : get();
++        return get() == TESTNET4 || get() == TESTNET5 || get() == BTCXTEST ? TESTNET : get();
+     }
+ 
+     public static Network[] canonicalValues() {
+diff --git a/src/main/java/com/sparrowwallet/drongo/address/Address.java b/src/main/java/com/sparrowwallet/drongo/address/Address.java
+index 8bc4752..e92f3fb 100644
+--- a/src/main/java/com/sparrowwallet/drongo/address/Address.java
++++ b/src/main/java/com/sparrowwallet/drongo/address/Address.java
+@@ -137,6 +137,16 @@ public abstract class Address {
+                             } else if(Arrays.equals(witnessProgram, ScriptType.ANCHOR_WITNESS_PROGRAM)) {
+                                 return new P2AAddress(witnessProgram);
+                             }
++                        } else if(witnessVersion == 2) {
++                            if(data.encoding != Bech32.Encoding.BECH32M) {
++                                throw new InvalidAddressException("Invalid address - witness version is 2 but encoding is " + data.encoding);
++                            }
++
++                            byte[] convertedProgram = Arrays.copyOfRange(data.data, 1, data.data.length);
++                            byte[] witnessProgram = Bech32.convertBits(convertedProgram, 0, convertedProgram.length, 5, 8, false);
++                            if(witnessProgram.length == 32) {
++                                return new P2MRAddress(witnessProgram);
++                            }
+                         }
+                     }
+                 } catch(Exception e) {
+diff --git a/src/main/java/com/sparrowwallet/drongo/address/P2MRAddress.java b/src/main/java/com/sparrowwallet/drongo/address/P2MRAddress.java
+new file mode 100644
+index 0000000..9371fff
+--- /dev/null
++++ b/src/main/java/com/sparrowwallet/drongo/address/P2MRAddress.java
+@@ -0,0 +1,32 @@
++package com.sparrowwallet.drongo.address;
++
++import com.sparrowwallet.drongo.Network;
++import com.sparrowwallet.drongo.protocol.Bech32;
++import com.sparrowwallet.drongo.protocol.ScriptType;
++
++/** BIP 360 Pay-to-Merkle-Root address: witness version 2, a 32-byte script tree Merkle root. */
++public class P2MRAddress extends Address {
++    public P2MRAddress(byte[] data) {
++        super(data);
++    }
++
++    @Override
++    public int getVersion(Network network) {
++        return 2;
++    }
++
++    @Override
++    public String getAddress(Network network) {
++        return Bech32.encode(network.getBech32AddressHRP(), getVersion(), data);
++    }
++
++    @Override
++    public ScriptType getScriptType() {
++        return ScriptType.P2MR;
++    }
++
++    @Override
++    public String getOutputScriptDataType() {
++        return "Merkle Root";
++    }
++}
+diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
+new file mode 100644
+index 0000000..9bc6cf8
+--- /dev/null
++++ b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
+@@ -0,0 +1,118 @@
++package com.sparrowwallet.drongo.p2mr;
++
++import com.sparrowwallet.drongo.Network;
++import com.sparrowwallet.drongo.Utils;
++import com.sparrowwallet.drongo.address.P2MRAddress;
++import com.sparrowwallet.drongo.protocol.*;
++
++import java.io.ByteArrayOutputStream;
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++
++/**
++ * BIP 360 Pay-to-Merkle-Root outputs with a single post-quantum key, following the BTCX wallet profile
++ * (https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md).
++ *
++ * The script tree has two leaves: {@code <pq_pubkey> OP_CHECKSIGPQ} (leaf version 0xc2) and an unspendable
++ * {@code OP_RETURN <TaggedHash("BTCX/P2MRPad", pq leaf hash)>} (0xc0), because BIP 360 lets anyone spend a depth-zero tree.
++ * Only spendable on networks that enforce BIP 360 (see {@link Network#isP2MREnforced()}).
++ */
++public class P2MR {
++    public static final int OP_CHECKSIGPQ = 0xbb;
++    public static final int LEAF_VERSION_TAPSCRIPT = 0xc0;
++    public static final int LEAF_VERSION_PQ_TAPSCRIPT = 0xc2;
++
++    private final byte[] publicKey;
++    private final byte[] leafScript;
++    private final byte[] leafHash;
++    private final byte[] paddingScript;
++    private final byte[] merkleRoot;
++    private final byte[] controlBlock;
++
++    public P2MR(byte[] publicKey) {
++        PQKey.Algorithm.fromPublicKeySize(publicKey.length);
++        this.publicKey = publicKey.clone();
++        this.leafScript = concat(pushData(publicKey), new byte[]{(byte)OP_CHECKSIGPQ});
++        this.leafHash = leafHash(leafScript, LEAF_VERSION_PQ_TAPSCRIPT);
++        this.paddingScript = concat(new byte[]{(byte)ScriptOpCodes.OP_RETURN}, pushData(Utils.taggedHash("BTCX/P2MRPad", leafHash)));
++        byte[] paddingHash = leafHash(paddingScript, LEAF_VERSION_TAPSCRIPT);
++        this.merkleRoot = branchHash(leafHash, paddingHash);
++        this.controlBlock = concat(new byte[]{(byte)(LEAF_VERSION_PQ_TAPSCRIPT | 1)}, paddingHash);
++    }
++
++    public static byte[] leafHash(byte[] script, int leafVersion) {
++        ByteArrayOutputStream bos = new ByteArrayOutputStream();
++        bos.write(leafVersion & 0xfe);
++        bos.writeBytes(new VarInt(script.length).encode());
++        bos.writeBytes(script);
++        return Utils.taggedHash("TapLeaf", bos.toByteArray());
++    }
++
++    public static byte[] branchHash(byte[] a, byte[] b) {
++        boolean aFirst = Arrays.compareUnsigned(a, b) < 0;
++        return Utils.taggedHash("TapBranch", aFirst ? concat(a, b) : concat(b, a));
++    }
++
++    public byte[] getPublicKey() { return publicKey.clone(); }
++    public byte[] getLeafScript() { return leafScript.clone(); }
++    public byte[] getLeafHash() { return leafHash.clone(); }
++    public byte[] getPaddingScript() { return paddingScript.clone(); }
++    public byte[] getMerkleRoot() { return merkleRoot.clone(); }
++    public byte[] getControlBlock() { return controlBlock.clone(); }
++
++    public P2MRAddress getAddress() {
++        return new P2MRAddress(merkleRoot);
++    }
++
++    public Script getOutputScript() {
++        return ScriptType.P2MR.getOutputScript(merkleRoot);
++    }
++
++    /** BIP 341/342 script path signature hash for this key's leaf, the message BIP 360 signs. */
++    public Sha256Hash getSignatureHash(Transaction transaction, int inputIndex, List<TransactionOutput> spentUtxos, SigHash sigHash) {
++        return transaction.hashForTaprootSignature(spentUtxos, inputIndex, true, new Script(leafScript), LEAF_VERSION_PQ_TAPSCRIPT, sigHash.value, null);
++    }
++
++    /** Signs input inputIndex, which spends this key's P2MR output, and sets its witness [signature, leaf script, control block]. */
++    public static void signInput(Transaction transaction, int inputIndex, List<TransactionOutput> spentUtxos, PQKey key, SigHash sigHash) {
++        P2MR p2mr = new P2MR(key.getPublicKey());
++        if(!Arrays.equals(spentUtxos.get(inputIndex).getScriptBytes(), p2mr.getOutputScript().getProgram())) {
++            throw new IllegalArgumentException("Input " + inputIndex + " does not spend this key's P2MR output");
++        }
++        byte[] signature = key.sign(p2mr.getSignatureHash(transaction, inputIndex, spentUtxos, sigHash).getBytes());
++        if(sigHash != SigHash.DEFAULT) {
++            signature = concat(signature, new byte[]{sigHash.value});
++        }
++        if(!transaction.isSegwit()) {
++            transaction.setSegwitFlag(Transaction.DEFAULT_SEGWIT_FLAG);
++        }
++        List<byte[]> witness = new ArrayList<>(List.of(signature, p2mr.getLeafScript(), p2mr.getControlBlock()));
++        transaction.getInputs().get(inputIndex).setWitness(new TransactionWitness(transaction, witness));
++    }
++
++    static byte[] pushData(byte[] data) {
++        ByteArrayOutputStream bos = new ByteArrayOutputStream();
++        int n = data.length;
++        if(n < ScriptOpCodes.OP_PUSHDATA1) {
++            bos.write(n);
++        } else if(n <= 0xff) {
++            bos.write(ScriptOpCodes.OP_PUSHDATA1);
++            bos.write(n);
++        } else if(n <= 0xffff) {
++            bos.write(ScriptOpCodes.OP_PUSHDATA2);
++            bos.write(n & 0xff);
++            bos.write(n >> 8);
++        } else {
++            throw new IllegalArgumentException("Push too large");
++        }
++        bos.writeBytes(data);
++        return bos.toByteArray();
++    }
++
++    static byte[] concat(byte[] a, byte[] b) {
++        byte[] out = Arrays.copyOf(a, a.length + b.length);
++        System.arraycopy(b, 0, out, a.length, b.length);
++        return out;
++    }
++}
+diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java b/src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java
+new file mode 100644
+index 0000000..7a6f601
+--- /dev/null
++++ b/src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java
+@@ -0,0 +1,124 @@
++package com.sparrowwallet.drongo.p2mr;
++
++import com.sparrowwallet.drongo.Utils;
++import org.bouncycastle.crypto.CryptoException;
++import org.bouncycastle.crypto.digests.SHAKEDigest;
++import org.bouncycastle.pqc.crypto.mldsa.MLDSAParameters;
++import org.bouncycastle.pqc.crypto.mldsa.MLDSAPrivateKeyParameters;
++import org.bouncycastle.pqc.crypto.mldsa.MLDSAPublicKeyParameters;
++import org.bouncycastle.pqc.crypto.mldsa.MLDSASigner;
++
++import java.io.ByteArrayOutputStream;
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.nio.charset.StandardCharsets;
++
++/**
++ * A post-quantum (FIPS 204 ML-DSA) key for BIP 360 P2MR leaves, generated from a 32-byte seed
++ * exactly as the BTCX node's pqkeygen RPC does, and signing deterministically like its signp2mrtransaction.
++ */
++public class PQKey {
++    public enum Algorithm {
++        MLDSA44(0x01, 1312, 2420, MLDSAParameters.ml_dsa_44),
++        MLDSA87(0x02, 2592, 4627, MLDSAParameters.ml_dsa_87);
++
++        public final int id;
++        public final int publicKeySize;
++        public final int signatureSize;
++        private final MLDSAParameters parameters;
++
++        Algorithm(int id, int publicKeySize, int signatureSize, MLDSAParameters parameters) {
++            this.id = id;
++            this.publicKeySize = publicKeySize;
++            this.signatureSize = signatureSize;
++            this.parameters = parameters;
++        }
++
++        public static Algorithm fromPublicKeySize(int size) {
++            for(Algorithm algorithm : values()) {
++                if(algorithm.publicKeySize == size) {
++                    return algorithm;
++                }
++            }
++            throw new IllegalArgumentException("Unknown post-quantum public key size " + size);
++        }
++    }
++
++    private final Algorithm algorithm;
++    private final byte[] seed;
++    private final MLDSAPrivateKeyParameters privateKey;
++
++    private PQKey(Algorithm algorithm, byte[] seed) {
++        this.algorithm = algorithm;
++        this.seed = seed.clone();
++        this.privateKey = new MLDSAPrivateKeyParameters(algorithm.parameters, expandSeed(algorithm, seed));
++    }
++
++    public static PQKey fromSeed(Algorithm algorithm, byte[] seed) {
++        if(seed.length != 32) {
++            throw new IllegalArgumentException("Seed must be 32 bytes");
++        }
++        return new PQKey(algorithm, seed);
++    }
++
++    /** BTCX post-quantum HD derivation v1 (draft): a hash of the BIP 32 root seed, the algorithm and the path, with no elliptic curve step. */
++    public static byte[] hdSeed(byte[] rootSeed, Algorithm algorithm, int account, int change, int index) {
++        if(rootSeed.length < 16 || rootSeed.length > 64) {
++            throw new IllegalArgumentException("Root seed must be 16 to 64 bytes");
++        }
++        ByteArrayOutputStream msg = new ByteArrayOutputStream();
++        msg.write(rootSeed.length);
++        msg.writeBytes(rootSeed);
++        msg.write(algorithm.id);
++        msg.writeBytes(ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(account).putInt(change).putInt(index).array());
++        return Utils.taggedHash("BTCX/PQHD/v1", msg.toByteArray());
++    }
++
++    public static PQKey fromRootSeed(byte[] rootSeed, Algorithm algorithm, int account, int change, int index) {
++        return fromSeed(algorithm, hdSeed(rootSeed, algorithm, account, change, index));
++    }
++
++    /** SHAKE256("BTCX/pqc/keygen/v1" || algorithm id || seed), the FIPS 204 key generation seed. */
++    public static byte[] expandSeed(Algorithm algorithm, byte[] seed) {
++        SHAKEDigest shake = new SHAKEDigest(256);
++        byte[] tag = "BTCX/pqc/keygen/v1".getBytes(StandardCharsets.US_ASCII);
++        shake.update(tag, 0, tag.length);
++        shake.update((byte)algorithm.id);
++        shake.update(seed, 0, seed.length);
++        byte[] xi = new byte[32];
++        shake.doFinal(xi, 0, xi.length);
++        return xi;
++    }
++
++    public Algorithm getAlgorithm() {
++        return algorithm;
++    }
++
++    public byte[] getSeed() {
++        return seed.clone();
++    }
++
++    public byte[] getPublicKey() {
++        return privateKey.getPublicKey();
++    }
++
++    /** Pure-mode ML-DSA, empty context, deterministic (rnd = 0^32), over a 32-byte signature hash. */
++    public byte[] sign(byte[] message) {
++        MLDSASigner signer = new MLDSASigner();
++        signer.init(true, privateKey);
++        signer.update(message, 0, message.length);
++        try {
++            return signer.generateSignature();
++        } catch(CryptoException e) {
++            throw new IllegalStateException("ML-DSA signing failed", e);
++        }
++    }
++
++    public static boolean verify(byte[] publicKey, byte[] signature, byte[] message) {
++        Algorithm algorithm = Algorithm.fromPublicKeySize(publicKey.length);
++        MLDSASigner verifier = new MLDSASigner();
++        verifier.init(false, new MLDSAPublicKeyParameters(algorithm.parameters, publicKey));
++        verifier.update(message, 0, message.length);
++        return verifier.verifySignature(signature);
++    }
++}
+diff --git a/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java b/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java
+index e7d89ba..24883c9 100644
+--- a/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java
++++ b/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java
+@@ -1334,6 +1334,124 @@ public enum ScriptType {
+ 
+         ;
+ 
++        @Override
++        public List<PolicyType> getAllowedPolicyTypes() {
++            return Collections.emptyList();
++        }
++    },
++    P2MR("P2MR", "Pay-to-Merkle-Root (P2MR, BIP 360)", "m/360'/1'/0'") {
++        @Override
++        public Address getAddress(byte[] data) {
++            return new P2MRAddress(data);
++        }
++
++        @Override
++        public Address getAddress(PolicyType policyType, ECKey derivedKey) {
++            throw new ProtocolException("Cannot create a P2MR address with a key");
++        }
++
++        @Override
++        public Address getAddress(Script script) {
++            throw new ProtocolException("Cannot create a P2MR address with a script");
++        }
++
++        @Override
++        public Script getOutputScript(byte[] data) {
++            List<ScriptChunk> chunks = new ArrayList<>();
++            chunks.add(new ScriptChunk(OP_2, null));
++            chunks.add(new ScriptChunk(data.length, data));
++
++            return new Script(chunks);
++        }
++
++        @Override
++        public Script getOutputScript(PolicyType policyType, ECKey derivedKey) {
++            throw new ProtocolException("Cannot create an P2MR output script with a key");
++        }
++
++        @Override
++        public Script getOutputScript(Script script) {
++            throw new ProtocolException("Cannot create an P2MR output script with a script");
++        }
++
++        @Override
++        public String getOutputDescriptor(ECKey derivedKey) {
++            throw new ProtocolException("Cannot create an P2MR output descriptor with a key");
++        }
++
++        @Override
++        public String getOutputDescriptor(Script script) {
++            throw new ProtocolException("Cannot create an P2MR output descriptor with a script");
++        }
++
++        @Override
++        public String getDescriptor() {
++            return "addr(";
++        }
++
++        @Override
++        public boolean isScriptType(Script script) {
++            List<ScriptChunk> chunks = script.chunks;
++            if(chunks.size() != 2) {
++                return false;
++            }
++            if(!chunks.get(0).equalsOpCode(OP_2)) {
++                return false;
++            }
++            byte[] chunk1data = chunks.get(1).data;
++            if(chunk1data == null || chunk1data.length != 32) {
++                return false;
++            }
++            return script.getQuickProgram().length == 34;
++        }
++
++        @Override
++        public byte[] getDataFromScript(Script script) {
++            return script.chunks.get(1).data;
++        }
++
++        @Override
++        public byte[] getHashFromScript(Script script) {
++            throw new ProtocolException("P2MR does not contain a hash, its program is a script tree Merkle root");
++        }
++
++        @Override
++        public ECKey getPublicKeyFromScript(Script script) {
++            throw new ProtocolException("P2MR does not contain a key");
++        }
++
++        @Override
++        public Script getScriptSig(PolicyType policyType, Script scriptPubKey, ECKey pubKey, TransactionSignature signature) {
++            if(!isScriptType(scriptPubKey)) {
++                throw new ProtocolException("Provided scriptPubKey is not a " + getName() + " script");
++            }
++
++            throw new ProtocolException("P2MR inputs are spent with a script path witness, see com.sparrowwallet.drongo.p2mr.P2MR");
++        }
++
++        @Override
++        public TransactionInput addSpendingInput(PolicyType policyType, Transaction transaction, TransactionOutput prevOutput, ECKey pubKey, TransactionSignature signature) {
++            Script scriptSig = getScriptSig(policyType, prevOutput.getScript(), pubKey, signature);
++            return transaction.addInput(prevOutput.getHash(), prevOutput.getIndex(), scriptSig);
++        }
++
++        @Override
++        public Script getMultisigScriptSig(PolicyType policyType, Script scriptPubKey, int threshold, Map<ECKey, TransactionSignature> pubKeySignatures) {
++            throw new UnsupportedOperationException("Constructing P2MR multisig inputs is not yet supported");
++        }
++
++        @Override
++        public TransactionInput addMultisigSpendingInput(PolicyType policyType, Transaction transaction, TransactionOutput prevOutput, int threshold, Map<ECKey, TransactionSignature> pubKeySignatures) {
++            throw new UnsupportedOperationException("Constructing P2MR multisig inputs is not yet supported");
++        }
++
++        @Override
++        public TransactionSignature.Type getSignatureType() {
++            return TransactionSignature.Type.SCHNORR;
++        }
++
++        ;
++
+         @Override
+         public List<PolicyType> getAllowedPolicyTypes() {
+             return Collections.emptyList();
+@@ -1511,11 +1629,11 @@ public enum ScriptType {
+ 
+     public static final ScriptType[] SINGLE_HASH_TYPES = {P2PKH, P2SH, P2SH_P2WPKH, P2SH_P2WSH, P2WPKH, P2WSH};
+ 
+-    public static final ScriptType[] ADDRESSABLE_TYPES = {P2PKH, P2SH, P2SH_P2WPKH, P2SH_P2WSH, P2WPKH, P2WSH, P2TR, P2A};
++    public static final ScriptType[] ADDRESSABLE_TYPES = {P2PKH, P2SH, P2SH_P2WPKH, P2SH_P2WSH, P2WPKH, P2WSH, P2TR, P2A, P2MR};
+ 
+     public static final ScriptType[] NON_WITNESS_TYPES = {P2PK, P2PKH, P2SH};
+ 
+-    public static final ScriptType[] WITNESS_TYPES = {P2SH_P2WPKH, P2SH_P2WSH, P2WPKH, P2WSH, P2TR, P2A};
++    public static final ScriptType[] WITNESS_TYPES = {P2SH_P2WPKH, P2SH_P2WSH, P2WPKH, P2WSH, P2TR, P2A, P2MR};
+ 
+     public static final byte[] ANCHOR_WITNESS_PROGRAM = new byte[]{78, 115};
+ 
+@@ -1597,6 +1715,9 @@ public enum ScriptType {
+             return (32 + 4 + 1 + ((double)66 / WITNESS_SCALE_FACTOR) + 4);
+         } else if(P2A.equals(this)) {
+             return 32 + 4 + 1 + 4;
++        } else if(P2MR.equals(this)) {
++            //Assume a single-key ML-DSA-87 leaf spend: signature, leaf script and 33-byte control block
++            return (32 + 4 + 1 + ((double)(1 + 3 + 4627 + 3 + 2596 + 1 + 33) / WITNESS_SCALE_FACTOR) + 4);
+         } else if(Arrays.asList(WITNESS_TYPES).contains(this)) {
+             //Return length of spending input with 75% discount to script size
+             return (32 + 4 + 1 + ((double)107 / WITNESS_SCALE_FACTOR) + 4);
+diff --git a/src/main/java/com/sparrowwallet/drongo/protocol/Transaction.java b/src/main/java/com/sparrowwallet/drongo/protocol/Transaction.java
+index 9548a30..44a3008 100644
+--- a/src/main/java/com/sparrowwallet/drongo/protocol/Transaction.java
++++ b/src/main/java/com/sparrowwallet/drongo/protocol/Transaction.java
+@@ -702,6 +702,14 @@ public class Transaction extends ChildMessage {
+     }
+ 
+     public synchronized Sha256Hash hashForTaprootSignature(List<TransactionOutput> spentUtxos, int inputIndex, boolean scriptPath, Script script, byte sigHashType, byte[] annex) {
++        return hashForTaprootSignature(spentUtxos, inputIndex, scriptPath, script, LEAF_VERSION_TAPSCRIPT, sigHashType, annex);
++    }
++
++    /**
++     * BIP 341/342 signature hash with an explicit leaf version for script path spends.
++     * BIP 360 Pay-to-Merkle-Root leaves use the same message (BTCX post-quantum leaves are version 0xc2).
++     */
++    public synchronized Sha256Hash hashForTaprootSignature(List<TransactionOutput> spentUtxos, int inputIndex, boolean scriptPath, Script script, int leafVersion, byte sigHashType, byte[] annex) {
+         if(spentUtxos.size() != getInputs().size()) {
+             throw new IllegalArgumentException("Provided spent UTXOs length does not equal the number of transaction inputs");
+         }
+@@ -782,7 +790,7 @@ public class Transaction extends ChildMessage {
+ 
+             if(scriptPath) {
+                 ByteArrayOutputStream leafStream = new ByteArrayOutputStream();
+-                leafStream.write(LEAF_VERSION_TAPSCRIPT);
++                leafStream.write(leafVersion & 0xfe);
+                 byteArraySerialize(script.getProgram(), leafStream);
+                 bos.write(Utils.taggedHash("TapLeaf", leafStream.toByteArray()));
+                 bos.write(0x00);
+diff --git a/src/main/resources/checkpoints/btcxtest.txt b/src/main/resources/checkpoints/btcxtest.txt
+new file mode 100644
+index 0000000..8bde2db
+--- /dev/null
++++ b/src/main/resources/checkpoints/btcxtest.txt
+@@ -0,0 +1,74 @@
++00000000962a7fc2ef639196051fe181ed53ac6aa4cdfead14dca90f58aa36bc 1c3fffc0
++000000002ad661157c553c0bbbb2490407adb1c8ac09f2b2a7174f87eeeb64bf 1c0ffff0
++000000000be3ff43cde9eed4d6b2d4ad16c4f9509ccb94e1001af68e2f6647b3 1c03fffc
++00000000001ef2e4c2fc174354ed357cf313725fc336092733b2699d36342ff8 1c00ffff
++000000000025269f9fa4b0832ccbfef682d59c0fa8845b0c22cc24a1973f011a 1b3fffc0
++000000000014b2d6b2ad804d5deb8d5b4a58caf152f6cea5600af0d9348dff29 1b0ffff0
++000000000003c067c302d43c9499da6e382260252a2a29caf9748ee6972d5f01 1b03fffc
++000000000002180d23f15ba0b8161d9d38d03c61ab51d050c57928e1a7d98e0c 1b00ffff
++000000000000ed8722220a13b09d968a59686af5fc5c1e0a86371a498209fa72 1a3fffc0
++0000000000003e82df3830ff7c05a58745a463a59d1097e160e47ac7aeb5323a 1a0ffff0
++0000000000000c3f18b9a30269c4b53dd107bacf20482e4ec660e9970999a99f 1a03fffc
++00000000000002901853780dc8a63efd4d72359d8de7e14dc0398ccfc53d45cd 1a00ffff
++00000000000000a6ff1615113d25eeed8554813e4994f8ef7ce96458083d14cf 19780d66
++000000000000006e2d4fa8204c67c0986f9bb0214990b11043d0653d50755f54 1a0082a5
++00000000eaf8e0ea253d833614892aed70c55e5dc4b4d6709dd6420b8284debb 1973b070
++0000000000000063d3ca489d113ded6196c99f3785b61a8ded9254ebb96bc765 19788fdf
++000000000000003f684cab6cdb7fe6e98cb13318bb45acdc2d2e2d7405b8bcbe 19572ce1
++000000000000001f735b5a23732fb201cf6343b373c94a35f04e6b6075591889 19609307
++000000001c247a1eb479ecc56ea7d7529f0c4afb6b7025f437a7d235454cd6a4 1954fa04
++00000000acd1400a4801f361d675644993ad05e5b735a881f26746ece767521e 194d9574
++00000000542792e54a720567ba66157d48cdae7bfd01c1b678d0f07a2ed56e99 1949d95f
++00000000ca301f565989627133247615bc937b52c68f8f4b342b6c2aeebff7ba 1925d988
++00000000e4ad2ec95dfddce6a554f626c9995e465b067e72528f6ae164fc58d2 191c863c
++00000000761cd6bff5e11258943e401e1bb094a8013e810e1d6031ce273a4b7c 191761d3
++00000000082032b915c151f1bb9892fe924013539924a34ec8b9bdea16eb7374 1911826a
++0000000000853161fa2a440407ce597524e85db6a27f5dffd35162b38e7627e7 1911af21
++00000000001c7ef1bace4a08448d9e462ff8b2e8c389f16026834c5d0c97252c 191615bf
++000000000ae11eebf9807d5ac0f9966282c59a1e613e229aa2bf7aea266d4535 191e48db
++00000000973e9926efc6a2a11413f7125242911ae10925e3616e872307a3e401 191efe70
++0000000000000003d66460a7e1ed89080427ac2004b2b3adae05e6e89725dc1f 1913e3b7
++000000009f8fe2dbafd82a0432d69d620d0ebeea033c8a2621bf06a6e6d3b5c4 190d4838
++0000000000000003ac6ce3118b61709d347142cc04daeb2c973b937904e4390b 19078cc7
++0000000000003844aab8ac81fb69b47e83c037cee505bfd5cb6522aa4d2351bc 1905be8c
++00000000000060397e5918c319db04ffac74f2a5c7724083112fca8958ea54de 190430be
++00000000213b70c1bcec26b90a5503960a95d7a5fa5d9de498b9d794afeaebd5 190455c3
++0000000000000e5f474161d1b68932ab607035f5026f1ac4aa5816f24e76017a 190461c8
++00000000b56d4faf52043bfe98e126c69fb51671ba9bcea67c191620255d291d 1906224d
++0000000000052b94098008985919f6b525ead0d5cb5608fd60015f2647701ea1 1907a81f
++00000000e5c06639c50bdb710b84ebf58d1df666db033157db685ec592932276 1905f649
++000000006f596242c0b5dd79b5f638e95a215252c44374133a5b263fcb5e9f89 19052250
++00000000a2dc7b8c63c737543dd41e5a7a529d1824c32e2d454cae998c5a7298 190552bf
++000000008a995172d20119cc9b48a28ea4bf350711c2925849e5db760d0bde05 1905d516
++000000000bcec41b64702945a8cc7aceb06bc51fa93528b39619180ddc03e9bd 1906433b
++00000000003f767fd29141200c4b64fc0b224edcf28ef65f66c6345b76a60f32 19059ef0
++00000000046883bd13b616c3525b243bbf3c7a9688a66f8ce46506ec25f6e798 1904f564
++00000000068670ee282a076d17900a07da93da50b3705405b1e7ca8616856535 1903f8fb
++0000000026b1f5d8ffa89385b048ca9004b97b412eee44000810ea8177a4bef4 19031c78
++0000000000000002e72644dda2132c93ac54edd6c155f47c51ca8cf4b918c0bf 1902335b
++00000000000000000a20f50c208d1ae3c3397fc6059b2cf1fe6b698e42023178 1901c065
++000000000a0b5c3e57dd4c3b751d13562a92953d794e19aff8f9e2ca6607604f 190188a9
++0000000003b9f6443b23bf86f200ef85005dfc508564960812eb85774327e6ce 190192bb
++000000000668f8e866d39a9ec07937e716a6035a02cfd0757ee716ac7cdca2fd 19017f3a
++00000000041c239cab44d0afc2014a1351250375e796c692298ba8a8fcdb41de 19016c16
++0000000008c8148de5f2a96c0b82b32f8726ef7061386d370a68e078ade8e3e5 1901d399
++00000000089663c835fe83325ffaced64ad9c924468d1e1339f400bf8ed57883 19026611
++00000000039229460de251e6b8b303841f76a1bc022025e8ca66a6ace20ffdf3 19031f9f
++000000006b606bff2dfa618d2975fdfc2bea491f558ebe16be2ca7a0aa1c0181 19030b15
++0000000005dfc1e853b8d644598b77bdd97ef7578f9ccbb840aa3860fda9ddac 190255d9
++0000000002e9de570afba91146a43378199cc3b38fd52b2f4f1989734d22084a 1902542b
++000000000d1359300f79d95e0db59f4c14099684718838720db7569d98348844 19025b1f
++0000000004da29c9d1d8b2ab2802ee8f26889bea431fcc87dab14bd08e6859cd 190336be
++0000000000825b23159c1a12a2630b0449b8a8662205abc19a8d7fc63cc317ae 190327c4
++0000000003c48551480c4bc743fdb977b9aab259e44dd0017175bab8dc39cc70 19040323
++0000000002df096950967613e32bee0c6c8d39df45bfa59981b8d8c48a05f2df 19039f05
++000000000c75df63f9c40da5dd1f4929e81333106ef12ce537125a31a64c82e5 19034712
++00000000000000033293709ac6e6812f900d7bf4f3bcffbc138c813bff75d5f2 1902deb9
++0000000000b883bac97de38f1b743e1e28411d3a5d7b7277ce1c023aa386d178 1902fdb9
++00000000002543b93ad11c81c924a5ebee7b236471fd166b060ce868abf95f1b 190376b6
++000000000001fa52cf7346a418640560743e051f8096a21ca452f3569bfe4f9e 1902e70c
++00000000004429ff89ac61afddc3bef227668d3b60248b19484702147a1a2eee 19023578
++00000000004875f7099851b41029ce5645984218777cb4957d0a206e9fa0c590 190228f4
++0000000000000001d43142ffa5f38b2a2530a672f7d49b58369f97777d5688ea 190274df
++0000000000017069c1a3700160dbec43f7ec357cdb86fc54a98701ddcebebb07 1902a68f
++00000000007899e1a91526d0258948b023f565a35fe0b0d2f9c898a39906495b 190295cb
+diff --git a/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java b/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java
+new file mode 100644
+index 0000000..c8ba711
+--- /dev/null
++++ b/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java
+@@ -0,0 +1,152 @@
++package com.sparrowwallet.drongo.p2mr;
++
++import com.sparrowwallet.drongo.Network;
++import com.sparrowwallet.drongo.Utils;
++import com.sparrowwallet.drongo.address.Address;
++import com.sparrowwallet.drongo.address.InvalidAddressException;
++import com.sparrowwallet.drongo.address.P2MRAddress;
++import com.sparrowwallet.drongo.protocol.*;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.Assertions;
++import org.junit.jupiter.api.Test;
++
++import java.util.List;
++
++/** Vectors from integrations/vectors/btcx-wallet-vectors.json and core/src/test/pqc_tests.cpp in yoniassia/Bitcoin2x. */
++public class P2MRTest {
++    private static final String[][] SINGLE_KEY = {
++            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa87", "0,0,0", "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7", "6fbc63a26781c8b8036c01089374ba82856b8ad5c4836e0c97f68eef98b77c36", "6a20cb7a9dcd1430bba7aba6a5e51ce9ad38a83ee84739ef1c8f31e6f795e2ef844e", "9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b", "c3d3824859367cfaa96d0d143fbfb7a65231ea2ed5bdcccfd8a3c0288744f2c5dd", "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc"},
++            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa87", "0,1,0", "8e4059539f67fedd8cdfa50fa9d30a3f91145e41214f63efb94ebd5bfff4d587", "8afb55f66b2d64beca39338478a21bae2dba33e06c0c40d9edec32b4188c52b7", "6a207892f2cb316b5928e10df31518dbf54c12bb90110448fead871498eb5e68173b", "a1425660b85f46f14c0ca913c1a9252d37856517fb9ed829af626ac927df541b", "c3d449f92c0b58d6acc9adc637dfe808cacbf6d74d5f62102a7b41822bcba61b8e", "tbtcx1z59p9vc9ctar0znqv4yfur2f995mc2eghlw0ds2d0vf4vjf7l2sds8yfdfk"},
++            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa44", "0,0,0", "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12", "850bd03f1e0f19b9eaa8c81ab3f9606465811ea4f4f9cfeec82090cba74f8b1c", "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5", "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48", "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78", "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7"},
++            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa44", "0,1,0", "cf055574cc6d83da9a63eb722f6cdb134eca66c1121a296956bcc1a27f87eeb8", "1a94649c924b672e807cb36be1b088cc50b1c16a51cc032207ac09abd385c337", "6a204e2f91325144ee683248e33e50bb118f80236c495f754ccef489bc88cf35ca41", "2e3219da9389135b3a46cd80d30daefe4910b03e073a196554a38283e6f55216", "c3f7b5ef129ec7d24749f7f77d36a2c638b09861cfa08086e459a1866bd689d6dd", "tbtcx1z9cepnk5n3yf4kwjxekqdxrdwley3pvp7quapje255wpg8eh42gtqqv2z4c"},
++            {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", "mldsa87", "0,0,0", "8159ff665173eecb6f7cdb75f6b93d5f4845efcfd6f79dfd17ee0b5cdcfb0d38", "9dc566a31b28c00f89042400e7964c51035b0added8655112f4268f11d2b5191", "6a206b6ef2be65717566f2c589bb74c886e693410651723f161170c642667ac057ed", "f4e13c1130ee5030fb4c76c05a2c454f89d7b44fbb92129eb59ccf3d99741c83", "c30d859b984f0192675ee507f053bef8455ff2b925e0ca6e2d6cada03d7f34a127", "tbtcx1z7nsncyfsaegrp76vwmq95tz9f7ya0dz0hwfp9844nn8nmxt5rjps2ans6l"},
++            {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", "mldsa87", "0,1,0", "7aecba67e36905f5dd3f097113775d9cfeb8969145ce18f71a077b9397e18e25", "c995830d255dd87d1fdd4ed54747072635a738a382da0cde380ddd998113a276", "6a20b2c88def663f69bc1d22636ec901f5a0a74a9aee5f65bf2cd63dff20b19bcd2d", "efd6949f67531ef49a565c6b6c331a7185e86780a94dbb2e13e34a2ee743566b", "c341a182da43df42ec548115bd93249045ac62ad7e3bcadf1aad6d6ef773619a59", "tbtcx1zaltff8m82v00fxjkt34kcvc6wxz7seuq49xmktsnud9zae6r2e4scmg6xq"}
++    };
++
++    private static final Object[][] SIGHASH = {
++            {0, "0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20"},
++            {1, "01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8"},
++            {2, "bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b"},
++            {3, "a743cf84b1071e8c2cc559e1cf5ad781b4ebf167209a3d230e8e8012fe163437"},
++            {129, "974cca36a559476a68ceda0dddf164cdee7c6f61ea1eb5428b2938cf775c7aeb"},
++            {130, "9e5f1f4c7f88b31446e29f09ba52408390f155bb19647711244118eb79d40c07"},
++            {131, "e572ab3d0f503f10cdf47f190b13f244cc3dfe3f068c2a367c958b12b04e6cd6"}
++    };
++
++    @AfterEach
++    public void tearDown() {
++        Network.set(null);
++    }
++
++    private static PQKey.Algorithm algo(String name) {
++        return name.equals("mldsa44") ? PQKey.Algorithm.MLDSA44 : PQKey.Algorithm.MLDSA87;
++    }
++
++    @Test
++    public void corePinnedKeysAndDeterministicSignatures() {
++        byte[] seed = new byte[32];
++        byte[] msg = new byte[32];
++        for(int i = 0; i < 32; i++) {
++            seed[i] = (byte)i;
++            msg[i] = (byte)(0x80 + i);
++        }
++        String[][] pinned = {
++            {"mldsa44", "8da4d6d8235ee02f93caa037f40f9bb7e6a8a90e7bbee8002dfc6e147e978720", "8ae36f0a3fab403b12de1be0a35a7065bc4ad8987e618e77d960fec4606406dd", "2aa42b5d1a8f9d6e40af42615c52099662a5962faf3a71de9048d03c93c67276"},
++            {"mldsa87", "ea1f8c8a09ea850f318890b1d658f9f14966050d433166dbf7d605ae6436c39f", "00e9215a40ed3ee3a51503fcd62b229162c4a7623916a14fbc49a815bdcd85ab", "542f42d04a1cbb042a154187876e1c4baa3e323bd06e0cdd7bc1f1bc05618d17"}
++        };
++        for(String[] p : pinned) {
++            PQKey.Algorithm a = algo(p[0]);
++            Assertions.assertEquals(p[1], Utils.bytesToHex(PQKey.expandSeed(a, seed)));
++            PQKey key = PQKey.fromSeed(a, seed);
++            Assertions.assertEquals(a.publicKeySize, key.getPublicKey().length);
++            Assertions.assertEquals(p[2], Utils.bytesToHex(Sha256Hash.hash(key.getPublicKey())));
++            byte[] sig = key.sign(msg);
++            Assertions.assertEquals(a.signatureSize, sig.length);
++            Assertions.assertEquals(p[3], Utils.bytesToHex(Sha256Hash.hash(sig)), "signature must be byte-identical to the BTCX node's");
++            Assertions.assertTrue(PQKey.verify(key.getPublicKey(), sig, msg));
++            Assertions.assertFalse(PQKey.verify(key.getPublicKey(), sig, new byte[32]));
++        }
++    }
++
++    @Test
++    public void singleKeyVectors() throws InvalidAddressException {
++        Network.set(Network.BTCXTEST);
++        for(String[] v : SINGLE_KEY) {
++            String[] path = v[2].split(",");
++            byte[] seed = PQKey.hdSeed(Utils.hexToBytes(v[0]), algo(v[1]), Integer.parseInt(path[0]), Integer.parseInt(path[1]), Integer.parseInt(path[2]));
++            Assertions.assertEquals(v[3], Utils.bytesToHex(seed));
++            PQKey key = PQKey.fromSeed(algo(v[1]), seed);
++            Assertions.assertEquals(v[4], Utils.bytesToHex(Sha256Hash.hash(key.getPublicKey())));
++            P2MR p2mr = new P2MR(key.getPublicKey());
++            Assertions.assertEquals(v[5], Utils.bytesToHex(p2mr.getPaddingScript()));
++            Assertions.assertEquals(v[6], Utils.bytesToHex(p2mr.getMerkleRoot()));
++            Assertions.assertEquals(v[7], Utils.bytesToHex(p2mr.getControlBlock()));
++            Assertions.assertEquals(v[8], p2mr.getAddress().toString());
++
++            Address parsed = Address.fromString(v[8]);
++            Assertions.assertInstanceOf(P2MRAddress.class, parsed);
++            Assertions.assertEquals(ScriptType.P2MR, parsed.getScriptType());
++            Assertions.assertEquals(ScriptType.P2MR, ScriptType.getType(parsed.getOutputScript()));
++            Assertions.assertArrayEquals(p2mr.getOutputScript().getProgram(), parsed.getOutputScript().getProgram());
++            Assertions.assertEquals(v[8], ScriptType.P2MR.getAddress(ScriptType.P2MR.getDataFromScript(parsed.getOutputScript())).toString());
++        }
++        Assertions.assertThrows(InvalidAddressException.class, () -> Address.fromString(Network.TESTNET4, SINGLE_KEY[0][8]));
++    }
++
++    @Test
++    public void network() {
++        Assertions.assertEquals("tbtcx", Network.BTCXTEST.getBech32AddressHRP());
++        Assertions.assertEquals(Network.TESTNET4.getGenesisHash(), Network.BTCXTEST.getGenesisHash());
++        Assertions.assertTrue(Network.BTCXTEST.isP2MREnforced());
++        Assertions.assertFalse(Network.MAINNET.isP2MREnforced());
++        Assertions.assertFalse(Network.BTCXTEST.getHeaderCheckpoints() == null);
++    }
++
++    private static Transaction sighashTx() {
++        Transaction tx = new Transaction();
++        tx.setVersion(2);
++        TransactionInput in0 = tx.addInput(Sha256Hash.wrap("1111111111111111111111111111111111111111111111111111111111111111"), 0, new Script(new byte[0]));
++        in0.setSequenceNumber(4294967293L);
++        TransactionInput in1 = tx.addInput(Sha256Hash.wrap("2222222222222222222222222222222222222222222222222222222222222222"), 3, new Script(new byte[0]));
++        in1.setSequenceNumber(4294967295L);
++        tx.addOutput(99950000L, new Script(Utils.hexToBytes("0014abababababababababababababababababababab")));
++        tx.addOutput(1000L, new Script(Utils.hexToBytes("52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b")));
++        return tx;
++    }
++
++    private static List<TransactionOutput> sighashSpent(Transaction tx) {
++        return List.of(new TransactionOutput(tx, 100000000L, new Script(Utils.hexToBytes("52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"))),
++                new TransactionOutput(tx, 5000L, new Script(Utils.hexToBytes("5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"))));
++    }
++
++    @Test
++    public void sighashVectors() {
++        Transaction tx = sighashTx();
++        List<TransactionOutput> spent = sighashSpent(tx);
++        PQKey key = PQKey.fromRootSeed(new byte[64], PQKey.Algorithm.MLDSA87, 0, 0, 0);
++        P2MR p2mr = new P2MR(key.getPublicKey());
++        Assertions.assertEquals("080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1", Utils.bytesToHex(p2mr.getLeafHash()));
++        for(Object[] v : SIGHASH) {
++            SigHash sigHash = SigHash.fromByte((byte)(int)(Integer)v[0]);
++            Assertions.assertEquals(v[1], Utils.bytesToHex(p2mr.getSignatureHash(tx, 0, spent, sigHash).getBytes()), "hash type " + v[0]);
++        }
++    }
++
++    @Test
++    public void signInput() {
++        Transaction tx = sighashTx();
++        List<TransactionOutput> spent = sighashSpent(tx);
++        PQKey key = PQKey.fromRootSeed(new byte[64], PQKey.Algorithm.MLDSA87, 0, 0, 0);
++        P2MR.signInput(tx, 0, spent, key, SigHash.DEFAULT);
++        List<byte[]> witness = tx.getInputs().get(0).getWitness().getPushes();
++        Assertions.assertEquals(3, witness.size());
++        Assertions.assertEquals(4627, witness.get(0).length);
++        Assertions.assertEquals((byte)0xc3, witness.get(2)[0]);
++        P2MR p2mr = new P2MR(key.getPublicKey());
++        Assertions.assertTrue(PQKey.verify(key.getPublicKey(), witness.get(0), p2mr.getSignatureHash(tx, 0, spent, SigHash.DEFAULT).getBytes()));
++        Transaction parsed = new Transaction(tx.bitcoinSerialize());
++        Assertions.assertEquals(tx.getTxId(), parsed.getTxId());
++        Assertions.assertEquals(3, parsed.getInputs().get(0).getWitness().getPushes().size(), "witness must be serialized");
++        Assertions.assertThrows(IllegalArgumentException.class, () -> P2MR.signInput(tx, 1, spent, key, SigHash.DEFAULT));
++    }
++}
+-- 
+2.43.0
+

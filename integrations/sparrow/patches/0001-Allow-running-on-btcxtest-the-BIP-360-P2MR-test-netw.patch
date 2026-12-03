@@ -1,0 +1,61 @@
+From c089fb818ed836c1d23a854429cfce1b5485eae9 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 21:55:37 +0000
+Subject: [PATCH] Allow running on btcxtest, the BIP 360 (P2MR) test network
+
+Requires drongo with Network.BTCXTEST. Adds --network btcxtest to the restart
+menu, the network-btcxtest flag file and the btcxtest cookie directory for a
+local BTCX node.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/main/java/com/sparrowwallet/sparrow/AppController.java   | 2 +-
+ src/main/java/com/sparrowwallet/sparrow/SparrowWallet.java   | 5 +++++
+ .../sparrow/net/cormorant/bitcoind/BitcoindTransport.java    | 2 ++
+ 3 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/java/com/sparrowwallet/sparrow/AppController.java b/src/main/java/com/sparrowwallet/sparrow/AppController.java
+index 5ce0a6e..adb5c90 100644
+--- a/src/main/java/com/sparrowwallet/sparrow/AppController.java
++++ b/src/main/java/com/sparrowwallet/sparrow/AppController.java
+@@ -435,7 +435,7 @@ public class AppController implements Initializable {
+         MenuItem homeItem = new MenuItem("Home Folder...");
+         homeItem.setOnAction(this::restartInHome);
+         restart.getItems().add(homeItem);
+-        List<Network> networks = new ArrayList<>(List.of(Network.MAINNET, Network.TESTNET, Network.TESTNET4, Network.TESTNET5, Network.SIGNET));
++        List<Network> networks = new ArrayList<>(List.of(Network.MAINNET, Network.TESTNET, Network.TESTNET4, Network.TESTNET5, Network.SIGNET, Network.BTCXTEST));
+         networks.remove(Network.get());
+         for(Network network : networks) {
+             MenuItem networkItem = new MenuItem(network.toDisplayString());
+diff --git a/src/main/java/com/sparrowwallet/sparrow/SparrowWallet.java b/src/main/java/com/sparrowwallet/sparrow/SparrowWallet.java
+index 94cf1ef..246be3f 100644
+--- a/src/main/java/com/sparrowwallet/sparrow/SparrowWallet.java
++++ b/src/main/java/com/sparrowwallet/sparrow/SparrowWallet.java
+@@ -121,6 +121,11 @@ public class SparrowWallet {
+             Network.set(Network.SIGNET);
+         }
+ 
++        File btcxtestFlag = new File(Storage.getConfigHome(), "network-" + Network.BTCXTEST.getName());
++        if(btcxtestFlag.exists()) {
++            Network.set(Network.BTCXTEST);
++        }
++
+         if(Network.get() != Network.MAINNET) {
+             getLogger().info("Using " + Network.get() + " configuration");
+         }
+diff --git a/src/main/java/com/sparrowwallet/sparrow/net/cormorant/bitcoind/BitcoindTransport.java b/src/main/java/com/sparrowwallet/sparrow/net/cormorant/bitcoind/BitcoindTransport.java
+index 520492a..77c0128 100644
+--- a/src/main/java/com/sparrowwallet/sparrow/net/cormorant/bitcoind/BitcoindTransport.java
++++ b/src/main/java/com/sparrowwallet/sparrow/net/cormorant/bitcoind/BitcoindTransport.java
+@@ -257,6 +257,8 @@ public class BitcoindTransport implements Transport, Closeable {
+             return new File(bitcoindDir, "regtest");
+         } else if(Network.get() == Network.SIGNET && Files.exists(Path.of(bitcoindDir.getAbsolutePath(), "signet", COOKIE_FILENAME))) {
+             return new File(bitcoindDir, "signet");
++        } else if(Network.get() == Network.BTCXTEST && Files.exists(Path.of(bitcoindDir.getAbsolutePath(), "btcxtest", COOKIE_FILENAME))) {
++            return new File(bitcoindDir, "btcxtest");
+         }
+ 
+         return bitcoindDir;
+-- 
+2.43.0
+
