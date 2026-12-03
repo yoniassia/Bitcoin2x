@@ -1,17 +1,30 @@
 # Bitcoin2x (BTCX)
 
-**BTCX is stage one of a proposed Bitcoin soft fork for quantum resistance.** It is a public test
-network, forked from Bitcoin testnet4, that turns on
-[BIP 360 Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)
-together with NIST post-quantum signatures (ML-DSA and SLH-DSA). Miners, wallets, exchanges and
-custodians can integrate and test quantum-safe outputs today, before the Bitcoin community has agreed
-on any soft fork.
+**A lifeboat for Bitcoin's ledger.** Bitcoin2x helps Bitcoin move to post-quantum signatures. If
+quantum attacks arrive first, it carries every honest balance forward on a quantum-safe chain. It runs
+two tracks ([the plan](https://bitcoin2x.org/plan/), [docs/plan-and-migration.md](docs/plan-and-migration.md)):
+
+1. **Track 1: upgrade Bitcoin (running).** The BTCX testnet, forked from Bitcoin testnet4, turns on
+   [BIP 360 Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)
+   together with NIST post-quantum signatures (ML-DSA and SLH-DSA). Miners, wallets, exchanges and
+   custodians can integrate and test quantum-safe outputs today, before the Bitcoin community has agreed
+   on any soft fork.
+2. **Track 2: lifeboat mainnet (dormant).** A mainnet that follows Bitcoin with its rules unchanged and
+   forks, as a hard fork inheriting Bitcoin's ledger up to the last good block, only if a public trigger
+   shows secp256k1 keys being broken before Bitcoin migrates. See the
+   [draft spec](docs/lifeboat-mainnet-spec.md), [trigger rules](https://bitcoin2x.org/trigger/) and
+   [legacy-coin policy](https://bitcoin2x.org/migration/#legacy). We hope Bitcoin never needs it.
+
+**Help test:** [run a node](https://bitcoin2x.org/run-a-node/) (one command, or a copy-paste prompt for
+your AI agent), connect a wallet, mine, or integrate, and
+[sign up as a tester](https://bitcoin2x.org/join/).
 
 Everything here is open source: the node and wallet (`core/`, based on Bitcoin Core v32.1), a block
 explorer and faucet (`explorer/`), and the bitcoin2x.org website (`website/`).
 
-> Test network only. BTCX coins have no value. BTCX is not Bitcoin and is not affiliated with
-> bitcoin.org or the Bitcoin Core project.
+> Test network only. BTCX coins have no value. There is no pre-sale, no premine and no token, and no one
+> from the project will ever ask for your seed or keys. BTCX is not Bitcoin and is not affiliated with
+> bitcoin.org or the Bitcoin Core project. It is also unrelated to the 2017 SegWit2x "B2X" coin.
 
 ## Contents
 
@@ -379,6 +392,11 @@ Please report what breaks: that data is the point of stage one.
 
 ## Roadmap
 
+Both tracks run in parallel; the full plan is in [docs/plan-and-migration.md](docs/plan-and-migration.md)
+and decisions are dated at https://bitcoin2x.org/decisions/.
+
+Track 1 (upgrade Bitcoin):
+
 1. **Stage one: test network (now).** btcxtest with P2MR and post-quantum leaves. Seed nodes,
    explorer, faucet and binary releases. Wallet support for post-quantum keys (descriptors, PSBT
    fields).
@@ -388,6 +406,15 @@ Please report what breaks: that data is the point of stage one.
 3. **Stage three: soft-fork proposal.** Use that data to propose activation parameters for Bitcoin,
    working with the BIP 360 authors and the wider community. BTCX itself never activates anything on
    Bitcoin mainnet.
+4. **BIP 361-style sunset simulation** on btcxtest, so wallets can rehearse migration deadlines.
+
+Track 2 (lifeboat, dormant):
+
+1. **Shadow mode.** Mainnet nodes with Bitcoin's rules unchanged follow Bitcoin and publish signed
+   UTXO-set hashes.
+2. **Dormant rules** in the same binary, gated by `-forkheight` (unset by default).
+3. **Fork drills** on btcxtest, with results published at https://bitcoin2x.org/status/.
+4. **Activation only on trigger**, at a fork height signed by an m-of-n group; operators can override.
 
 Near-term engineering work:
 

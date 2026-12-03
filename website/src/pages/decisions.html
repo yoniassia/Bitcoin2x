@@ -1,0 +1,19 @@
+<!-- {"title":"Decision log","description":"A dated log of every Bitcoin2x design decision and the reason for it."} -->
+<section class="page-head wrap narrow">
+  <h1>Decision log</h1>
+  <p>Each design choice, when it was made and why. Newest first. Propose a change by <a href="https://github.com/yoniassia/Bitcoin2x/issues">opening an issue</a>.</p>
+</section>
+
+<section class="wrap narrow">
+  <ul class="log">
+    <li><time datetime="2026-12-04">2026-12-04</time><h3>Run two tracks: soft fork (A) and triggered lifeboat (C)</h3><p>Help Bitcoin upgrade through its own soft fork, and keep a dormant mainnet ready in case it can't in time. A dormant fork costs nothing until needed and keeps more honest history than a fork now. See <a href="/plan/">the plan</a>.</p></li>
+    <li><time datetime="2026-12-04">2026-12-04</time><h3>Reject a pre-emptive hard fork (B) and a new chain without history (E)</h3><p>B competes with BTC, reads as an airdrop and splits value early. E loses the point of preserving Bitcoin's ledger. A new chain with balance claims (D) is kept as a fallback if C can't sync.</p></li>
+    <li><time datetime="2026-12-04">2026-12-04</time><h3>Legacy coins on the lifeboat: freeze, then unlock by proof</h3><p>Keeping legacy signatures lets an attacker steal again; freezing forever punishes honest holders; reassigning or burning changes ownership by fiat. Unlock by seed proof or commit-delay-reveal. See the <a href="/migration/#legacy">legacy-coin policy</a>.</p></li>
+    <li><time datetime="2026-12-04">2026-12-04</time><h3>Trigger by public evidence, m-of-n signers, operator override</h3><p>Activation needs public evidence of key recovery (or a missed deadline, still open), a re-runnable fork-block method, independent signers and a node operator's own choice. Software never activates from a remote signal alone. See the <a href="/trigger/">trigger rules</a>.</p></li>
+    <li><time datetime="2026-12-04">2026-12-04</time><h3>Publish the mainnet spec while dormant</h3><p>Network IDs, replay protection, the fork-block marker, ASERT difficulty and P2MR-only outputs are published now, so they can be reviewed before they could ever matter. See the <a href="/lifeboat/#spec">lifeboat spec</a>.</p></li>
+    <li><time datetime="2026-12-04">2026-12-04</time><h3>Own visual identity; address the 2017 B2X name</h3><p>The site no longer reuses bitcoin.org's design, so its independence is easy to see. It keeps Bitcoin orange. The FAQ addresses the 2017 SegWit2x ("B2X") history, and a rename before any mainnet stays an open question.</p></li>
+    <li><time datetime="2026-12-03">2026-12-03</time><h3>Fork the testnet from Bitcoin testnet4 at height 163,295</h3><p>Integrators get real history and a familiar network, and BTCX rules apply from block 163,296. New magic bytes, ports 19777 (P2P) and 19776 (RPC), and the <code>tbtcx</code> address prefix keep it separate.</p></li>
+    <li><time datetime="2026-12-03">2026-12-03</time><h3>ML-DSA-87 as the testnet default, with ML-DSA-44 and SLH-DSA</h3><p>ML-DSA-87 is the level the NSA specifies in CNSA 2.0. ML-DSA-44 is offered for smaller transactions, and SLH-DSA-SHA2-128s as a hash-based fallback that doesn't rely on lattices.</p></li>
+    <li><time datetime="2026-12-03">2026-12-03</time><h3>Ticker BTCX</h3><p>Chosen for the testnet network and coins. Test coins have no value.</p></li>
+  </ul>
+</section>

@@ -11,13 +11,12 @@ const SITE = "https://bitcoin2x.org";
 const EXPLORER_API = process.env.BTCX_EXPLORER_API || "https://explorer.bitcoin2x.org https://5-222-62-161.sslip.io";
 
 const NAV = [
-  ["how-it-works", "How it works"],
-  ["bip-360", "BIP 360"],
-  ["getting-started", "Get started"],
-  ["run-a-node", "Run a node"],
-  ["download", "Download"],
+  ["plan", "Plan"],
+  ["migration", "Migration"],
+  ["testnet", "Testnet"],
+  ["lifeboat", "Lifeboat mainnet"],
   ["developers", "Developers"],
-  ["explorer", "Explorer"],
+  ["status", "Status"],
   ["faq", "FAQ"],
 ];
 
@@ -31,10 +30,10 @@ const promptsHtml = () => CLOUDS.map((c, i) => `<details class="prompt"${i === 0
   <div class="prompt-box"><button class="btn primary copy-btn" type="button" data-target="prompt-${c.id}">Copy prompt</button><pre><code id="prompt-${c.id}">${esc(promptText(c))}</code></pre></div>
 </details>`).join("\n");
 
-const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1.5 29 9v14l-13 7.5L3 23V9z" fill="#f7931a"/><g stroke="#13161f" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M9.5 11 16 7.5l6.5 3.5v10L16 24.5 9.5 21z"/><path d="M9.5 11 16 14.5l6.5-3.5M16 14.5v10"/></g></svg>`;
+const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1.5 29 9v14l-13 7.5L3 23V9z" fill="#f7931a"/><g stroke="#111418" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M9.5 11 16 7.5l6.5 3.5v10L16 24.5 9.5 21z"/><path d="M9.5 11 16 14.5l6.5-3.5M16 14.5v10"/></g></svg>`;
 
 function layout({ slug, title, description, body }) {
-  const pageTitle = slug === "index" ? "Bitcoin2x (BTCX) · Post-quantum Bitcoin testnet" : `${title} · Bitcoin2x`;
+  const pageTitle = slug === "index" ? "Bitcoin2x (BTCX) · A lifeboat for Bitcoin's ledger" : `${title} · Bitcoin2x`;
   const url = slug === "index" ? `${SITE}/` : `${SITE}/${slug}/`;
   const nav = NAV.map(([s, label]) => `<a href="/${s}/"${s === slug ? ' aria-current="page"' : ""}>${label}</a>`).join("");
   return `<!doctype html>
@@ -49,31 +48,31 @@ function layout({ slug, title, description, body }) {
 <meta property="og:description" content="${description}">
 <meta property="og:url" content="${url}">
 <meta property="og:type" content="website">
-<meta name="theme-color" content="#13161f">
+<meta name="theme-color" content="#111418">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&family=Source+Code+Pro:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/site.css">
 </head>
 <body>
-<div class="testnet-banner"><strong>Bitcoin2x (BTCX) is an independent post-quantum testnet.</strong> It is not Bitcoin and not bitcoin.org. Test coins have no value. <a href="/faq/#independent">Learn more</a></div>
+<div class="testnet-banner"><strong>Bitcoin2x is independent and runs a testnet only.</strong> There are no BTCX tokens for sale, and no one from the project will ever ask for your seed or keys. <a href="/faq/#independent">Learn more</a></div>
 <header class="site"><div class="wrap">
   <a class="brand" href="/">${LOGO}<span>Bitcoin<b>2x</b></span><small>BTCX</small></a>
   <button class="menu-btn" aria-expanded="false" aria-controls="nav">Menu</button>
-  <nav class="main" id="nav">${nav}<a class="gh" href="${GITHUB}" aria-label="Source code on GitHub">${GH_ICON}<span class="gh-label">GitHub</span></a></nav>
+  <nav class="main" id="nav">${nav}<a class="btn cta" href="/join/"${slug === "join" ? ' aria-current="page"' : ""}>Help test</a><a class="gh" href="${GITHUB}" aria-label="Source code on GitHub">${GH_ICON}<span class="gh-label">GitHub</span></a></nav>
 </div></header>
 <main>
 ${body}
 </main>
 <footer class="site"><div class="wrap">
   <div class="cols">
-    <div><h4>Bitcoin2x</h4><a href="/how-it-works/">How it works</a><a href="/bip-360/">BIP 360 explained</a><a href="/faq/">FAQ</a></div>
-    <div><h4>Use it</h4><a href="/getting-started/">Get started</a><a href="/run-a-node/">Run a node</a><a href="/download/">Download</a><a href="/testnet/">Testnet and faucet</a><a href="/explorer/">Block explorer</a></div>
-    <div><h4>Build</h4><a href="${GITHUB}">GitHub repository</a><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 spec</a></div>
-    <div><h4>Community</h4><a href="/community/">Get involved</a><a href="${GITHUB}">GitHub</a><a href="/community/#security">Report a vulnerability</a></div>
+    <div><h4>The plan</h4><a href="/plan/">Two tracks</a><a href="/migration/">Migration options</a><a href="/lifeboat/">Lifeboat mainnet</a><a href="/trigger/">Trigger rules</a><a href="/decisions/">Decision log</a><a href="/status/">Status</a></div>
+    <div><h4>Testnet</h4><a href="/testnet/">Testnet and faucet</a><a href="/run-a-node/">Run a node</a><a href="/getting-started/">Get started</a><a href="/download/">Download</a><a href="/explorer/">Block explorer</a><a href="/join/">Help test</a></div>
+    <div><h4>Learn</h4><a href="/how-it-works/">How it works</a><a href="/bip-360/">BIP 360 explained</a><a href="/faq/">FAQ</a><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a></div>
+    <div><h4>Community</h4><a href="/community/">Get involved</a><a href="${GITHUB}">GitHub repository</a><a href="/community/#security">Report a vulnerability</a><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 spec</a></div>
   </div>
-  <p class="fine">Bitcoin2x (BTCX) is an independent, experimental open-source project. It is not Bitcoin, and it is not affiliated with bitcoin.org, Bitcoin Core, BTQ Technologies or the BIP 360 authors. Testnet only; nothing on this site is financial advice. Visual design adapted from <a href="https://github.com/bitcoin-dot-org/Bitcoin.org">bitcoin.org</a> under the MIT License. Content CC BY 4.0, code MIT. <a href="${GITHUB}">Source on GitHub</a>.</p>
+  <p class="fine">Bitcoin2x (BTCX) is an independent, experimental open-source project. It is not Bitcoin, and it is not affiliated with bitcoin.org, Bitcoin Core, BTQ Technologies or the BIP 360 authors. Only a testnet runs today. There is no pre-sale, no premine and no BTCX token, and none will exist unless the lifeboat mainnet is ever triggered. No one from the project will ever ask for your seed, keys or coins. Nothing on this site is financial or legal advice. Content CC BY 4.0, code MIT. <a href="${GITHUB}">Source on GitHub</a>.</p>
 </div></footer>
 <script>
 (function(){
@@ -127,10 +126,13 @@ ${CLOUDS.map((c) => `### ${c.name}\n\nTool: ${c.cli}. ${c.note}\n\n\`\`\`text\n$
 function llmsTxt() {
   return `# Bitcoin2x (BTCX)
 
-> Bitcoin2x (BTCX) is an independent, experimental post-quantum testnet forked from Bitcoin Core. It runs
-> BIP 360 Pay-to-Merkle-Root (P2MR) outputs with NIST post-quantum signatures (ML-DSA-87, ML-DSA-44,
-> SLH-DSA-SHA2-128s) so wallets, miners and exchanges can test before Bitcoin decides on activation.
-> It is not Bitcoin and not bitcoin.org. Testnet coins have no value.
+> Bitcoin2x is an independent project with two tracks. Track 1: a public post-quantum testnet (BTCX,
+> forked from Bitcoin Core) running BIP 360 Pay-to-Merkle-Root (P2MR) outputs with NIST post-quantum
+> signatures (ML-DSA-87, ML-DSA-44, SLH-DSA-SHA2-128s), so wallets, miners and exchanges can test before
+> Bitcoin decides on a soft fork. Track 2: a dormant "lifeboat" mainnet that follows Bitcoin unchanged and
+> forks (a hard fork inheriting Bitcoin's ledger) only if a public trigger shows secp256k1 keys being
+> broken before Bitcoin migrates. It is not Bitcoin and not bitcoin.org. There is no token for sale;
+> testnet coins have no value.
 
 ## Run a node
 - [Run a node (agent-readable)](${SITE}/run-a-node.md): one-command install, cloud-by-cloud prompts for AI agents (Oracle, Hetzner, DigitalOcean, Vultr, AWS, Google Cloud, Azure, Linode), verification
@@ -143,6 +145,13 @@ function llmsTxt() {
 - [Faucet](${SITE}/testnet/#faucet)
 
 ## Docs
+- [The plan: two tracks](${SITE}/plan/)
+- [Migration options and legacy-coin policy](${SITE}/migration/)
+- [Lifeboat mainnet (dormant) and spec](${SITE}/lifeboat/)
+- [Trigger rules](${SITE}/trigger/)
+- [Status](${SITE}/status/)
+- [Decision log](${SITE}/decisions/)
+- [Help test (tester sign-up)](${SITE}/join/)
 - [How it works](${SITE}/how-it-works/)
 - [BIP 360 explained](${SITE}/bip-360/)
 - [Developers](${SITE}/developers/)

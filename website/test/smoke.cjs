@@ -7,7 +7,7 @@
 const { chromium } = require("playwright");
 
 const BASE = (process.env.BASE_URL || "http://localhost:8765").replace(/\/$/, "");
-const PAGES = ["/", "/how-it-works/", "/bip-360/", "/getting-started/", "/download/", "/developers/", "/testnet/", "/community/", "/faq/", "/run-a-node/", "/explorer/?api=http://127.0.0.1:9", "/testnet/?api=http://127.0.0.1:9"];
+const PAGES = ["/", "/how-it-works/", "/bip-360/", "/getting-started/", "/download/", "/developers/", "/testnet/", "/community/", "/faq/", "/run-a-node/", "/plan/", "/migration/", "/lifeboat/", "/trigger/", "/decisions/", "/join/", "/status/?api=http://127.0.0.1:9", "/explorer/?api=http://127.0.0.1:9", "/testnet/?api=http://127.0.0.1:9"];
 const EXPLORER = process.env.EXPLORER_URL;
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } };
 const EXPECTED_ROOT = "ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc";
@@ -63,7 +63,9 @@ async function liveExplorer(ctx, name) {
     await page.click("#faucet-form button");
     if (!/should start with tbtcx1/.test(await page.innerText("#faucet-msg"))) problems.push("faucet accepted a non-BTCX address");
   }
-  console.log(`${problems.length ? "FAIL" : "ok  "} ${name} /explorer/ + faucet (live API)${problems.length ? "  " + problems.join(", ") : ""}`);
+  await page.goto(BASE + "/status/?api=" + encodeURIComponent(EXPLORER), { waitUntil: "networkidle" });
+  await page.waitForFunction(() => /^[0-9,]+$/.test(document.getElementById("s-height").innerText), null, { timeout: 15000 }).catch(() => problems.push("status page did not show a live height"));
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${name} /explorer/ + faucet + /status/ (live API)${problems.length ? "  " + problems.join(", ") : ""}`);
   await page.close();
   return problems.length ? 1 : 0;
 }
@@ -90,6 +92,20 @@ async function liveExplorer(ctx, name) {
       }
       if (path.startsWith("/testnet/")) {
         await page.waitForFunction(() => /coming online/.test(document.getElementById("faucet-info").innerText), null, { timeout: 15000 }).catch(() => problems.push("faucet offline state not shown"));
+      }
+      if (path.startsWith("/status/")) {
+        await page.waitForFunction(() => /not reachable/.test(document.getElementById("s-note").innerText), null, { timeout: 15000 }).catch(() => problems.push("status offline state not shown"));
+      }
+      if (path === "/join/") {
+        await page.evaluate(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; });
+        await page.fill("#t-name", "Test Tester");
+        await page.fill("#t-contact", "@tester");
+        await page.selectOption("#t-role", "Node operator");
+        await page.fill("#t-what", "A pruned node on Oracle Cloud");
+        await page.check("#t-public");
+        await page.click("#tester-form button");
+        const u = await page.evaluate(() => window.__opened[0] || "");
+        if (!u.startsWith("https://github.com/yoniassia/Bitcoin2x/issues/new?") || !u.includes("template=tester-signup.yml") || !u.includes("role=Node+operator")) problems.push("tester form did not open the GitHub issue form: " + u);
       }
       if (path === "/developers/") {
         const out = await page.evaluate(() => document.getElementById("p2mr-out")?.innerText || "");

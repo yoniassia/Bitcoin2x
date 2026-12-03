@@ -10,6 +10,9 @@ Bitcoin2x (BTCX) is stage one of a proposed Bitcoin soft fork: a public test net
 P2MR outputs and post-quantum signatures are active, so that miners, wallets, exchanges and custodians
 can integrate and test them before the Bitcoin community agrees on activation.
 
+Since 2026-12-04 this testnet is track 1 of a two-track plan. Track 2 is a dormant lifeboat mainnet; see
+[plan-and-migration.md](plan-and-migration.md) and [lifeboat-mainnet-spec.md](lifeboat-mainnet-spec.md).
+
 ## Decisions
 
 | Topic | Decision | Why |
