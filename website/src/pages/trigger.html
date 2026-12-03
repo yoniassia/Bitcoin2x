@@ -1,0 +1,38 @@
+<!-- {"title":"Trigger rules","description":"When the Bitcoin2x lifeboat would fork: the trigger conditions, how the fork block is chosen, the signer group and the node operator override."} -->
+<section class="page-head wrap narrow">
+  <h1>Trigger rules</h1>
+  <p>What counts as "Bitcoin is broken", who calls it, and how the fork block is chosen. Published in advance so no one has to trust a decision made in a hurry.</p>
+</section>
+
+<section class="wrap narrow">
+  <h2 id="conditions">Trigger conditions</h2>
+  <p>Any one of these, confirmed publicly:</p>
+  <ol>
+    <li>A public, verifiable recovery of a secp256k1 private key from its public key.</li>
+    <li>Long-dormant coins with exposed keys (for example early pay-to-public-key outputs) moving in a pattern that only key recovery explains.</li>
+    <li>Bitcoin has not activated a post-quantum migration by a published deadline, and credible estimates put a cryptographically relevant quantum computer within reach. <span class="tag warn">Open question</span> Whether this condition alone is enough is still being decided.</li>
+  </ol>
+
+  <h2 id="fork-block">Choosing the fork block</h2>
+  <ol class="steps">
+    <li><h3>Find the first bad block</h3><p>Identify the first block that contains a transaction attributed to key recovery.</p></li>
+    <li><h3>Fork at the block before it</h3><p>The fork height is the block before that one, chosen by a published method anyone can re-run on their own node.</p></li>
+    <li><h3>Sign</h3><p>Several independent maintainers sign the fork height and the UTXO-set hash at that height.</p></li>
+    <li><h3>Give notice</h3><p>A public notice goes out before activation, so operators, miners and exchanges can check and prepare.</p></li>
+  </ol>
+
+  <h2 id="signers">Who decides</h2>
+  <ul>
+    <li>A pre-announced, independent <b>m-of-n signer group</b>. Its size and threshold are an <a href="/plan/#open">open question</a>, and its members will be listed here before shadow mode starts.</li>
+    <li><b>Node operators can always override</b> with their own flag: set or refuse a fork height regardless of what the signers publish.</li>
+    <li><b>Software never activates from a remote signal alone.</b> A signed release sets the height; an operator installs it, or not.</li>
+  </ul>
+
+  <h2>What the trigger is not</h2>
+  <ul>
+    <li>It is not a token launch. Nothing is sold before or after.</li>
+    <li>It does not change Bitcoin. Bitcoin's chain carries on under its own rules either way.</li>
+    <li>It is not triggered by price, politics or a vote of holders.</li>
+  </ul>
+  <p>See also the <a href="/lifeboat/">lifeboat spec</a> and the <a href="/migration/#at-fork">holder's view of a fork</a>.</p>
+</section>

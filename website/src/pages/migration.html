@@ -1,0 +1,57 @@
+<!-- {"title":"Migration","description":"Five ways Bitcoin could survive quantum attacks, the two Bitcoin2x chose, the legacy-coin policy for the lifeboat chain, and what holders should do now."} -->
+<section class="page-head wrap narrow">
+  <h1>Migration options</h1>
+  <p>How Bitcoin's ledger could survive a quantum computer that breaks its signatures, which paths Bitcoin2x chose and why, and what would happen to your coins.</p>
+</section>
+
+<section class="wrap">
+  <h2 id="options">Five options</h2>
+  <p>Bitcoin2x runs options <b>A</b> and <b>C</b> together. Rows marked chosen are the plan; the others are shown so you can see what we rejected and why.</p>
+  <table>
+    <tr><th>Option</th><th>How it works</th><th>Ledger kept?</th><th>Strength</th><th>Weakness</th><th>Bitcoin2x role</th></tr>
+    <tr class="chosen"><td><b>A. Soft fork on Bitcoin</b><span class="tag">Chosen · track 1</span></td><td>Bitcoin activates a post-quantum output type (BIP 360) and later sunsets legacy signatures (BIP 361)</td><td>Yes, it is Bitcoin</td><td>No split; the best outcome</td><td>Needs Bitcoin-wide agreement and may come too late</td><td>Testnet, integration data, test vectors</td></tr>
+    <tr><td><b>B. Pre-emptive hard fork now</b><span class="tag off">Rejected</span></td><td>Copy balances today and launch a post-quantum chain at once</td><td>Up to the fork block</td><td>Safe before any attack</td><td>Competes with BTC, reads as an airdrop, splits value early</td><td>None</td></tr>
+    <tr class="chosen"><td><b>C. Triggered lifeboat fork</b><span class="tag">Chosen · track 2</span></td><td>Nodes follow Bitcoin as it is; dormant post-quantum rules switch on at a fork block chosen once an attack is evident</td><td>Up to the last good block</td><td>Full history and every honest balance, with no early split</td><td>Needs a credible, decentralised trigger</td><td>Build, test, keep ready</td></tr>
+    <tr><td><b>D. New chain with balance claims</b><span class="tag warn">Fallback</span></td><td>Fresh genesis; holders claim balances with a proof of ownership</td><td>Snapshot only</td><td>Clean design</td><td>No running continuity; claims are complex</td><td>Fallback if C can't sync</td></tr>
+    <tr><td><b>E. New chain, no history</b><span class="tag off">Rejected</span></td><td>A plain new post-quantum coin</td><td>No</td><td>Simplest</td><td>Loses the point</td><td>None</td></tr>
+  </table>
+  <p>Why C and not B: a fork now competes with BTC and splits value before it is needed. A dormant fork costs nothing until then and keeps more honest history. More in <a href="/plan/">the plan</a>.</p>
+</section>
+
+<section class="wrap narrow">
+  <h2 id="legacy">Legacy-coin policy for the lifeboat chain</h2>
+  <p>On the lifeboat chain, no coin may move with an ECDSA or Schnorr signature after the fork block, because an attacker who can break those keys could simply steal again. Inherited coins unlock only through a quantum-safe proof of ownership.</p>
+  <table>
+    <tr><th>Policy</th><th>What happens</th><th>Verdict</th></tr>
+    <tr><td>Keep legacy signatures valid</td><td>Coins move as they do on Bitcoin</td><td>Rejected: the attacker steals again</td></tr>
+    <tr><td>Freeze everything forever</td><td>No legacy coin ever moves</td><td>Rejected: punishes honest holders</td></tr>
+    <tr class="chosen"><td><b>Freeze, then unlock by proof</b></td><td>Locked until the owner proves ownership in a quantum-safe way</td><td><b>Chosen</b></td></tr>
+    <tr><td>Reassign or burn frozen coins</td><td>Unclaimed coins go to a fund or are destroyed</td><td>Rejected: changes ownership by fiat</td></tr>
+  </table>
+
+  <h3>How frozen coins unlock</h3>
+  <table>
+    <tr><th>Your coins are in</th><th>Unlock path</th></tr>
+    <tr><td>An HD wallet (BIP 32 / BIP 39 seed)</td><td>A zero-knowledge proof that you know the BIP 39 seed or a hardened parent key. This is the rescue route the BIP 361 draft leaves open.</td></tr>
+    <tr><td>A hash-only output whose public key was never revealed (unspent P2PKH, P2WPKH)</td><td>Commit, delay, reveal: commit to the spend with a quantum-safe key, wait out a delay, then reveal the old key. A thief who sees the reveal is too late.</td></tr>
+    <tr><td>An output whose public key is already on-chain (early P2PK, reused addresses, Taproot) with no seed proof</td><td>Stays frozen. We say so openly, and will publish an estimate of how much BTC this covers.</td></tr>
+  </table>
+  <p>Open questions: how long the commit delay should be, and whether frozen coins ever expire. Comment on <a href="https://github.com/yoniassia/Bitcoin2x/issues">GitHub</a>.</p>
+
+  <h2 id="holders">What holders should do now</h2>
+  <ul>
+    <li><b>Nothing changes for your bitcoin today.</b> Bitcoin2x mainnet does not exist; it is dormant and may never launch.</li>
+    <li><b>Never give anyone your seed phrase or keys.</b> No one from Bitcoin2x will ever ask for them, and no "claim" site is ours. There are no BTCX tokens for sale.</li>
+    <li>Prefer addresses you have never spent from, and avoid address reuse. Coins whose public key has never appeared on-chain have the most unlock options.</li>
+    <li>Keep your seed backup. In a lifeboat fork, a seed proof is the main way to unlock coins whose keys are exposed.</li>
+    <li>Wallet, exchange and custody teams: <a href="/join/">test BIP 360 on the BTCX testnet</a> now, so the migration on Bitcoin can happen in time.</li>
+  </ul>
+
+  <h2 id="at-fork">What would happen at a lifeboat fork</h2>
+  <ol>
+    <li>A <a href="/trigger/">trigger</a> is confirmed publicly and independent signers publish a fork height and the UTXO-set hash at that height.</li>
+    <li>Your Bitcoin balance at the fork block exists on both chains. Nothing on Bitcoin changes.</li>
+    <li>On the lifeboat chain, your coins are frozen until you unlock them with one of the proofs above, into a quantum-safe P2MR address.</li>
+    <li>Replay protection means a transaction on one chain can't be replayed on the other.</li>
+  </ol>
+</section>

@@ -1,0 +1,37 @@
+<!-- {"title":"Status","description":"Bitcoin2x status: live BTCX testnet height, fork drills, BIP 360 and BIP 361 status on Bitcoin, and the lifeboat's signed UTXO hashes."} -->
+<section class="page-head wrap narrow">
+  <h1>Status</h1>
+  <p>Where each part of the plan stands today. The testnet numbers are live; everything else is updated by hand and dated.</p>
+</section>
+
+<section class="wrap narrow">
+  <h2 id="testnet">Track 1: BTCX testnet <span class="tag">Running</span></h2>
+  <div class="stats testnet-stats" id="status-live" data-api="{{EXPLORER_API}}">
+    <div class="stat"><b id="s-height" class="s-val">—</b><span>Block height</span></div>
+    <div class="stat"><b id="s-last" class="s-val">—</b><span>Last block</span></div>
+    <div class="stat"><b id="s-peers" class="s-val">—</b><span>Explorer node peers</span></div>
+    <div class="stat"><b id="s-chain" class="s-val">btcxtest</b><span>Chain</span></div>
+  </div>
+  <p class="x-small" id="s-note" aria-live="polite">Connecting to the BTCX explorer…</p>
+  <p>Seed nodes: {{SEEDS}}, port 19777. Browse blocks in the <a href="/explorer/">explorer</a>, get coins from the <a href="/testnet/#faucet">faucet</a>, or <a href="/run-a-node/">run your own node</a>.</p>
+
+  <h2 id="bitcoin">BIP 360 and BIP 361 on Bitcoin</h2>
+  <table>
+    <tr><th>Proposal</th><th>Status on Bitcoin</th><th>On BTCX testnet</th></tr>
+    <tr><td><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360</a> Pay-to-Merkle-Root</td><td>Draft; not activated</td><td>Active since the first BTCX block (163,296)</td></tr>
+    <tr><td><a href="https://bips.dev/361/">BIP 361</a> legacy signature sunset</td><td>Draft; not activated</td><td>Sunset simulation planned</td></tr>
+    <tr><td>Post-quantum signature opcodes</td><td>No BIP number yet</td><td>ML-DSA-87, ML-DSA-44 and SLH-DSA-SHA2-128s in P2MR leaves</td></tr>
+  </table>
+  <p class="x-small">Checked December 2026. Bitcoin's own status is decided by Bitcoin's users, developers and miners, not by this project.</p>
+
+  <h2 id="lifeboat">Track 2: lifeboat <span class="tag off">Dormant</span></h2>
+  <table>
+    <tr><th>Item</th><th>Status</th></tr>
+    <tr><td>Shadow-mode mainnet nodes</td><td>Not started</td></tr>
+    <tr><td>Latest signed UTXO-set hash</td><td>None published yet. Hashes will be listed here with their height, signers and the <code>gettxoutsetinfo</code> output to compare against.</td></tr>
+    <tr><td>Last fork drill</td><td>None yet. The first drill will run on the BTCX testnet; results will be posted here and in the <a href="/decisions/">decision log</a>.</td></tr>
+    <tr><td>Signer group</td><td>Not formed. Size and threshold are an <a href="/plan/#open">open question</a>.</td></tr>
+    <tr><td>Trigger</td><td>Not fired. See the <a href="/trigger/">trigger rules</a>.</td></tr>
+  </table>
+</section>
+<script src="/assets/status.js" defer></script>
