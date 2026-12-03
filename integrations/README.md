@@ -8,7 +8,7 @@ upstream as pull requests. The wallet-side rules they all follow are in
 ([btcx-integrations.yml](../.github/workflows/btcx-integrations.yml)) applies
 each patch to its pinned upstream commit and runs its tests.
 
-**Nothing here has been submitted to any upstream project.** Each folder's
+**Nothing here has been submitted to any upstream project yet.** The *Upstream PR* column gets the link once a PR is open. Each folder's
 `PR.md` is the draft text; submitting is the maintainer-facing step and is done
 by hand (below).
 
@@ -25,27 +25,27 @@ by hand (below).
 
 ### Wallets
 
-| Project | Upstream | Folder | Status |
-|---|---|---|---|
-| Bitcoin Core | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin) | [bitcoin-core](bitcoin-core/) | Native: BTCX's node is a Core fork ([core/](../core/)) |
-| Electrum (+ ElectrumX) | [spesmilo/electrum](https://github.com/spesmilo/electrum), [spesmilo/electrumx](https://github.com/spesmilo/electrumx) | [electrum](electrum/) | Tested end to end (ElectrumX: patch, unit-checked) |
-| Sparrow (drongo) | [sparrowwallet/drongo](https://github.com/sparrowwallet/drongo), [sparrowwallet/sparrow](https://github.com/sparrowwallet/sparrow) | [sparrow](sparrow/) | drongo tested end to end; app patch not built |
-| BDK | [bitcoindevkit/bdk_wallet](https://github.com/bitcoindevkit/bdk_wallet) | [bdk](bdk/) | Crate and example wallet tested end to end; upstream is a proposal |
-| BlueWallet (bitcoinjs-lib) | [BlueWallet/BlueWallet](https://github.com/BlueWallet/BlueWallet), [bitcoinjs/bitcoinjs-lib](https://github.com/bitcoinjs/bitcoinjs-lib) | [bluewallet](bluewallet/) | bitcoinjs-lib patch with unit tests; app is a proposal |
-| Specter (embit) | [cryptoadvance/specter-desktop](https://github.com/cryptoadvance/specter-desktop), [diybitcoinhardware/embit](https://github.com/diybitcoinhardware/embit) | [specter](specter/) | embit patch with unit tests |
-| Wasabi | [WalletWasabi/WalletWasabi](https://github.com/WalletWasabi/WalletWasabi) | [wasabi](wasabi/) | Proposal |
-| Nunchuk | [nunchuk-io/libnunchuk](https://github.com/nunchuk-io/libnunchuk) | [nunchuk](nunchuk/) | Proposal |
-| Blockstream Green | [Blockstream/gdk](https://github.com/Blockstream/gdk) | [blockstream-green](blockstream-green/) | Proposal |
-| Liana | [wizardsardine/liana](https://github.com/wizardsardine/liana) | [liana](liana/) | Proposal (needs a P2MR miniscript descriptor) |
+| Project | Upstream | Folder | Status | Upstream PR |
+|---|---|---|---|---|
+| Bitcoin Core | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin) | [bitcoin-core](bitcoin-core/) | Native: BTCX's node is a Core fork ([core/](../core/)) | n/a |
+| Electrum (+ ElectrumX) | [spesmilo/electrum](https://github.com/spesmilo/electrum), [spesmilo/electrumx](https://github.com/spesmilo/electrumx) | [electrum](electrum/) | Tested end to end (ElectrumX: patch, unit-checked) | not submitted yet ([draft](electrum/PR.md), [ElectrumX](electrum/electrumx/PR.md)) |
+| Sparrow (drongo) | [sparrowwallet/drongo](https://github.com/sparrowwallet/drongo), [sparrowwallet/sparrow](https://github.com/sparrowwallet/sparrow) | [sparrow](sparrow/) | drongo tested end to end; app patch not built | not submitted yet ([draft](sparrow/drongo/PR.md), [app](sparrow/PR.md)) |
+| BDK | [bitcoindevkit/bdk_wallet](https://github.com/bitcoindevkit/bdk_wallet) | [bdk](bdk/) | Crate and example wallet tested end to end; upstream is a proposal | not submitted yet ([draft](bdk/PR.md)) |
+| BlueWallet (bitcoinjs-lib) | [BlueWallet/BlueWallet](https://github.com/BlueWallet/BlueWallet), [bitcoinjs/bitcoinjs-lib](https://github.com/bitcoinjs/bitcoinjs-lib) | [bluewallet](bluewallet/) | bitcoinjs-lib patch with unit tests; app is a proposal | not submitted yet ([draft](bluewallet/bitcoinjs-lib/PR.md)) |
+| Specter (embit) | [cryptoadvance/specter-desktop](https://github.com/cryptoadvance/specter-desktop), [diybitcoinhardware/embit](https://github.com/diybitcoinhardware/embit) | [specter](specter/) | embit patch with unit tests | not submitted yet ([draft](specter/PR.md)) |
+| Wasabi | [WalletWasabi/WalletWasabi](https://github.com/WalletWasabi/WalletWasabi) | [wasabi](wasabi/) | Proposal | not submitted yet ([draft](wasabi/PR.md)) |
+| Nunchuk | [nunchuk-io/libnunchuk](https://github.com/nunchuk-io/libnunchuk) | [nunchuk](nunchuk/) | Proposal | not submitted yet ([draft](nunchuk/PR.md)) |
+| Blockstream Green | [Blockstream/gdk](https://github.com/Blockstream/gdk) | [blockstream-green](blockstream-green/) | Proposal | not submitted yet ([draft](blockstream-green/PR.md)) |
+| Liana | [wizardsardine/liana](https://github.com/wizardsardine/liana) | [liana](liana/) | Proposal (needs a P2MR miniscript descriptor) | not submitted yet ([draft](liana/PR.md)) |
 
 ### Mining pools
 
-| Project | Upstream | Folder | Status |
-|---|---|---|---|
-| ckpool | [bitbucket.org/ckolivas/ckpool](https://bitbucket.org/ckolivas/ckpool) | [ckpool](ckpool/) | Tested end to end |
-| public-pool | [benjamin-wilson/public-pool](https://github.com/benjamin-wilson/public-pool) | [public-pool](public-pool/) | Patch with unit tests |
-| DATUM Gateway | [OCEAN-xyz/datum_gateway](https://github.com/OCEAN-xyz/datum_gateway) | [datum](datum/) | Patch with unit tests |
-| Stratum V2 (SRI) | [stratum-mining/stratum](https://github.com/stratum-mining/stratum) | [stratum-v2](stratum-v2/) | Should work by configuration; untested |
+| Project | Upstream | Folder | Status | Upstream PR |
+|---|---|---|---|---|
+| ckpool | [bitbucket.org/ckolivas/ckpool](https://bitbucket.org/ckolivas/ckpool) | [ckpool](ckpool/) | Tested end to end | not submitted yet ([draft](ckpool/PR.md)) |
+| public-pool | [benjamin-wilson/public-pool](https://github.com/benjamin-wilson/public-pool) | [public-pool](public-pool/) | Patch with unit tests | not submitted yet ([draft](public-pool/PR.md)) |
+| DATUM Gateway | [OCEAN-xyz/datum_gateway](https://github.com/OCEAN-xyz/datum_gateway) | [datum](datum/) | Patch with unit tests | not submitted yet ([draft](datum/PR.md)) |
+| Stratum V2 (SRI) | [stratum-mining/stratum](https://github.com/stratum-mining/stratum) | [stratum-v2](stratum-v2/) | Should work by configuration; untested | n/a |
 
 ## Using a patch
 
