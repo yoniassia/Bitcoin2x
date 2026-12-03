@@ -1,0 +1,130 @@
+From 7379b554a3f514e9b494d6fcbe3bfdc1e6608b5d Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 21:54:21 +0000
+Subject: [PATCH] Support btcxtest, the BIP 360 (P2MR) test network
+
+Solo mode on a btcxtest node falls back to a btcxtest donation address, as it
+does for testnet and regtest, and logged payout scripts are shown as tbtcx
+addresses. Paying out to P2MR (witness v2, tbtcx1z...) addresses already worked
+through the generic witness program path; the address test now covers it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/ckpool.c            |  2 ++
+ src/ckpool.h            |  1 +
+ src/generator.c         |  2 ++
+ src/libckpool.c         |  5 +++++
+ src/stratifier.c        |  5 +++++
+ test/validate_address.c | 26 ++++++++++++++++++++++++++
+ 6 files changed, 41 insertions(+)
+
+diff --git a/src/ckpool.c b/src/ckpool.c
+index 5cce6c3..917e17e 100644
+--- a/src/ckpool.c
++++ b/src/ckpool.c
+@@ -2353,6 +2353,8 @@ int main(int argc, char **argv)
+ 	 * testing. Testnet and regtest addresses */
+ 	ckpool.tndonaddress = "tb1qdxclx2qxdh0g67j27v6y6ls0xm9cl2w2xktjq2";
+ 	ckpool.rtdonaddress = "bcrt1qlk935ze2fsu86zjp395uvtegztrkaezawxx0wf";
++	/* btcxtest, the BIP 360 (P2MR) test network: the public BTCX faucet */
++	ckpool.btcxdonaddress = "tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9";
+ 
+ 	if (!ckpool.btcaddress && !ckpool.btcsolo && !ckpool.proxy)
+ 		quit(0, "Non solo mining must have a btcaddress in config, aborting!");
+diff --git a/src/ckpool.h b/src/ckpool.h
+index b3ff3b8..6969f0f 100644
+--- a/src/ckpool.h
++++ b/src/ckpool.h
+@@ -280,6 +280,7 @@ struct ckpool_instance {
+ 	char *donaddress; // Donation address
+ 	char *tndonaddress; // Testnet donation address
+ 	char *rtdonaddress; // Regtest donation address
++	char *btcxdonaddress; // BTCX testnet (btcxtest, BIP 360) donation address
+ 	bool donscript; // Donation is a script
+ 	bool donsegwit; // Donation is segwit
+ 	bool donvalid; // Donation address works on this network
+diff --git a/src/generator.c b/src/generator.c
+index b41743d..578ac67 100644
+--- a/src/generator.c
++++ b/src/generator.c
+@@ -333,6 +333,8 @@ static bool server_alive(server_instance_t *si, bool pinging)
+ 			ckpool.btcaddress = ckpool.tndonaddress;
+ 		else if (validate_address(cs, ckpool.rtdonaddress, &ckpool.script, &ckpool.segwit))
+ 			ckpool.btcaddress = ckpool.rtdonaddress;
++		else if (validate_address(cs, ckpool.btcxdonaddress, &ckpool.script, &ckpool.segwit))
++			ckpool.btcaddress = ckpool.btcxdonaddress;
+ 	}
+ 
+ 	if (!ckpool.node && !validate_address(cs, ckpool.btcaddress, &ckpool.script, &ckpool.segwit)) {
+diff --git a/src/libckpool.c b/src/libckpool.c
+index c47ba09..f737b5d 100644
+--- a/src/libckpool.c
++++ b/src/libckpool.c
+@@ -2313,6 +2313,11 @@ bool txn_to_address(char *addr, const size_t alen, const uchar *script, const in
+ 			hrp = "bcrt";
+ 			p2pkh = 0x6f;
+ 			p2sh = 0xc4;
++		} else if (bech32_hrp_is(ref, "tbtcx")) {
++			/* btcxtest (BIP 360 test network), e.g. P2MR tbtcx1z... */
++			hrp = "tbtcx";
++			p2pkh = 0x6f;
++			p2sh = 0xc4;
+ 		} else if (bech32_hrp_is(ref, "tb") || refver == 0x6f || refver == 0xc4) {
+ 			/* Testnet and signet share their prefixes. */
+ 			hrp = "tb";
+diff --git a/src/stratifier.c b/src/stratifier.c
+index 28a7136..e607358 100644
+--- a/src/stratifier.c
++++ b/src/stratifier.c
+@@ -11405,6 +11405,11 @@ void *stratifier(void *arg)
+ 			sdata->dontxnlen = address_to_txn(sdata->dontxnbin, ckpool.donaddress, ckpool.donscript, ckpool.donsegwit);
+ 			LOGNOTICE("BTC regtest donation address valid %s", ckpool.donaddress);
+ 			ckpool.regtest = true;
++		} else if (generator_checkaddr(ckpool.btcxdonaddress, &ckpool.donscript, &ckpool.donsegwit)) {
++			ckpool.donaddress = ckpool.btcxdonaddress;
++			ckpool.donvalid = true;
++			sdata->dontxnlen = address_to_txn(sdata->dontxnbin, ckpool.donaddress, ckpool.donscript, ckpool.donsegwit);
++			LOGNOTICE("BTCX testnet donation address valid %s", ckpool.donaddress);
+ 		} else
+ 			LOGNOTICE("No valid donation address found");
+ 	}
+diff --git a/test/validate_address.c b/test/validate_address.c
+index b1bbe0e..49bf59e 100644
+--- a/test/validate_address.c
++++ b/test/validate_address.c
+@@ -167,6 +167,32 @@ int main(void)
+ 			}
+ 		}
+ 	}
++	/* BIP 360 P2MR (witness v2) on btcxtest and regtest, both directions. */
++	{
++		const char *addrs[] = {
++			"tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc",
++			"bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt",
++		};
++		const char *spk = "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b";
++		char back[96], hex[2 * 34 + 1];
++		unsigned int i;
++
++		for (i = 0; i < 2; i++) {
++			int len = address_to_txn(output, addrs[i], false, true);
++
++			if (len != 34 || (unsigned char)output[0] != 0x52 || output[1] != 32)
++				fail("P2MR address script");
++			__bin2hex(hex, (uchar *)output, 34);
++			if (strcmp(hex, spk))
++				fail("P2MR witness program");
++			if (!txn_to_address(back, sizeof(back), (uchar *)output, len, addrs[i]) ||
++			    strcmp(back, addrs[i]))
++				fail("P2MR script back to address");
++		}
++		if (!txn_to_address(back, sizeof(back), (uchar *)output, 34, "tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9") ||
++		    strcmp(back, addrs[0]))
++			fail("btcxtest chain from a v0 reference address");
++	}
+ 	printf("validate_address: RPC escaping, full input and decoder guards OK\n");
+ 	return 0;
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,168 @@
+name: BTCX integrations
+
+# Checks the wallet and pool integration patches in integrations/: each patch must
+# apply to its pinned upstream commit and pass its own tests, and the deep
+# integrations must derive, fund and spend P2MR outputs against a real BTCX node.
+on:
+  push:
+    branches: [master]
+    paths: ['integrations/**', '.github/workflows/btcx-integrations.yml']
+  pull_request:
+    paths: ['integrations/**', '.github/workflows/btcx-integrations.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btcx-integrations-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WORK: ${{ github.workspace }}/work
+  GIT_AUTHOR_NAME: btcx-ci
+  GIT_AUTHOR_EMAIL: btcx-ci@localhost
+
+jobs:
+  reference:
+    name: reference implementation and vectors
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install "cryptography>=46"
+      - name: Vectors are up to date
+        run: |
+          python integrations/vectors/generate.py > /tmp/v.json
+          diff -u integrations/vectors/btcx-wallet-vectors.json /tmp/v.json
+      - run: python integrations/_reference/test_btcx_p2mr.py -v
+
+  electrum:
+    name: Electrum and ElectrumX patches
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsecp256k1-dev
+      - name: Apply
+        run: |
+          integrations/tools/apply.sh integrations/electrum "$WORK"
+          integrations/tools/apply.sh integrations/electrum/electrumx "$WORK"
+      - name: Electrum tests
+        working-directory: work/electrum
+        run: |
+          pip install -r contrib/requirements/requirements.txt "cryptography>=46" pytest
+          python -m pytest -q tests/test_p2mr.py tests/test_commands.py tests/test_bitcoin.py -k "not pyaes and not pycryptodomex"
+      - name: ElectrumX coin class
+        working-directory: work/electrumx/src
+        run: python -c "from electrumx.lib.coins import Coin; c = Coin.lookup_coin_class('Bitcoin', 'btcxtest'); assert c.RPC_PORT == 19776; print(c)"
+
+  bdk:
+    name: BDK crate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: integrations/bdk/btcx-p2mr
+      - working-directory: integrations/bdk/btcx-p2mr
+        run: cargo test --release --locked
+
+  drongo:
+    name: Sparrow (drongo) patch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Apply
+        run: |
+          integrations/tools/apply.sh integrations/sparrow/drongo "$WORK"
+          integrations/tools/apply.sh integrations/sparrow "$WORK"
+      - name: drongo tests (all)
+        working-directory: work/drongo
+        run: ./gradlew test
+
+  ckpool:
+    name: ckpool patch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential autoconf automake libtool pkgconf yasm libzmq3-dev
+      - run: integrations/tools/apply.sh integrations/ckpool "$WORK"
+      - name: Build and address tests
+        working-directory: work/ckpool
+        run: |
+          ./autogen.sh && ./configure && make -j"$(nproc)"
+          make -C test check TESTS=validate_address
+
+  e2e:
+    name: end to end against a BTCX node
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 700M
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: integrations/bdk/btcx-p2mr
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkgconf ccache \
+            libevent-dev libboost-dev libsqlite3-dev libsecp256k1-dev autoconf automake libtool yasm libzmq3-dev
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-core-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-core-${{ runner.os }}-
+      - name: Build bitcoind (BTCX)
+        working-directory: core
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_GUI=OFF \
+            -DBUILD_BENCH=OFF -DBUILD_FUZZ_BINARY=OFF -DBUILD_TESTS=OFF -DBUILD_UTIL=OFF -DBUILD_TX=OFF -DBUILD_WALLET_TOOL=OFF \
+            -DBUILD_CLI=OFF
+          cmake --build build -j"$(nproc)" --target bitcoind
+      - name: Apply patches
+        run: |
+          integrations/tools/apply.sh integrations/electrum "$WORK"
+          integrations/tools/apply.sh integrations/sparrow/drongo "$WORK"
+          integrations/tools/apply.sh integrations/ckpool "$WORK"
+      - name: Build integrations
+        run: |
+          pip install -r work/electrum/contrib/requirements/requirements.txt "cryptography>=46"
+          (cd integrations/bdk/btcx-p2mr && cargo build --release --locked --example bdk_p2mr_wallet)
+          (cd work/drongo && ./gradlew -q classes && ./gradlew -q -I ../../integrations/tools/e2e/print-classpath.gradle printClasspath | tail -1 > ../drongo.cp)
+          (cd work/ckpool && ./autogen.sh && ./configure && make -j"$(nproc)")
+      - name: End-to-end checks
+        run: |
+          python integrations/tools/e2e/run_e2e.py --bitcoind core/build/bin/bitcoind \
+            --electrum work/electrum \
+            --bdk-example integrations/bdk/btcx-p2mr/target/release/examples/bdk_p2mr_wallet \
+            --drongo-classpath "$(cat work/drongo.cp)" \
+            --ckpool work/ckpool/src/ckpool | tee e2e.log
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### BTCX integrations end to end'; echo; echo '```'; grep -E '^(PASS|FAIL)' e2e.log || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

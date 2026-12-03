@@ -1,0 +1,1 @@
+allprojects { afterEvaluate { tasks.register('printClasspath') { doLast { println sourceSets.main.runtimeClasspath.asPath } } } }

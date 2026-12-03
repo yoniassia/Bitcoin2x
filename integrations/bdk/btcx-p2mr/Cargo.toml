@@ -1,0 +1,19 @@
+[package]
+name = "btcx-p2mr"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "BIP 360 P2MR outputs with post-quantum (ML-DSA) keys for rust-bitcoin / BDK wallets, BTCX testnet profile"
+repository = "https://github.com/yoniassia/Bitcoin2x"
+rust-version = "1.75"
+
+[dependencies]
+bitcoin = { version = "0.32.8", default-features = false, features = ["std"] }
+fips204 = { version = "0.4", default-features = false, features = ["default-rng", "ml-dsa-44", "ml-dsa-87"] }
+sha3 = "0.10"
+
+[dev-dependencies]
+serde_json = "1"
+hex = "0.4"
+bdk_chain = "0.23.4"
+bdk_bitcoind_rpc = "0.22.1"

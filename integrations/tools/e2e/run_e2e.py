@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""End-to-end checks of the BTCX integrations against a real BTCX node (regtest).
+
+    run_e2e.py --bitcoind core/build/bin/bitcoind \
+        [--electrum DIR] [--bdk-example BIN] [--drongo-classpath CP] [--ckpool BIN]
+
+For every integration given, it derives a single-key P2MR address with that
+integration's own code, has the node fund it, signs the ML-DSA-87 spend with
+that integration's code and requires the node to accept it into the mempool and
+a block. The reference implementation (integrations/_reference) always runs,
+and its addresses are also cross-checked with the node's createp2mraddress.
+
+ckpool: the pool pays its coinbase to a P2MR address; a minimal stratum client
+takes a job from ckpool, the script solves the (trivial) regtest proof of work
+for it and submits the block to the node, then spends that coinbase output
+with a post-quantum signature after it matures.
+
+Prints one line per check and a JSON summary; exits non-zero if any check failed.
+"""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "_reference"))
+import btcx_p2mr as ref  # noqa: E402
+
+ROOT_SEED = bytes(64)          # the all-zero root seed of the shared vectors
+RPC_USER, RPC_PASS = "btcx", "e2e"
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+class RPC:
+    def __init__(self, port):
+        self.url = f"http://127.0.0.1:{port}/"
+        self.auth = base64.b64encode(f"{RPC_USER}:{RPC_PASS}".encode()).decode()
+
+    def __call__(self, method, *params, wallet=None):
+        url = self.url + (f"wallet/{wallet}" if wallet else "")
+        req = urllib.request.Request(url, json.dumps({"jsonrpc": "1.0", "id": 1, "method": method, "params": list(params)}).encode(),
+                                     {"Authorization": "Basic " + self.auth, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r:
+                out = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            out = json.loads(e.read())
+        if out.get("error"):
+            raise RuntimeError(f"{method}: {out['error']}")
+        return out["result"]
+
+    def __getattr__(self, name):
+        return lambda *p, **kw: self(name, *p, **kw)
+
+
+class Node:
+    def __init__(self, bitcoind):
+        self.dir = tempfile.mkdtemp(prefix="btcx-e2e-")
+        self.rpc_port, self.p2p_port = free_port(), free_port()
+        self.proc = subprocess.Popen([bitcoind, "-regtest", f"-datadir={self.dir}", f"-rpcport={self.rpc_port}", f"-port={self.p2p_port}",
+                                      f"-rpcuser={RPC_USER}", f"-rpcpassword={RPC_PASS}", "-server", "-listen=0", "-txindex",
+                                      "-fallbackfee=0.0001", "-printtoconsole=0"], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        self.rpc = RPC(self.rpc_port)
+        for _ in range(120):
+            try:
+                self.rpc.getblockchaininfo()
+                break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            raise RuntimeError("bitcoind did not start")
+        self.rpc.createwallet("w")
+        self.addr = self.rpc.getnewaddress(wallet="w")
+        self.rpc.generatetoaddress(101, self.addr)
+
+    def stop(self):
+        try:
+            self.rpc.stop()
+            self.proc.wait(30)
+        except Exception:
+            self.proc.kill()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def fund(self, address, amount=1.0):
+        """Send `amount` to address and confirm it. Returns (txid, vout, sats, spk hex)."""
+        txid = self.rpc.sendtoaddress(address, amount, wallet="w")
+        self.rpc.generatetoaddress(1, self.addr)
+        tx = self.rpc.getrawtransaction(txid, True)
+        for o in tx["vout"]:
+            if o["scriptPubKey"].get("address") == address:
+                return txid, o["n"], int(round(o["value"] * 1e8)), o["scriptPubKey"]["hex"]
+        raise RuntimeError("funding output not found")
+
+    def unsigned_spend(self, txid, vout, sats, fee=100_000):
+        dest = self.rpc.getnewaddress(wallet="w")
+        return self.rpc.createrawtransaction([{"txid": txid, "vout": vout}], [{dest: (sats - fee) / 1e8}])
+
+    def accept_and_mine(self, raw):
+        res = self.rpc.testmempoolaccept([raw])[0]
+        if not res["allowed"]:
+            raise RuntimeError(f"node refused the spend: {res.get('reject-reason')}")
+        txid = self.rpc.sendrawtransaction(raw)
+        self.rpc.generatetoaddress(1, self.addr)
+        conf = self.rpc.getrawtransaction(txid, True).get("confirmations", 0)
+        if conf < 1:
+            raise RuntimeError("spend not mined")
+        dec = self.rpc.decoderawtransaction(raw)
+        return {"txid": txid, "vsize": dec["vsize"], "witness_items": len(dec["vin"][0]["txinwitness"])}
+
+
+def ref_spend_tx(unsigned_hex, sats, spk):
+    """Parse a 1-input transaction from createrawtransaction into the reference Tx type."""
+    b = bytes.fromhex(unsigned_hex)
+    version = struct.unpack_from("<i", b, 0)[0]
+    pos = 4
+    assert b[pos] == 1
+    pos += 1
+    txid = b[pos:pos + 32][::-1]
+    vout, = struct.unpack_from("<I", b, pos + 32)
+    pos += 36
+    sl = b[pos]
+    pos += 1 + sl
+    seq, = struct.unpack_from("<I", b, pos)
+    pos += 4
+    nout = b[pos]
+    pos += 1
+    outs = []
+    for _ in range(nout):
+        v, = struct.unpack_from("<q", b, pos)
+        pos += 8
+        n = b[pos]
+        pos += 1
+        outs.append(ref.TxOut(v, b[pos:pos + n]))
+        pos += n
+    lock, = struct.unpack_from("<I", b, pos)
+    return ref.Tx(version, [ref.TxIn(txid, vout, seq)], outs, lock), [ref.TxOut(sats, bytes.fromhex(spk))]
+
+
+# ---------------------------------------------------------------------------
+
+
+def check_reference(node):
+    out = {}
+    for algo in ("mldsa87", "mldsa44"):
+        for index in (0, 1):
+            k = ref.pq_keygen(algo, ref.pq_hd_seed(ROOT_SEED, algo, 0, 0, index))
+            t = ref.single_key_p2mr(k.pubkey)
+            got = node.rpc.createp2mraddress([{"script": t.leaf_script.hex(), "leaf_version": ref.LEAF_PQ_TAPSCRIPT},
+                                              {"script": t.padding_script.hex(), "leaf_version": ref.LEAF_TAPSCRIPT}])
+            if got["address"] != t.address(ref.BTCX_REGTEST) or got["leaves"][0]["control_block"] != t.control_block.hex():
+                raise RuntimeError(f"createp2mraddress disagrees for {algo}/{index}")
+    k = ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 0))
+    t = ref.single_key_p2mr(k.pubkey)
+    txid, vout, sats, spk = node.fund(t.address(ref.BTCX_REGTEST))
+    tx, spent = ref_spend_tx(node.unsigned_spend(txid, vout, sats), sats, spk)
+    ref.sign_single_key_input(tx, 0, spent, k)
+    out.update(node.accept_and_mine(tx.serialize().hex()))
+    out["createp2mraddress_matches"] = 4
+    return out
+
+
+def check_electrum(node, electrum_dir):
+    sys.path.insert(0, electrum_dir)
+    from electrum import constants, p2mr, bitcoin  # noqa
+    constants.BitcoinRegtest.set_as_network()
+    k = p2mr.derive_key(ROOT_SEED, 0)
+    t = p2mr.single_key_p2mr(k.pubkey)
+    addr = t.address()
+    if addr != ref.single_key_p2mr(k.pubkey).address(ref.BTCX_REGTEST):
+        raise RuntimeError("electrum address differs from the reference")
+    if not bitcoin.is_p2mr_address(addr):
+        raise RuntimeError("electrum does not recognise its own P2MR address")
+    txid, vout, sats, spk = node.fund(addr)
+    rtx, spent = ref_spend_tx(node.unsigned_spend(txid, vout, sats), sats, spk)
+    tx = p2mr.Tx(rtx.version, [p2mr.TxIn(i.txid, i.vout, i.sequence) for i in rtx.vin],
+                 [p2mr.TxOut(o.value, o.script_pubkey) for o in rtx.vout], rtx.locktime)
+    p2mr.sign_single_key_input(tx, 0, [p2mr.TxOut(sats, bytes.fromhex(spk))], k)
+    return {"address": addr, **node.accept_and_mine(tx.serialize().hex())}
+
+
+def check_bdk(node, example):
+    base = [example, "--root-seed", ROOT_SEED.hex(), "--network", "regtest", "--rpc", f"http://127.0.0.1:{node.rpc_port}",
+            "--user", RPC_USER, "--pass", RPC_PASS]
+    info = json.loads(subprocess.check_output(base + ["address", "0"]))
+    node.fund(info["address"], 1.0)
+    node.fund(info["address"], 0.5)
+    bal = json.loads(subprocess.check_output(base + ["balance"]))
+    if bal["balance_sat"] != 150_000_000 or bal["utxos"] != 2:
+        raise RuntimeError(f"bdk balance {bal}")
+    dest = node.rpc.getnewaddress(wallet="w")
+    sent = json.loads(subprocess.check_output(base + ["send", dest, "120000000", "3"]))
+    node.rpc.generatetoaddress(1, node.addr)
+    if node.rpc.getrawtransaction(sent["txid"], True).get("confirmations", 0) < 1:
+        raise RuntimeError("bdk spend not mined")
+    after = json.loads(subprocess.check_output(base + ["balance"]))
+    expected_change = 150_000_000 - 120_000_000 - sent["fee_sat"]
+    if after["balance_sat"] != expected_change:
+        raise RuntimeError(f"bdk change {after} != {expected_change}")
+    return {"address": info["address"], "inputs": 2, **sent, "change_sat": after["balance_sat"]}
+
+
+def check_drongo(node, classpath):
+    runner = os.path.join(HERE, "DrongoE2E.java")
+    java = [os.environ.get("JAVA", "java"), "-cp", classpath, runner]
+    addr = subprocess.check_output(java + ["address", ROOT_SEED.hex()], text=True).split()[-1]
+    if addr != ref.single_key_p2mr(ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 0)).pubkey).address(ref.BTCX_REGTEST):
+        raise RuntimeError(f"drongo address {addr} differs from the reference")
+    txid, vout, sats, spk = node.fund(addr)
+    unsigned = node.unsigned_spend(txid, vout, sats)
+    signed = subprocess.check_output(java + ["sign", ROOT_SEED.hex(), unsigned, str(sats)], text=True).split()[-1]
+    return {"address": addr, **node.accept_and_mine(signed)}
+
+
+# --- ckpool ----------------------------------------------------------------
+
+def sha256d(b):
+    return hashlib.sha256(hashlib.sha256(b).digest()).digest()
+
+
+def parse_varint(b, pos):
+    n = b[pos]
+    if n < 0xfd:
+        return n, pos + 1
+    if n == 0xfd:
+        return struct.unpack_from("<H", b, pos + 1)[0], pos + 3
+    if n == 0xfe:
+        return struct.unpack_from("<I", b, pos + 1)[0], pos + 5
+    return struct.unpack_from("<Q", b, pos + 1)[0], pos + 9
+
+
+def parse_legacy_coinbase(b):
+    pos = 4
+    nin, pos = parse_varint(b, pos)
+    assert nin == 1
+    pos += 36
+    sl, pos = parse_varint(b, pos)
+    pos += sl + 4
+    in_end = pos
+    nout, pos = parse_varint(b, pos)
+    outs = []
+    for _ in range(nout):
+        v, = struct.unpack_from("<q", b, pos)
+        pos += 8
+        n, pos = parse_varint(b, pos)
+        outs.append((v, b[pos:pos + n]))
+        pos += n
+    return {"version": b[:4], "inputs": b[4:in_end], "outputs": b[in_end:pos], "locktime": b[pos:pos + 4], "outs": outs}
+
+
+def check_ckpool(node, ckpool_bin):
+    k = ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 7))
+    t = ref.single_key_p2mr(k.pubkey)
+    payout = t.address(ref.BTCX_REGTEST)
+    work = tempfile.mkdtemp(prefix="btcx-ckpool-")
+    port = free_port()
+    conf = {"btcd": [{"url": f"127.0.0.1:{node.rpc_port}", "auth": RPC_USER, "pass": RPC_PASS, "notify": False}],
+            "btcaddress": payout, "serverurl": [f"127.0.0.1:{port}"], "mindiff": 1, "startdiff": 1,
+            "logdir": os.path.join(work, "logs"), "blockpoll": 100}
+    with open(os.path.join(work, "ckpool.conf"), "w") as f:
+        json.dump(conf, f)
+    log = open(os.path.join(work, "stdout.log"), "w")
+    proc = subprocess.Popen([ckpool_bin, "-c", os.path.join(work, "ckpool.conf"), "-s", os.path.join(work, "sock"), "-k", "-l", "7"],
+                            stdout=log, stderr=subprocess.STDOUT, cwd=work)
+    try:
+        sock = None
+        for _ in range(60):
+            try:
+                sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+                break
+            except OSError:
+                if proc.poll() is not None:
+                    raise RuntimeError("ckpool exited: " + open(os.path.join(work, "stdout.log")).read()[-2000:])
+                time.sleep(0.5)
+        if sock is None:
+            raise RuntimeError("ckpool did not open its stratum port")
+        f = sock.makefile("rw")
+        f.write(json.dumps({"id": 1, "method": "mining.subscribe", "params": ["btcx-e2e/1"]}) + "\n")
+        f.write(json.dumps({"id": 2, "method": "mining.authorize", "params": ["btcx-e2e", "x"]}) + "\n")
+        f.flush()
+        en1 = en2size = job = None
+        deadline = time.time() + 60
+        while job is None and time.time() < deadline:
+            line = f.readline()
+            if not line:
+                break
+            m = json.loads(line)
+            if m.get("id") == 1 and m.get("result"):
+                en1, en2size = m["result"][1], m["result"][2]
+            elif m.get("method") == "mining.notify":
+                job = m["params"]
+        if job is None or en1 is None:
+            raise RuntimeError("no stratum job from ckpool")
+        _, prevhash, coinb1, coinb2, branches, version, nbits, ntime = job[:8]
+        coinbase = bytes.fromhex(coinb1 + en1 + "00" * en2size + coinb2)
+        cb = parse_legacy_coinbase(coinbase)
+        p2mr_outs = [v for v, spk in cb["outs"] if spk == t.script_pubkey]
+        if not p2mr_outs or p2mr_outs[0] <= 0:
+            raise RuntimeError(f"coinbase does not pay the P2MR address: {[(v, s.hex()) for v, s in cb['outs']]}")
+        root = sha256d(coinbase)
+        for br in branches:
+            root = sha256d(root + bytes.fromhex(br))
+        ph = bytes.fromhex(prevhash)
+        ph = b"".join(ph[i:i + 4][::-1] for i in range(0, 32, 4))   # stratum word order -> internal
+        if ph[::-1].hex() != node.rpc.getbestblockhash():
+            raise RuntimeError("stratum prevhash does not match the node tip")
+        target = int(nbits[2:], 16) << (8 * (int(nbits[:2], 16) - 3))
+        head = struct.pack("<I", int(version, 16)) + ph + root + struct.pack("<I", int(ntime, 16)) + struct.pack("<I", int(nbits, 16))
+        for nonce in range(1 << 20):
+            h = sha256d(head + struct.pack("<I", nonce))
+            if int.from_bytes(h, "little") <= target:
+                break
+        header = head + struct.pack("<I", nonce)
+        has_commitment = any(spk[:6] == bytes.fromhex("6a24aa21a9ed") for v, spk in cb["outs"])
+        if has_commitment:
+            cbw = cb["version"] + b"\x00\x01" + cb["inputs"] + cb["outputs"] + b"\x01\x20" + bytes(32) + cb["locktime"]
+        else:
+            cbw = coinbase
+        if branches:
+            raise RuntimeError("expected an empty mempool (coinbase-only block)")
+        res = node.rpc.submitblock((header + b"\x01" + cbw).hex())
+        if res is not None:
+            raise RuntimeError(f"submitblock: {res}")
+        blk = node.rpc.getblock(node.rpc.getbestblockhash(), 2)
+        cbtx = blk["tx"][0]
+        n = [o["n"] for o in cbtx["vout"] if o["scriptPubKey"]["hex"] == t.script_pubkey.hex()][0]
+        sats = int(round(cbtx["vout"][n]["value"] * 1e8))
+        node.rpc.generatetoaddress(100, node.addr)
+        tx, spent = ref_spend_tx(node.unsigned_spend(cbtx["txid"], n, sats), sats, t.script_pubkey.hex())
+        ref.sign_single_key_input(tx, 0, spent, k)
+        spend = node.accept_and_mine(tx.serialize().hex())
+        return {"payout": payout, "block_height": blk["height"], "coinbase_p2mr_sat": sats, "matured_spend": spend}
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except Exception:
+            proc.kill()
+        log.close()
+        if os.environ.get("KEEP_CKPOOL_LOGS"):
+            print("ckpool logs in", work)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bitcoind", required=True)
+    ap.add_argument("--electrum")
+    ap.add_argument("--bdk-example")
+    ap.add_argument("--drongo-classpath")
+    ap.add_argument("--ckpool")
+    a = ap.parse_args()
+    node = Node(a.bitcoind)
+    results, failed = {}, False
+    checks = [("reference", lambda: check_reference(node))]
+    if a.electrum:
+        checks.append(("electrum", lambda: check_electrum(node, a.electrum)))
+    if a.bdk_example:
+        checks.append(("bdk", lambda: check_bdk(node, a.bdk_example)))
+    if a.drongo_classpath:
+        checks.append(("drongo", lambda: check_drongo(node, a.drongo_classpath)))
+    if a.ckpool:
+        checks.append(("ckpool", lambda: check_ckpool(node, a.ckpool)))
+    try:
+        for name, fn in checks:
+            try:
+                results[name] = {"ok": True, **fn()}
+                print(f"PASS {name}: {json.dumps(results[name])}", flush=True)
+            except Exception as e:
+                failed = True
+                results[name] = {"ok": False, "error": str(e)}
+                print(f"FAIL {name}: {e}", flush=True)
+                traceback.print_exc()
+    finally:
+        node.stop()
+    print(json.dumps(results, indent=1))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
