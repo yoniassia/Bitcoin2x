@@ -1,4 +1,4 @@
-From 7379b554a3f514e9b494d6fcbe3bfdc1e6608b5d Mon Sep 17 00:00:00 2001
+From d898beeedffe2685f0595cf8443abba5695dd638 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:54:21 +0000
 Subject: [PATCH] Support btcxtest, the BIP 360 (P2MR) test network
@@ -10,14 +10,35 @@ through the generic witness program path; the address test now covers it.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
+ src/bitcoin.c           |  9 +++++++++
  src/ckpool.c            |  2 ++
  src/ckpool.h            |  1 +
  src/generator.c         |  2 ++
  src/libckpool.c         |  5 +++++
  src/stratifier.c        |  5 +++++
  test/validate_address.c | 26 ++++++++++++++++++++++++++
- 6 files changed, 41 insertions(+)
+ 7 files changed, 50 insertions(+)
 
+diff --git a/src/bitcoin.c b/src/bitcoin.c
+index 6519b8c..8526a0e 100644
+--- a/src/bitcoin.c
++++ b/src/bitcoin.c
+@@ -85,6 +85,15 @@ bool validate_address(connsock_t *cs, const char *address, bool *script, bool *s
+ 	}
+ 	ret = true;
+ 	tmp_val = yyjson_obj_get(res_val, "isscript");
++	if (!tmp_val && yyjson_is_true(yyjson_obj_get(res_val, "iswitness"))) {
++		/* bitcoind reports no isscript for witness versions it has no
++		 * address type for, such as v2 (BIP 360 P2MR, tbtcx1z... on
++		 * btcxtest). The output script is fully given by the bech32m
++		 * address, which segaddress_to_txn() decodes. */
++		*segwit = true;
++		LOGDEBUG("Bitcoin address %s IS valid segwit (witness version without isscript)", address);
++		goto out;
++	}
+ 	if (unlikely(!tmp_val)) {
+ 		/* All recent bitcoinds with wallet support built in should
+ 		 * support this, if not, look for addresses the braindead way
 diff --git a/src/ckpool.c b/src/ckpool.c
 index 5cce6c3..917e17e 100644
 --- a/src/ckpool.c

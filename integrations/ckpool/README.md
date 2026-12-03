@@ -9,10 +9,13 @@
 | Patch | [`patches/`](patches/) |
 | Draft upstream text | [PR.md](PR.md) (ckpool takes patches by email or Bitbucket PR) |
 
-ckpool already builds coinbase outputs for any witness version from the
-address bitcoind validates, so paying a pool's or solo miner's reward to a
-P2MR address (`tbtcx1z…`) works unchanged against a BTCX node. The patch:
+ckpool already builds coinbase outputs for any witness version, but its
+`validate_address()` rejected P2MR addresses: bitcoind's `validateaddress`
+returns no `isscript` field for witness v2, and ckpool treated that as an
+unsupported address. Found by the end-to-end test. The patch:
 
+* accepts addresses bitcoind reports as valid witness programs without
+  `isscript` (src/bitcoin.c), so a P2MR `btcaddress` or miner username works;
 * adds a btcxtest donation/fallback address (the public BTCX faucet), so solo
   mode (`-B`) without `btcaddress` starts on btcxtest as it does on testnet
   and regtest;
