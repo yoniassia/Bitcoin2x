@@ -1,0 +1,31 @@
+<!-- {"title":"FAQ","description":"Frequently asked questions about Bitcoin2x, BIP 360, P2MR and post-quantum Bitcoin."} -->
+<section class="page-head wrap narrow">
+  <h1>Frequently asked questions</h1>
+</section>
+
+<section class="wrap narrow">
+  <h2>The basics</h2>
+  <details open><summary>What is Bitcoin2x?</summary><p>An experimental, open-source fork of Bitcoin that tests quantum-resistant outputs (BIP 360 P2MR) and post-quantum signatures on a public testnet.</p></details>
+  <details><summary>Is BTX a new coin I can buy?</summary><p>No. Bitcoin2x runs on testnet only, and testnet coins have no value. Anyone selling "BTX" as Bitcoin2x is not connected to this project. Other projects use the BTX ticker too, so check where you are.</p></details>
+  <details><summary>Does Bitcoin2x replace or compete with Bitcoin?</summary><p>No. It is a test network for ideas that could one day be proposed for Bitcoin. Bitcoin's own upgrade decisions belong to Bitcoin's users and developers.</p></details>
+  <details><summary>Is this related to the 2017 "SegWit2x" fork?</summary><p>No. SegWit2x was a 2017 proposal to double Bitcoin's block size, and it was called off. Bitcoin2x shares only the name and has nothing to do with block size.</p></details>
+  <details><summary>Is it affiliated with BTQ Technologies or the BIP 360 authors?</summary><p>No. Bitcoin2x builds on their public work and credits it, but it is an independent project.</p></details>
+
+  <h2>Quantum computing</h2>
+  <details><summary>Can quantum computers break Bitcoin today?</summary><p>No. No existing quantum computer can run Shor's algorithm at the scale needed to break a 256-bit elliptic-curve key. The concern is about the future, and about how long an upgrade takes.</p></details>
+  <details><summary>Which coins would be at risk first?</summary><p>Coins whose public key is already on-chain: early pay-to-public-key outputs, reused addresses, and Taproot outputs, whose address is itself a public key. Coins in unused hashed addresses (P2PKH, P2WPKH) only reveal the key when spent.</p></details>
+  <details><summary>Doesn't quantum computing break SHA-256 mining too?</summary><p>Grover's algorithm gives at most a quadratic speed-up against hashing, which is far less dramatic and is offset by difficulty adjustment. Signatures are the urgent problem, not proof-of-work.</p></details>
+
+  <details><summary>What did the NSA announce in December 2026?</summary><p>On December 2, 2026 the NSA told national security system owners to accelerate the move to post-quantum cryptography immediately, citing AI-assisted cryptanalysis disclosed by AI companies as well as quantum computing. No algorithm was declared broken, and the agencies said there is no immediate, widespread threat. See <a href="/#why-now">our summary</a>.</p></details>
+
+  <h2>BIP 360 and P2MR</h2>
+  <details><summary>What does P2MR stand for?</summary><p>Pay-to-Merkle-Root. The output commits only to the Merkle root of a script tree. It was previously named P2QRH and then P2TSH.</p></details>
+  <details><summary>Is P2MR fully quantum-safe?</summary><p>On its own, it protects against long-exposure attacks. Protecting the moment of spending also needs post-quantum signatures inside the leaf script, which is what Bitcoin2x adds on testnet.</p></details>
+  <details><summary>Why are transactions bigger?</summary><p>An ML-DSA-44 signature is 2,420 bytes, against 64 bytes for Schnorr. Even with the witness discount, post-quantum spends cost more block space. See <a href="/how-it-works/">How it works</a>.</p></details>
+  <details><summary>Do Lightning and multisig still work?</summary><p>Yes, in principle. They use script-path constructions (multisig, timelocks, hash locks) that can be placed in P2MR leaves. Wallets and protocols need updating to use them.</p></details>
+  <details><summary>What address prefix does P2MR use?</summary><p>On Bitcoin-format networks it is witness version 2, so addresses start with <code>bc1z</code> (mainnet) or <code>tb1z</code> (testnet). The BTX testnet's own prefix will be announced with the node release.</p></details>
+
+  <h2>Using the testnet</h2>
+  <details><summary>Where do I download the node?</summary><p>Releases are being prepared. The <a href="/download/">download page</a> will list signed builds.</p></details>
+  <details><summary>Can I mine?</summary><p>Yes, once the testnet launches. It uses SHA-256 and testnet difficulty is low enough for a CPU. See <a href="/getting-started/#miners">mining</a>.</p></details>
+</section>

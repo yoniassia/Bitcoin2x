@@ -1,0 +1,11 @@
+{
+  "name": "bitcoin2x-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/p2mr.test.mjs",
+    "preview": "npx --yes serve@14.2.4 dist"
+  },
+  "license": "MIT"
+}

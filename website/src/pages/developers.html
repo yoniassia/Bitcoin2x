@@ -1,0 +1,124 @@
+<!-- {"title":"Developers","description":"Developer documentation for Bitcoin2x: P2MR construction, post-quantum signatures, RPC, test vectors and an in-browser P2MR address tool."} -->
+<section class="page-head wrap narrow">
+  <h1>Developer documentation</h1>
+  <p>What you need to build wallets, explorers, Lightning-style contracts and tooling on BTX. If you know Taproot, you already know most of it.</p>
+</section>
+
+<section class="wrap narrow">
+  <h2>Contents</h2>
+  <ul>
+    <li><a href="#p2mr-tool">P2MR address tool</a></li>
+    <li><a href="#construct">Constructing a P2MR output</a></li>
+    <li><a href="#spend">Building a spend</a></li>
+    <li><a href="#pq">Post-quantum signatures</a></li>
+    <li><a href="#network">Network parameters</a></li>
+    <li><a href="#rpc">RPC</a></li>
+    <li><a href="#libs">Libraries and references</a></li>
+  </ul>
+
+  <h2 id="p2mr-tool">P2MR address tool</h2>
+  <p>Enter one leaf script for a single-leaf tree, or two leaf scripts to build a two-leaf tree. Everything runs locally in your browser using Web Crypto. The defaults are the <code>p2mr_two_leaf_same_version</code> test vector from BIP 360.</p>
+  <div class="card tool">
+    <form id="p2mr-form">
+      <div class="row">
+        <div><label for="leaf-a">Leaf A script (hex)</label><textarea id="leaf-a" rows="3" spellcheck="false">2044b178d64c32c4a05cc4f4d1407268f764c940d20ce97abfd44db5c3592b72fdac</textarea></div>
+        <div><label for="leaf-b">Leaf B script (hex, optional)</label><textarea id="leaf-b" rows="3" spellcheck="false">07546170726f6f74</textarea></div>
+      </div>
+      <div class="row">
+        <div><label for="ver">Leaf version</label><input id="ver" value="c0"></div>
+        <div><label for="hrp">Address prefix (HRP)</label>
+          <select id="hrp"><option value="bc">bc (Bitcoin mainnet format)</option><option value="tb">tb (Bitcoin testnet / signet format)</option><option value="bcrt">bcrt (regtest)</option></select></div>
+      </div>
+      <button class="btn primary" type="submit">Build P2MR output</button>
+    </form>
+    <div class="out" id="p2mr-out" aria-live="polite"></div>
+  </div>
+  <p>Expected root for the defaults: <code>ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc</code>. The BTX testnet address prefix will be published with the first node release.</p>
+
+  <h2 id="construct">Constructing a P2MR output</h2>
+  <pre><code>leaf_hash   = tagged_hash("TapLeaf", leaf_version || compact_size(len(script)) || script)
+branch_hash = tagged_hash("TapBranch", min(a, b) || max(a, b))
+root        = top of the tree built from leaf and branch hashes
+scriptPubKey = 0x52 0x20 || root            # OP_2 OP_PUSHBYTES_32 root
+address      = bech32m(hrp, witver=2, root)  # "z" after the separator
+
+tagged_hash(tag, m) = SHA256(SHA256(tag) || SHA256(tag) || m)</code></pre>
+  <p>The difference from BIP 341 is what is <em>missing</em>: no internal key, no tweak, no parity bit. Never create a P2MR output from a key alone, and never create a depth-zero tree, which is anyone-can-spend.</p>
+
+  <h2 id="spend">Building a spend</h2>
+  <pre><code>witness = [ &lt;signature(s) / script inputs&gt;,
+            &lt;leaf script&gt;,
+            &lt;control block&gt; ]           # optional annex last, starting 0x50
+
+control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m</code></pre>
+  <p>Signature hashing follows BIP 341/342 "common signature message" rules, so existing tapscript signing code needs only small changes. The control block is 1 + 32m bytes instead of 33 + 32m.</p>
+
+  <h2 id="pq">Post-quantum signatures</h2>
+  <p>BTX adds post-quantum signature verification for use inside P2MR leaves:</p>
+  <table>
+    <tr><th>Scheme</th><th>Use</th><th>Status on BTX testnet</th></tr>
+    <tr><td>ML-DSA-44 / ML-DSA-87 (FIPS 204)</td><td>Primary post-quantum signature. Default parameter set to be decided; ML-DSA-87 matches NSA CNSA 2.0</td><td>Being integrated</td></tr>
+    <tr><td>LMS / XMSS (SP 800-208)</td><td>Stateful hash-based signatures, which CNSA 2.0 uses for firmware signing. Hard to use safely in wallets because state must never repeat</td><td>Research only</td></tr>
+    <tr><td>SLH-DSA (FIPS 205)</td><td>Conservative hash-based fallback</td><td>Under evaluation</td></tr>
+    <tr><td>Schnorr (BIP 340)</td><td>Classical leaves and hybrid trees</td><td>Supported, unchanged</td></tr>
+  </table>
+  <p>Exact opcodes, leaf versions and signature-hash rules will be documented here alongside the node release. Until then, treat any opcode name you see on this site as illustrative.</p>
+
+  <h2 id="network">Network parameters</h2>
+  <table>
+    <tr><th>Parameter</th><th>BTX testnet</th></tr>
+    <tr><td>Proof of work</td><td>SHA-256d</td></tr>
+    <tr><td>P2MR witness version</td><td>2</td></tr>
+    <tr><td>Address prefix (HRP)</td><td>To be announced</td></tr>
+    <tr><td>P2P / RPC ports</td><td>To be announced (distinct from Bitcoin's)</td></tr>
+    <tr><td>Network magic, genesis block</td><td>To be announced</td></tr>
+    <tr><td>Target block interval</td><td>To be announced</td></tr>
+  </table>
+
+  <h2 id="rpc">RPC</h2>
+  <p>The JSON-RPC interface is Bitcoin Core's. Additions for P2MR (provisional):</p>
+  <pre><code>getnewaddress "" p2mr              # new P2MR address with an ML-DSA leaf
+getaddressinfo &lt;addr&gt;             # shows the script tree and leaf versions
+decodescript 5220&lt;root&gt;          # recognises witness_v2_p2mr
+createrawtransaction / signrawtransactionwithwallet  # sign P2MR inputs</code></pre>
+
+  <h2 id="libs">Libraries and references</h2>
+  <ul>
+    <li><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 specification</a>, with <a href="https://github.com/bitcoin/bips/tree/master/bip-0360">Python reference code and test vectors</a>.</li>
+    <li><a href="https://github.com/jbride/libbitcoinpqc-bindings">libbitcoinpqc bindings</a> (Rust and JavaScript examples moved out of the BIP repository).</li>
+    <li><a href="https://docs.rs/crate/bitcoinpqc/">bitcoinpqc</a> Rust crate for Bitcoin-oriented post-quantum signatures.</li>
+    <li><a href="https://csrc.nist.gov/pubs/fips/204/final">NIST FIPS 204 (ML-DSA)</a> and <a href="https://csrc.nist.gov/pubs/fips/205/final">FIPS 205 (SLH-DSA)</a>.</li>
+    <li>The <a href="/assets/p2mr.js">source of the P2MR tool on this page</a>, MIT-licensed and tested against the BIP 360 vectors.</li>
+  </ul>
+</section>
+
+<script type="module">
+import { p2mr, tapLeafHash, bytesToHex } from "/assets/p2mr.js";
+const form = document.getElementById("p2mr-form");
+const out = document.getElementById("p2mr-out");
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+async function run(e) {
+  if (e) e.preventDefault();
+  try {
+    const v = parseInt(document.getElementById("ver").value, 16);
+    if (Number.isNaN(v) || v < 0 || v > 255) throw new Error("Leaf version must be one hex byte, e.g. c0");
+    const a = document.getElementById("leaf-a").value.trim();
+    const b = document.getElementById("leaf-b").value.trim();
+    if (!a) throw new Error("Leaf A is required");
+    const leaves = [{ script: a, leafVersion: v }];
+    if (b) leaves.push({ script: b, leafVersion: v });
+    const tree = leaves.length === 1 ? leaves[0] : leaves;
+    const hashes = await Promise.all(leaves.map((l) => tapLeafHash(l.script, l.leafVersion)));
+    const r = await p2mr(tree, document.getElementById("hrp").value);
+    out.innerHTML =
+      hashes.map((h, i) => `<div><b>Leaf ${"AB"[i]} hash</b><code>${bytesToHex(h)}</code></div>`).join("") +
+      `<div><b>Merkle root</b><code>${r.merkleRoot}</code></div>` +
+      `<div><b>scriptPubKey</b><code>${r.scriptPubKey}</code></div>` +
+      `<div><b>Address</b><code>${r.address}</code></div>`;
+  } catch (err) {
+    out.innerHTML = `<p class="err">${esc(err.message)}</p>`;
+  }
+}
+form.addEventListener("submit", run);
+run();
+</script>

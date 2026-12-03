@@ -1,0 +1,41 @@
+<!-- {"title":"Download","description":"Download the Bitcoin2x (BTX) testnet node and wallets. Releases are being prepared; verify every download."} -->
+<section class="page-head wrap narrow">
+  <h1>Download Bitcoin2x</h1>
+  <p>The BTX node and wallets are open source. Releases are being prepared, and this page will list signed builds as soon as they exist.</p>
+</section>
+
+<section class="wrap narrow">
+  <div class="note"><strong>No official builds yet</strong>Bitcoin2x has not published a release. Any file claiming to be a "Bitcoin2x" or "BTX" wallet download that is not linked from this page is not ours. Be especially careful: other, unrelated projects also use the BTX ticker.</div>
+
+  <h2 id="node">BTX node (btxd + BTX-Qt)</h2>
+  <p>A full node and desktop wallet derived from Bitcoin Core, with BIP 360 P2MR validation and post-quantum signature checks.</p>
+  <table>
+    <tr><th>Platform</th><th>Package</th><th>Status</th></tr>
+    <tr><td>Linux x86_64</td><td><code>btx-&lt;version&gt;-x86_64-linux-gnu.tar.gz</code></td><td>Coming soon</td></tr>
+    <tr><td>Linux ARM64 (Raspberry Pi 4/5)</td><td><code>btx-&lt;version&gt;-aarch64-linux-gnu.tar.gz</code></td><td>Coming soon</td></tr>
+    <tr><td>macOS (Apple silicon)</td><td><code>btx-&lt;version&gt;-arm64-apple-darwin.zip</code></td><td>Coming soon</td></tr>
+    <tr><td>Windows x64</td><td><code>btx-&lt;version&gt;-win64-setup.exe</code></td><td>Coming soon</td></tr>
+    <tr><td>Docker</td><td>Container image <code>btxd:testnet</code></td><td>Coming soon</td></tr>
+    <tr><td>Source</td><td>GitHub repository</td><td>Coming soon</td></tr>
+  </table>
+
+  <h2 id="wallets">Wallets</h2>
+  <div class="grid">
+    <div class="card"><h3>BTX-Qt</h3><p>Desktop wallet bundled with the full node. Supports P2MR + ML-DSA addresses. <b>Coming soon.</b></p></div>
+    <div class="card"><h3>Browser extension</h3><p>Lightweight testnet wallet for developers. <b>Planned.</b></p></div>
+    <div class="card"><h3>Mobile</h3><p>Android and iOS wallets once the address format is stable. <b>Planned.</b></p></div>
+    <div class="card"><h3>Hardware wallets</h3><p>ML-DSA signing needs more memory than today's devices offer; research is ongoing. <b>Research.</b></p></div>
+  </div>
+
+  <h2 id="verify">Verify your download</h2>
+  <p>Every release will ship with a <code>SHA256SUMS</code> file signed by several independent builders, the same model Bitcoin Core uses.</p>
+  <pre><code># 1. check the file hash
+sha256sum --ignore-missing --check SHA256SUMS
+
+# 2. check the builder signatures (keys listed in the repository)
+gpg --verify SHA256SUMS.asc SHA256SUMS</code></pre>
+  <p>Builds will be reproducible with Guix, so anyone can confirm that a binary was built from the published source.</p>
+
+  <h2>Licence</h2>
+  <p>The node is MIT-licensed, like Bitcoin Core. Post-quantum cryptography comes from audited, open-source implementations of the NIST standards.</p>
+</section>
