@@ -16,7 +16,7 @@
 <section class="wrap narrow">
   <div class="grid">
     <a class="card" href="#users"><div class="icon">U</div><h3>Try it as a user</h3><p>Install a wallet, get test coins, make a P2MR transaction.</p></a>
-    <a class="card" href="#node"><div class="icon">N</div><h3>Run a node</h3><p>Validate every block and help the testnet stay healthy.</p></a>
+    <a class="card" href="/run-a-node/"><div class="icon">N</div><h3>Run a node</h3><p>Validate every block and help the testnet stay healthy.</p></a>
     <a class="card" href="#miners"><div class="icon">M</div><h3>Mine test blocks</h3><p>SHA-256 proof-of-work, CPU mining is enough on testnet.</p></a>
     <a class="card" href="#exchanges"><div class="icon">E</div><h3>Integrate an exchange</h3><p>Deposits, withdrawals and custody with P2MR addresses.</p></a>
     <a class="card" href="/developers/"><div class="icon">D</div><h3>Build software</h3><p>Specs, RPC, test vectors and libraries.</p></a>
@@ -31,7 +31,7 @@
   </ol>
 
   <h2 id="node">Running a node</h2>
-  <p>A BTCX node is a modified Bitcoin Core. If you have run <code>bitcoind</code> before, nothing here will surprise you.</p>
+  <p>A BTCX node is a modified Bitcoin Core. If you have run <code>bitcoind</code> before, nothing here will surprise you. The quickest way is the <a href="/run-a-node/">one-command installer</a>, which also has copy-paste prompts so an AI agent can set the node up on Oracle Cloud, AWS, Hetzner and other clouds for you.</p>
   <table>
     <tr><th>Resource</th><th>Testnet recommendation</th></tr>
     <tr><td>CPU</td><td>2 cores or more (post-quantum signature checks cost more CPU than Schnorr)</td></tr>
@@ -55,7 +55,7 @@ cd btcx-&lt;version&gt;/bin
 # build a P2MR address for that key
 ./bitcoin-cli -btcxtest createp2mraddress '[{"pubkey":"&lt;pubkey from pqkeygen&gt;"}]'</code></pre>
   <p>BTCX keeps Bitcoin Core's binary names (<code>bitcoind</code>, <code>bitcoin-cli</code>, ...) so that its changes to Bitcoin Core stay small. Run them from the BTCX folder, and don't install them over a Bitcoin Core you use for mainnet.</p>
-  <p>The node listens on P2P port <b>19777</b> and serves RPC on <b>19778</b>. P2MR addresses on the BTCX testnet start with <code>tbtcx1z</code>.</p>
+  <p>The node listens on P2P port <b>19777</b> and serves RPC on <b>19776</b>. P2MR addresses on the BTCX testnet start with <code>tbtcx1z</code>.</p>
   <p class="note"><strong>No release yet.</strong> Binaries will be published on the <a href="https://github.com/yoniassia/Bitcoin2x/releases">GitHub releases page</a>. Until then you can <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/docs/btcx-node.md">build from source</a>. Testnet data lives in <code>~/.bitcoin/btcxtest</code>. Run <code>bitcoin-cli -btcxtest help createp2mraddress</code> for the options.</p>
 
   <h3>Configuration file</h3>
@@ -65,7 +65,7 @@ server=1
 txindex=1          # needed if you run an explorer
 rpcbind=127.0.0.1
 rpcallowip=127.0.0.1
-rpcport=19778
+rpcport=19776
 port=19777</code></pre>
 
   <h2 id="miners">For miners</h2>

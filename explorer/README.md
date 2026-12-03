@@ -82,7 +82,7 @@ BTCX_RPC_COOKIE=~/.bitcoin/btcxtest/.cookie node explorer/server.js
 
 By default the explorer listens on `127.0.0.1` only, because it is meant to run behind a
 reverse proxy. To listen on all interfaces, set `HOST=0.0.0.0`. The default RPC URL
-`http://127.0.0.1:19778` is the BTCX testnet RPC port (P2P uses 19777). Change `BTCX_RPC_URL`
+`http://127.0.0.1:19776` is the BTCX testnet RPC port (P2P uses 19777). Change `BTCX_RPC_URL`
 if your node uses another port. The cookie path above is an example; check your node's data
 directory.
 
@@ -102,7 +102,7 @@ rpcwhitelistdefault=0
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BTCX_RPC_URL` | `http://127.0.0.1:19778` | Node RPC endpoint (http or https). Credentials in the URL also work. |
+| `BTCX_RPC_URL` | `http://127.0.0.1:19776` | Node RPC endpoint (http or https). Credentials in the URL also work. |
 | `BTCX_RPC_USER` / `BTCX_RPC_PASSWORD` | | RPC basic auth. |
 | `BTCX_RPC_COOKIE` | | Path to the node's `.cookie` file. It is used when no user or password is set, and read on every call, so a node restart does not break the explorer. |
 | `BTCX_FAUCET_WALLET` | (empty: faucet off) | Name of the wallet the faucet pays from. Calls go to `/wallet/<name>`. |
@@ -163,15 +163,14 @@ then does the faucet call `sendtoaddress` on the faucet wallet.
 ## Deploy on a VPS (systemd and a TLS proxy)
 
 **Hosting note:** the explorer needs a long-running process next to a full node, with a
-private RPC connection to it. Static or serverless hosting such as Vercel or Cloudflare
-Pages cannot run it. Put it on a VPS (or any machine) that also runs the BTCX node. The marketing
+private RPC connection to it. Static or serverless hosting cannot run it. Put it on a VPS (or any machine) that also runs the BTCX node. The marketing
 website can stay on static hosting and link to the explorer on its own subdomain. The
 examples below use `explorer.example.org`; use your own hostname.
 
 `/etc/btcx-explorer.env` (mode `0600`, owner root):
 
 ```sh
-BTCX_RPC_URL=http://127.0.0.1:19778
+BTCX_RPC_URL=http://127.0.0.1:19776
 BTCX_RPC_USER=explorer
 BTCX_RPC_PASSWORD=<long random password>
 BTCX_FAUCET_WALLET=faucet

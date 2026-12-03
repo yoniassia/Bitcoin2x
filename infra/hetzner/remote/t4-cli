@@ -1,0 +1,3 @@
+#!/bin/sh
+# bitcoin-cli for this server's testnet4 node (import server only), run as the bitcoin user.
+exec sudo -u bitcoin /opt/btcx/bin/bitcoin-cli -conf=/etc/bitcoin/bitcoin.conf -datadir=/var/lib/bitcoin -testnet4 "$@"

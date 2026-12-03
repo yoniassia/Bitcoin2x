@@ -1,0 +1,9 @@
+[Unit]
+Description=Retry the testnet4 history import every 10 minutes until it is done
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target
