@@ -20,7 +20,7 @@
 <section class="wrap">
   <div class="stats">
     <div class="stat"><b>Track 1</b><span>Testnet for BIP 360 and post-quantum signatures, running now</span></div>
-    <div class="stat"><b>Track 2</b><span>Lifeboat mainnet, built and tested but dormant</span></div>
+    <div class="stat"><b>Track 2</b><span>Lifeboat mainnet: dormant, launches only on a public trigger</span></div>
     <div class="stat"><b>No token</b><span>No pre-sale, no premine, nothing to buy</span></div>
     <div class="stat"><b>Hope</b><span>We hope Bitcoin never needs Bitcoin2x mainnet</span></div>
   </div>
@@ -30,6 +30,8 @@
     <a class="card track two" href="/lifeboat/"><h3>Track 2: Lifeboat</h3><p>A mainnet that follows Bitcoin unchanged and keeps its quantum-safe rules switched off. It forks only if a public trigger shows Bitcoin keys being broken, inheriting every balance up to the last good block.</p></a>
     <a class="card track" href="/migration/#holders"><h3>Your coins</h3><p>What to do now, and what would happen to coins with exposed or unexposed keys at a fork. Nothing changes for your bitcoin unless the lifeboat is ever launched.</p></a>
   </div>
+
+  <p><b>Not a rival coin, unless Bitcoin can't upgrade in time.</b> Track 1 works for Bitcoin's own soft fork, and only Bitcoin's users, node operators and miners can activate that. Track 2 exists for the case where quantum attacks start first. Compare all five paths on the <a href="/migration/">migration page</a>, and see exactly what would set off a fork in the <a href="/trigger/">trigger rules</a>.</p>
 
   <div class="note"><strong>Plainly: the lifeboat mainnet would be a hard fork.</strong> If it is ever triggered, it splits from Bitcoin at a published block and inherits Bitcoin's ledger up to that block, under the <a href="/migration/#legacy">legacy-coin policy</a>. Until then it runs Bitcoin's rules unchanged. If Bitcoin upgrades in time, it is never launched, and that counts as success.</div>
 
@@ -61,6 +63,8 @@
     <a class="card" href="/bip-360/"><div class="icon">2</div><h3>BIP 360 explained</h3><p>Pay-to-Merkle-Root outputs: Taproot's script trees without the quantum-exposed key path.</p></a>
     <a class="card" href="/run-a-node/"><div class="icon">3</div><h3>Run a node</h3><p>One command on any Ubuntu server, or paste a prompt and let your AI agent set it up on your cloud.</p></a>
     <a class="card" href="/developers/"><div class="icon">4</div><h3>Build on BTCX</h3><p>Specs, test vectors, RPC notes and an in-browser P2MR address builder.</p></a>
+    <a class="card" href="/migration/"><div class="icon">5</div><h3>Migration options</h3><p>Five ways Bitcoin's ledger could survive quantum attacks, the two we chose, and the legacy-coin policy.</p></a>
+    <a class="card" href="/trigger/"><div class="icon">6</div><h3>Trigger rules</h3><p>What counts as "Bitcoin is broken", who signs the fork height, and why every node operator decides for themselves.</p></a>
   </div>
 
   <h2>Built on public research</h2>
@@ -72,5 +76,5 @@
     <li>Bitcoin Core, the reference implementation that every BTCX node is derived from.</li>
   </ul>
 
-  <div class="note"><strong>This is experimental software.</strong> BTCX testnet coins have no monetary value and the network may be reset. There are no BTCX tokens for sale. No one from the project will ever ask for your seed phrase, keys or coins. Never send real bitcoin to a BTCX address, and never reuse mainnet keys on testnet.</div>
+  <div class="note"><strong>This is experimental software.</strong> BTCX testnet coins have no monetary value and the network may be reset. The testnet has no replay protection against Bitcoin testnet4 yet: a testnet4 transaction that spends only coins from before the fork height is also valid on BTCX, and the other way round. There are no BTCX tokens for sale. No one from the project will ever ask for your seed phrase, keys or coins. Never send real bitcoin to a BTCX address, and never reuse mainnet keys on testnet.</div>
 </section>
