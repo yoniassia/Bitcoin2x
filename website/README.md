@@ -79,8 +79,8 @@ downloads), it deliberately keeps:
   **Root Directory `website`**, build `npm run build`, output `dist`, Node 22.
 - **Production branch: `master`.** Every merge to `master` that touches `website/` deploys to production
   automatically. Other branches and PRs get preview URLs (previews require Vercel login; production is public).
-- Changes to `core/` or `docs/` don't affect the site, but Vercel still builds on every push; enable
-  "Skip deployments when there are no changes to the root directory" in Project Settings to avoid that.
+- "Skip deployments when there are no changes to the root directory" is on, so pushes that only touch
+  `core/` or `docs/` don't redeploy the site.
 - Domains on the project: `bitcoin2x.org` (production) and `www.bitcoin2x.org` (308 redirect to the apex).
 
 ### DNS at GoDaddy (bitcoin2x.org)
