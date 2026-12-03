@@ -65,10 +65,13 @@ inline constexpr int64_t VALIDATION_WEIGHT_PER_SIGOP_PASSED{50};
 inline constexpr int64_t VALIDATION_WEIGHT_OFFSET{50};
 
 // BTCX: validation weight per passing post-quantum signature check in a P2MR 0xc2 leaf.
-// Priced from measured verification time relative to a BIP 340 check (see doc/btcx/pq-leaf.md).
-inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA44{100};
-inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA87{200};
-inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SLHDSA128S{1000};
+// Priced as 50 * (verify time / BIP 340 verify time), so that the worst-case block validation
+// time stays what it is for Schnorr. Reference code: Schnorr 33 us, ML-DSA-44 97 us,
+// ML-DSA-87 270 us, SLH-DSA-SHA2-128s 636 us median (with 20% headroom because the cost
+// depends on the message). Provisional; see doc/btcx/pq-leaf.md.
+inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA44{150};
+inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA87{400};
+inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SLHDSA128S{1200};
 
 template <typename T>
 std::vector<unsigned char> ToByteVector(const T& in)

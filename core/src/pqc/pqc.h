@@ -5,7 +5,7 @@
 #ifndef BITCOIN_PQC_PQC_H
 #define BITCOIN_PQC_PQC_H
 
-//! Post-quantum signature primitives used by BTX P2MR leaves (leaf version 0xc2).
+//! Post-quantum signature primitives used by BTCX P2MR leaves (leaf version 0xc2).
 //!
 //! Algorithms (all NIST-standardised, pure mode, empty context string):
 //!  - ML-DSA-44         (FIPS 204)  pk 1312 B, sk 2560 B, sig 2420 B
@@ -53,7 +53,7 @@ std::optional<Algo> AlgoFromName(std::string_view name);
 bool KeyGenFromSeed(Algo algo, std::span<const unsigned char> seed,
                     std::vector<unsigned char>& pubkey, std::vector<unsigned char>& seckey);
 
-//! Deterministic signature over an arbitrary message (BTX signs the 32-byte
+//! Deterministic signature over an arbitrary message (BTCX signs the 32-byte
 //! BIP 342 signature hash). Returns false on bad input.
 bool Sign(Algo algo, std::span<const unsigned char> seckey, std::span<const unsigned char> msg,
           std::vector<unsigned char>& sig);

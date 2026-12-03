@@ -2117,7 +2117,13 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
     } else if (witversion == 2 && program.size() == WITNESS_V2_P2MR_SIZE && !is_p2sh) {
         // BIP 360 Pay-to-Merkle-Root: 32-byte non-P2SH witness v2 program (the script tree Merkle root).
         // Like a BIP 341 script path spend, but with no internal key and no key path.
-        if (!(flags & SCRIPT_VERIFY_P2MR)) return set_success(serror);
+        if (!(flags & SCRIPT_VERIFY_P2MR)) {
+            // Before activation this is an upgradable witness program: valid, but non-standard to spend.
+            if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM) {
+                return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM);
+            }
+            return set_success(serror);
+        }
         if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT);
         if (stack.size() == 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
             // Exactly two elements with the last one looking like an annex: fail (BIP 360).
