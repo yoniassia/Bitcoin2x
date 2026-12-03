@@ -1,0 +1,3312 @@
+BTCX: BIP 360 P2MR, post-quantum leaf 0xc2, btcxtest chain, RPCs and tests
+
+Applies to Bitcoin Core v32.1 (commit f0de87f040621468b956f01f526a43a010310501).
+Generated from core/ by contrib/make-core-patch.sh in the Bitcoin2x repository.
+Apply both patches in order: git apply 0001-btcx-post-quantum-library.patch 0002-btcx-bitcoin-core-changes.patch
+Every changed file is described in patches/README.md.
+
+ src/CMakeLists.txt                       |   3 +
+ src/addresstype.cpp                      |   1 +
+ src/bitcoin-cli.cpp                      |   2 +
+ src/chainparams.cpp                      |   5 +
+ src/chainparamsbase.cpp                  |   3 +
+ src/common/args.cpp                      |   7 +-
+ src/consensus/params.h                   |  24 +-
+ src/deploymentinfo.cpp                   |   4 +
+ src/kernel/CMakeLists.txt                |   5 +
+ src/kernel/chainparams.cpp               |  64 +++
+ src/kernel/chainparams.h                 |   2 +
+ src/policy/policy.cpp                    |  25 +
+ src/policy/policy.h                      |   3 +-
+ src/pow.cpp                              |  14 +-
+ src/qt/guiconstants.h                    |   1 +
+ src/qt/guiutil.cpp                       |   3 +
+ src/qt/networkstyle.cpp                  |   1 +
+ src/rpc/blockchain.cpp                   |   1 +
+ src/rpc/btcx.cpp                         | 481 ++++++++++++++++++++
+ src/rpc/client.cpp                       |   4 +
+ src/rpc/rawtransaction.cpp               |   2 +
+ src/rpc/register.h                       |   2 +
+ src/script/interpreter.cpp               | 191 +++++++-
+ src/script/interpreter.h                 |  41 ++
+ src/script/script.cpp                    |   2 +
+ src/script/script.h                      |  14 +
+ src/script/script_error.cpp              |  14 +
+ src/script/script_error.h                |   9 +
+ src/script/sign.cpp                      |   1 +
+ src/script/solver.cpp                    |   7 +
+ src/script/solver.h                      |   1 +
+ src/test/CMakeLists.txt                  |   3 +
+ src/test/argsman_tests.cpp               |   3 +-
+ src/test/data/p2mr_construction.json     | 303 ++++++++++++
+ src/test/p2mr_tests.cpp                  | 343 ++++++++++++++
+ src/test/pqc_tests.cpp                   | 386 ++++++++++++++++
+ src/test/script_tests.cpp                |   7 +
+ src/test/transaction_tests.cpp           |   3 +-
+ src/util/chaintype.cpp                   |   4 +
+ src/util/chaintype.h                     |   1 +
+ src/validation.cpp                       |  11 +-
+ src/wallet/feebumper.h                   |   1 +
+ src/wallet/scriptpubkeyman.cpp           |   1 +
+ src/wallet/spend.cpp                     |   1 +
+ test/functional/feature_btcx_p2mr.py     | 291 ++++++++++++
+ test/functional/feature_taproot.py       |   2 +
+ test/functional/p2p_segwit.py            |   7 +-
+ test/functional/rpc_blockchain.py        |   3 +-
+ test/functional/rpc_help.py              |   2 +-
+ test/functional/test_framework/script.py |   6 +
+ test/functional/test_runner.py           |   1 +
+ test/lint/lint_ignore_dirs.py            |   3 +
+ test/lint/test_runner/src/util.rs        |   2 +
+ 53 files changed, 2295 insertions(+), 26 deletions(-)
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 15b60ef9aea7d8484f5a15e252ceae4a03e3b68d..49678eb2805869b2d0c1ea5e5c1b4c29934cb08d 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -59,6 +59,7 @@ target_link_libraries(bitcoin_clientversion
+ add_dependencies(bitcoin_clientversion generate_build_info)
+ 
+ add_subdirectory(crypto)
++add_subdirectory(pqc)
+ add_subdirectory(util)
+ if(ENABLE_IPC)
+   add_subdirectory(ipc)
+@@ -83,6 +84,7 @@ target_link_libraries(bitcoin_consensus
+   PRIVATE
+     core_interface
+     bitcoin_crypto
++    bitcoin_pqc
+     secp256k1
+ )
+ 
+@@ -260,6 +262,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
+   rpc/external_signer.cpp
+   rpc/fees.cpp
+   rpc/mempool.cpp
++  rpc/btcx.cpp
+   rpc/mining.cpp
+   rpc/net.cpp
+   rpc/node.cpp
+diff --git a/src/addresstype.cpp b/src/addresstype.cpp
+index 410879b40d60243204fb515cd2138f482ee01c3b..b48590d0277f501fec25dcc09d9a42aa9f044b71 100644
+--- a/src/addresstype.cpp
++++ b/src/addresstype.cpp
+@@ -91,6 +91,7 @@ bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet)
+         addressRet = PayToAnchor();
+         return true;
+     }
++    case TxoutType::WITNESS_V2_P2MR:
+     case TxoutType::WITNESS_UNKNOWN: {
+         addressRet = WitnessUnknown{vSolutions[0][0], vSolutions[1]};
+         return true;
+diff --git a/src/bitcoin-cli.cpp b/src/bitcoin-cli.cpp
+index c4510e3fb2aae490bc78a2421cc87295a533175d..2a9b43377168988cd1173c6b0ba9d3294c30f2f1 100644
+--- a/src/bitcoin-cli.cpp
++++ b/src/bitcoin-cli.cpp
+@@ -438,6 +438,8 @@ private:
+             return " signet";
+         case ChainType::REGTEST:
+             return " regtest";
++        case ChainType::BTCXTEST:
++            return " btcxtest";
+         case ChainType::MAIN:
+             return "";
+         }
+diff --git a/src/chainparams.cpp b/src/chainparams.cpp
+index bab4384841444175994666ecfe26649b7ee2c958..2ff818eae6f2159d2bfc789bdbae017ceefec446 100644
+--- a/src/chainparams.cpp
++++ b/src/chainparams.cpp
+@@ -148,6 +148,11 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, c
+         ReadTestNetArgs(args, opts);
+         return CChainParams::TestNet4(opts);
+     }
++    case ChainType::BTCXTEST: {
++        auto opts = CChainParams::TestNetOptions{};
++        ReadTestNetArgs(args, opts);
++        return CChainParams::BTCXTest(opts);
++    }
+     case ChainType::SIGNET: {
+         auto opts = CChainParams::SigNetOptions{};
+         ReadSigNetArgs(args, opts);
+diff --git a/src/chainparamsbase.cpp b/src/chainparamsbase.cpp
+index f62e455fac45a2aa924d46ee20c1bc7e5e09eced..7c0b3c6d29e604c8534a3f3d74b683988e75a99a 100644
+--- a/src/chainparamsbase.cpp
++++ b/src/chainparamsbase.cpp
+@@ -19,6 +19,7 @@ void SetupChainParamsBaseOptions(ArgsManager& argsman)
+     argsman.AddArg("-testactivationheight=name@height.", "Set the activation height of 'name' (segwit, bip34, dersig, cltv, csv). (test-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+     argsman.AddArg("-testnet", "Use the testnet3 chain. Equivalent to -chain=test. Support for testnet3 is deprecated and will be removed in an upcoming release. Consider moving to testnet4 now by using -testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-testnet4", "Use the testnet4 chain. Equivalent to -chain=testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
++    argsman.AddArg("-btcxtest", "Use the BTCX post-quantum testnet (a fork of testnet4 with BIP 360 P2MR and post-quantum signatures). Equivalent to -chain=btcxtest.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (test-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-signet", "Use the signet chain. Equivalent to -chain=signet. Note that the network is defined by the -signetchallenge parameter", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-signetchallenge", "Blocks must satisfy the given script to be considered valid (only for signet networks; defaults to the global default signet test network challenge)", ArgsManager::ALLOW_ANY | ArgsManager::DISALLOW_NEGATION, OptionsCategory::CHAINPARAMS);
+@@ -50,6 +51,8 @@ std::unique_ptr<CBaseChainParams> CreateBaseChainParams(const ChainType chain)
+         return std::make_unique<CBaseChainParams>("signet", 38332);
+     case ChainType::REGTEST:
+         return std::make_unique<CBaseChainParams>("regtest", 18443);
++    case ChainType::BTCXTEST:
++        return std::make_unique<CBaseChainParams>("btcxtest", 19778);
+     }
+     assert(false);
+ }
+diff --git a/src/common/args.cpp b/src/common/args.cpp
+index 97b37eb43873bd68e1a97d8d5ae3714020c2e5f2..b497e54b275c27afbce5bb1e5092f8d5f76bce05 100644
+--- a/src/common/args.cpp
++++ b/src/common/args.cpp
+@@ -157,6 +157,7 @@ std::list<SectionInfo> ArgsManager::GetUnrecognizedSections() const
+         ChainTypeToString(ChainType::SIGNET),
+         ChainTypeToString(ChainType::TESTNET),
+         ChainTypeToString(ChainType::TESTNET4),
++        ChainTypeToString(ChainType::BTCXTEST),
+         ChainTypeToString(ChainType::MAIN),
+     };
+ 
+@@ -936,10 +937,11 @@ std::variant<ChainType, std::string> ArgsManager::GetChainArg() const
+     const bool fSigNet  = get_net("-signet");
+     const bool fTestNet = get_net("-testnet");
+     const bool fTestNet4 = get_net("-testnet4");
++    const bool fBTCXTest = get_net("-btcxtest");
+     const auto chain_arg = GetArg("-chain");
+ 
+-    if ((int)chain_arg.has_value() + (int)fRegTest + (int)fSigNet + (int)fTestNet + (int)fTestNet4 > 1) {
+-        throw std::runtime_error("Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.");
++    if ((int)chain_arg.has_value() + (int)fRegTest + (int)fSigNet + (int)fTestNet + (int)fTestNet4 + (int)fBTCXTest > 1) {
++        throw std::runtime_error("Invalid combination of -regtest, -signet, -testnet, -testnet4, -btcxtest and -chain. Can use at most one.");
+     }
+     if (chain_arg) {
+         if (auto parsed = ChainTypeFromString(*chain_arg)) return *parsed;
+@@ -950,6 +952,7 @@ std::variant<ChainType, std::string> ArgsManager::GetChainArg() const
+     if (fSigNet) return ChainType::SIGNET;
+     if (fTestNet) return ChainType::TESTNET;
+     if (fTestNet4) return ChainType::TESTNET4;
++    if (fBTCXTest) return ChainType::BTCXTEST;
+     return ChainType::MAIN;
+ }
+ 
+diff --git a/src/consensus/params.h b/src/consensus/params.h
+index 99096e06d9a813f36675f7996094151501f8350d..c768ef368a8855d22db2a0ee2644e69a4024d9a7 100644
+--- a/src/consensus/params.h
++++ b/src/consensus/params.h
+@@ -14,6 +14,7 @@
+ #include <cstdint>
+ #include <limits>
+ #include <map>
++#include <optional>
+ #include <vector>
+ 
+ namespace Consensus {
+@@ -32,8 +33,10 @@ enum BuriedDeployment : int16_t {
+     // SCRIPT_VERIFY_WITNESS is enforced from genesis, but the check for downloading
+     // missing witness data is not. BIP 147 also relies on hardcoded activation height.
+     DEPLOYMENT_SEGWIT,
++    // BTCX: BIP 360 Pay-to-Merkle-Root plus post-quantum leaf scripts (SCRIPT_VERIFY_P2MR).
++    DEPLOYMENT_P2MR,
+ };
+-constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_SEGWIT; }
++constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_P2MR; }
+ 
+ enum DeploymentPos : uint16_t {
+     DEPLOYMENT_TESTDUMMY,
+@@ -108,6 +111,23 @@ struct Params {
+      * Note that segwit v0 script rules are enforced on all blocks except the
+      * BIP 16 exception blocks. */
+     int SegwitHeight;
++    /** BTCX: block height at which BIP 360 P2MR and post-quantum leaf scripts become active.
++     *  Never active on chains that are not BTCX chains. */
++    int P2MRHeight{std::numeric_limits<int>::max()};
++    /** BTCX: last block height shared with the parent chain (Bitcoin testnet4 for btcxtest).
++     *  std::numeric_limits<int>::max() means the chain is not a fork. When set, the first block
++     *  after the fork must start a difficulty adjustment period and starts at powLimit. */
++    int BTCXForkHeight{std::numeric_limits<int>::max()};
++    /** BTCX: proof-of-work limit of the parent chain, used up to and including BTCXForkHeight
++     *  (powLimit applies after it). Unset on chains that are not forks. */
++    std::optional<uint256> powLimitParent;
++    bool IsBTCXFork() const { return BTCXForkHeight != std::numeric_limits<int>::max(); }
++    /** Proof-of-work limit that applies to a block at the given height. */
++    const uint256& PowLimitAtHeight(int height) const
++    {
++        if (powLimitParent && height <= BTCXForkHeight) return *powLimitParent;
++        return powLimit;
++    }
+     /** Don't warn about unknown BIP 9 activations below this height.
+      * This prevents us from warning about the CSV, segwit and taproot activations. */
+     int MinBIP9WarningHeight;
+@@ -153,6 +173,8 @@ struct Params {
+             return CSVHeight;
+         case DEPLOYMENT_SEGWIT:
+             return SegwitHeight;
++        case DEPLOYMENT_P2MR:
++            return P2MRHeight;
+         } // no default case, so the compiler can warn about missing cases
+         return std::numeric_limits<int>::max();
+     }
+diff --git a/src/deploymentinfo.cpp b/src/deploymentinfo.cpp
+index 551982b23ae775a7bfd5ba3cccb8cebc8710bb06..d2680c06cd3265fb99ee9a7aebaaacbebc4b6c15 100644
+--- a/src/deploymentinfo.cpp
++++ b/src/deploymentinfo.cpp
+@@ -29,6 +29,8 @@ std::string DeploymentName(Consensus::BuriedDeployment dep)
+         return "csv";
+     case Consensus::DEPLOYMENT_SEGWIT:
+         return "segwit";
++    case Consensus::DEPLOYMENT_P2MR:
++        return "p2mr";
+     } // no default case, so the compiler can warn about missing cases
+     return "";
+ }
+@@ -45,6 +47,8 @@ std::optional<Consensus::BuriedDeployment> GetBuriedDeployment(const std::string
+         return Consensus::BuriedDeployment::DEPLOYMENT_CLTV;
+     } else if (name == "csv") {
+         return Consensus::BuriedDeployment::DEPLOYMENT_CSV;
++    } else if (name == "p2mr") {
++        return Consensus::BuriedDeployment::DEPLOYMENT_P2MR;
+     }
+     return std::nullopt;
+ }
+diff --git a/src/kernel/CMakeLists.txt b/src/kernel/CMakeLists.txt
+index d2a467f6955e9b09d957cd372ad3f4756405b600..c27165a279243b77807628d8a28d1c4f007641f1 100644
+--- a/src/kernel/CMakeLists.txt
++++ b/src/kernel/CMakeLists.txt
+@@ -82,6 +82,11 @@ add_library(bitcoinkernel
+   $<TARGET_OBJECTS:bitcoin_crypto>
+   $<TARGET_OBJECTS:leveldb>
+   $<TARGET_OBJECTS:crc32c>
++  # BTCX: post-quantum signature verification used by script/interpreter.cpp
++  $<TARGET_OBJECTS:bitcoin_pqc>
++  $<TARGET_OBJECTS:bitcoin_pqc_mldsa44>
++  $<TARGET_OBJECTS:bitcoin_pqc_mldsa87>
++  $<TARGET_OBJECTS:bitcoin_pqc_ref>
+ )
+ 
+ # Compiler warnings that apply only to the kernel and its dependencies.
+diff --git a/src/kernel/chainparams.cpp b/src/kernel/chainparams.cpp
+index a0718333709efc09de22c99d299cf90195195d71..409b33454ef2cf37026c731f2fc1dcfcfae40e52 100644
+--- a/src/kernel/chainparams.cpp
++++ b/src/kernel/chainparams.cpp
+@@ -92,6 +92,9 @@ void CChainParams::ApplyDeploymentOptions(const DeploymentOptions& opts)
+         case Consensus::BuriedDeployment::DEPLOYMENT_CSV:
+             consensus.CSVHeight = int{height};
+             break;
++        case Consensus::BuriedDeployment::DEPLOYMENT_P2MR:
++            consensus.P2MRHeight = int{height};
++            break;
+         }
+     }
+ 
+@@ -455,6 +458,58 @@ public:
+     }
+ };
+ 
++/**
++ * BTCX testnet: Bitcoin testnet4 history up to and including BTCX_TESTNET_FORK_HEIGHT, then a
++ * separate chain with BIP 360 Pay-to-Merkle-Root and post-quantum signatures (P2MR leaf
++ * version 0xc2) active from the first block after the fork.
++ *
++ * BTCX nodes use their own network magic from genesis, so they never peer with testnet4 nodes.
++ * Seed nodes import the pre-fork blocks from a testnet4 node with contrib/import-parent-blocks.py.
++ * See docs/btcxtest.md.
++ */
++class CBTCXTestParams : public CTestNet4Params {
++public:
++    //! Last block shared with testnet4. The block after it must start a difficulty period
++    //! (multiple of 2016). Provisional until launch day; see docs/btcxtest.md.
++    static constexpr int BTCX_TESTNET_FORK_HEIGHT{2016 * 85 - 1}; // 171359
++
++    explicit CBTCXTestParams(const TestNetOptions& opts) : CTestNet4Params(opts)
++    {
++        m_chain_type = ChainType::BTCXTEST;
++
++        consensus.BTCXForkHeight = BTCX_TESTNET_FORK_HEIGHT;
++        static_assert((BTCX_TESTNET_FORK_HEIGHT + 1) % (14 * 24 * 6) == 0, "the first BTCX block must start a difficulty period");
++        consensus.P2MRHeight = BTCX_TESTNET_FORK_HEIGHT + 1;
++        // Pre-fork blocks keep testnet4's proof-of-work limit (difficulty 1). After the fork the limit
++        // is 256 times lower so that a handful of CPU miners can run the chain; the first BTCX block
++        // starts at that limit and normal retargeting (with BIP94) takes over from there.
++        consensus.powLimitParent = consensus.powLimit;
++        consensus.powLimit = uint256{"000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
++        assert(consensus.BTCXForkHeight + 1 >= 0 && (consensus.BTCXForkHeight + 1) % consensus.DifficultyAdjustmentInterval() == 0);
++
++        ApplyDeploymentOptions(opts.dep_opts);
++
++        // testnet4 values stay valid: they describe blocks below the fork height.
++        // nMinimumChainWork, defaultAssumeValid, m_assumeutxo_data and chainTxData are inherited.
++
++        // Network magic: four bytes that are rarely used upper ASCII and not valid UTF-8.
++        pchMessageStart[0] = 0xf3;
++        pchMessageStart[1] = 0xb7;
++        pchMessageStart[2] = 0x58;
++        pchMessageStart[3] = 0xd2;
++        nDefaultPort = 19777;
++
++        vFixedSeeds.clear();
++        vSeeds.clear();
++        vSeeds.emplace_back("seed.testnet.bitcoin2x.org.");
++        vSeeds.emplace_back("seed2.testnet.bitcoin2x.org.");
++
++        // Base58 prefixes stay the testnet ones; bech32 addresses use their own prefix,
++        // so P2MR addresses look like tbtcx1z...
++        bech32_hrp = "tbtcx";
++    }
++};
++
+ /**
+  * Signet: test network with an additional consensus parameter (see BIP325).
+  */
+@@ -599,6 +654,7 @@ public:
+         consensus.BIP66Height = 1;  // Always active unless overridden
+         consensus.CSVHeight = 1;    // Always active unless overridden
+         consensus.SegwitHeight = 0; // Always active unless overridden
++        consensus.P2MRHeight = 0; // BTCX: always active unless overridden with -testactivationheight=p2mr@<height>
+         consensus.MinBIP9WarningHeight = 0;
+         consensus.powLimit = uint256{"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
+         consensus.nPowTargetTimespan = 24 * 60 * 60; // one day
+@@ -710,6 +766,11 @@ std::unique_ptr<const CChainParams> CChainParams::TestNet4(const TestNetOptions&
+     return std::make_unique<const CTestNet4Params>(options);
+ }
+ 
++std::unique_ptr<const CChainParams> CChainParams::BTCXTest(const TestNetOptions& options)
++{
++    return std::make_unique<const CBTCXTestParams>(options);
++}
++
+ std::vector<int> CChainParams::GetAvailableSnapshotHeights() const
+ {
+     std::vector<int> heights;
+@@ -726,6 +787,7 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
+     const auto mainnet_msg = CChainParams::Main()->MessageStart();
+     const auto testnet_msg = CChainParams::TestNet()->MessageStart();
+     const auto testnet4_msg = CChainParams::TestNet4()->MessageStart();
++    const auto btcxtest_msg = CChainParams::BTCXTest()->MessageStart();
+     const auto regtest_msg = CChainParams::RegTest()->MessageStart();
+     const auto signet_msg = CChainParams::SigNet()->MessageStart();
+ 
+@@ -735,6 +797,8 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
+         return ChainType::TESTNET;
+     } else if (std::ranges::equal(message, testnet4_msg)) {
+         return ChainType::TESTNET4;
++    } else if (std::ranges::equal(message, btcxtest_msg)) {
++        return ChainType::BTCXTEST;
+     } else if (std::ranges::equal(message, regtest_msg)) {
+         return ChainType::REGTEST;
+     } else if (std::ranges::equal(message, signet_msg)) {
+diff --git a/src/kernel/chainparams.h b/src/kernel/chainparams.h
+index 2c85b8e80efa435a18eaa8119c20d169e9c77d0e..56cc48ae6fec9d6743badee4220c4c58e32248fe 100644
+--- a/src/kernel/chainparams.h
++++ b/src/kernel/chainparams.h
+@@ -177,6 +177,8 @@ public:
+     static std::unique_ptr<const CChainParams> TestNet() { const TestNetOptions opts{}; return TestNet(opts); }
+     static std::unique_ptr<const CChainParams> TestNet4(const TestNetOptions& options);
+     static std::unique_ptr<const CChainParams> TestNet4() { const TestNetOptions opts{}; return TestNet4(opts); }
++    static std::unique_ptr<const CChainParams> BTCXTest(const TestNetOptions& options);
++    static std::unique_ptr<const CChainParams> BTCXTest() { const TestNetOptions opts{}; return BTCXTest(opts); }
+ 
+ protected:
+     CChainParams() = default;
+diff --git a/src/policy/policy.cpp b/src/policy/policy.cpp
+index 83ceb63cbcd76d2da4660ba780bac39ef95eed30..14f5643112f187b3843e968c5be41b2f7c727757 100644
+--- a/src/policy/policy.cpp
++++ b/src/policy/policy.cpp
+@@ -347,6 +347,31 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                 return false;
+             }
+         }
++
++        // BTCX: policy limits for BIP 360 P2MR spends (witness v2, 32-byte program, not P2SH-wrapped):
++        // - no annexes
++        // - leaf version 0xc0 (BIP 342): MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE as for Taproot
++        // - leaf version 0xc2 (post-quantum): stack items up to the consensus MAX_PQ_SCRIPT_ELEMENT_SIZE
++        if (witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE && !p2sh) {
++            std::span stack{tx.vin[i].scriptWitness.stack};
++            if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++                return false;
++            }
++            if (stack.size() < 2) return false; // invalid by consensus rules
++            const auto& control_block = SpanPopBack(stack);
++            SpanPopBack(stack); // Ignore script
++            if (control_block.empty()) return false;
++            const uint8_t leaf_version = control_block[0] & TAPROOT_LEAF_MASK;
++            if (leaf_version == TAPROOT_LEAF_TAPSCRIPT) {
++                for (const auto& item : stack) {
++                    if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;
++                }
++            } else if (leaf_version == P2MR_LEAF_PQ_TAPSCRIPT) {
++                for (const auto& item : stack) {
++                    if (item.size() > MAX_PQ_SCRIPT_ELEMENT_SIZE) return false;
++                }
++            }
++        }
+     }
+     return true;
+ }
+diff --git a/src/policy/policy.h b/src/policy/policy.h
+index ea66fa4b84e906a35e0c5c3e707d3d6ad1efe50c..4ae8c01fbd18555e0702846ff74b8fa3a510e00c 100644
+--- a/src/policy/policy.h
++++ b/src/policy/policy.h
+@@ -107,7 +107,8 @@ inline constexpr script_verify_flags MANDATORY_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY
+                                                              SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY |
+                                                              SCRIPT_VERIFY_CHECKSEQUENCEVERIFY |
+                                                              SCRIPT_VERIFY_WITNESS |
+-                                                             SCRIPT_VERIFY_TAPROOT};
++                                                             SCRIPT_VERIFY_TAPROOT |
++                                                             SCRIPT_VERIFY_P2MR}; // BTCX: consensus where active
+ 
+ /**
+  * Standard script verification flags that standard transactions will comply
+diff --git a/src/pow.cpp b/src/pow.cpp
+index 9a9f4e58178b82a6741b4f5a2a8c0ef02f89d0c7..d0f8e73c647963958bf9bb320e833d51c7ff70e6 100644
+--- a/src/pow.cpp
++++ b/src/pow.cpp
+@@ -14,7 +14,13 @@
+ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
+ {
+     assert(pindexLast != nullptr);
+-    unsigned int nProofOfWorkLimit = UintToArith256(params.powLimit).GetCompact();
++    const int nHeight{pindexLast->nHeight + 1};
++    unsigned int nProofOfWorkLimit = UintToArith256(params.PowLimitAtHeight(nHeight)).GetCompact();
++
++    // BTCX: the first block after the fork starts a difficulty period at the BTCX proof-of-work limit.
++    if (params.IsBTCXFork() && nHeight == params.BTCXForkHeight + 1) {
++        return UintToArith256(params.powLimit).GetCompact();
++    }
+ 
+     // Only change once per difficulty adjustment interval
+     if ((pindexLast->nHeight+1) % params.DifficultyAdjustmentInterval() != 0)
+@@ -60,7 +66,7 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
+         nActualTimespan = params.nPowTargetTimespan*4;
+ 
+     // Retarget
+-    const arith_uint256 bnPowLimit = UintToArith256(params.powLimit);
++    const arith_uint256 bnPowLimit = UintToArith256(params.PowLimitAtHeight(pindexLast->nHeight + 1));
+     arith_uint256 bnNew;
+ 
+     // Special difficulty rule for Testnet4
+@@ -89,12 +95,14 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
+ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits)
+ {
+     if (params.fPowAllowMinDifficultyBlocks) return true;
++    // BTCX: the difficulty resets at the fork.
++    if (params.IsBTCXFork() && height == int64_t{params.BTCXForkHeight} + 1) return true;
+ 
+     if (height % params.DifficultyAdjustmentInterval() == 0) {
+         int64_t smallest_timespan = params.nPowTargetTimespan/4;
+         int64_t largest_timespan = params.nPowTargetTimespan*4;
+ 
+-        const arith_uint256 pow_limit = UintToArith256(params.powLimit);
++        const arith_uint256 pow_limit = UintToArith256(params.PowLimitAtHeight(height));
+         arith_uint256 observed_new_target;
+         observed_new_target.SetCompact(new_nbits);
+ 
+diff --git a/src/qt/guiconstants.h b/src/qt/guiconstants.h
+index 0e8f1909247dd619b4705fbee44f63e5faa7fbf2..90ca76aed8febaf9d3863c9f4379af990dba5b44 100644
+--- a/src/qt/guiconstants.h
++++ b/src/qt/guiconstants.h
+@@ -51,6 +51,7 @@ inline constexpr int TOOLTIP_WRAP_THRESHOLD = 80;
+ #define QAPP_APP_NAME_DEFAULT "Bitcoin-Qt"
+ #define QAPP_APP_NAME_TESTNET "Bitcoin-Qt-testnet"
+ #define QAPP_APP_NAME_TESTNET4 "Bitcoin-Qt-testnet4"
++#define QAPP_APP_NAME_BTCXTEST "Bitcoin-Qt-btcxtest"
+ #define QAPP_APP_NAME_SIGNET "Bitcoin-Qt-signet"
+ #define QAPP_APP_NAME_REGTEST "Bitcoin-Qt-regtest"
+ 
+diff --git a/src/qt/guiutil.cpp b/src/qt/guiutil.cpp
+index bd9f4bbf55b91d8dfb15802288321ae4e65c2af4..44a3efa1d1b93d03648f5e16b51832a64d904470 100644
+--- a/src/qt/guiutil.cpp
++++ b/src/qt/guiutil.cpp
+@@ -118,6 +118,9 @@ static std::string DummyAddress(const CChainParams &params)
+     case ChainType::TESTNET4:
+         addr = "tb1p35yvjel7srp783ztf8v6jdra7dhfzk5jaun8xz2qp6ws7z80n4tqa6qnlg";
+         break;
++    case ChainType::BTCXTEST:
++        addr = "tbtcx1zuf9hc089yq6ycmnftv7fqfege90e2chkrqmv0g635vej5gpg2ulsr9f9er";
++        break;
+     case ChainType::REGTEST:
+         addr = "bcrt1p35yvjel7srp783ztf8v6jdra7dhfzk5jaun8xz2qp6ws7z80n4tqsr2427";
+         break;
+diff --git a/src/qt/networkstyle.cpp b/src/qt/networkstyle.cpp
+index 09d2df695819d5860b6403ad7bb13c69dfbeee0a..71ac85169e7bf037b6ff3dc9d6d88d83cf5690a9 100644
+--- a/src/qt/networkstyle.cpp
++++ b/src/qt/networkstyle.cpp
+@@ -20,6 +20,7 @@ static const struct {
+     {ChainType::MAIN, QAPP_APP_NAME_DEFAULT, 0, 0},
+     {ChainType::TESTNET, QAPP_APP_NAME_TESTNET, 70, 30},
+     {ChainType::TESTNET4, QAPP_APP_NAME_TESTNET4, 70, 30},
++    {ChainType::BTCXTEST, QAPP_APP_NAME_BTCXTEST, 200, 30},
+     {ChainType::SIGNET, QAPP_APP_NAME_SIGNET, 35, 15},
+     {ChainType::REGTEST, QAPP_APP_NAME_REGTEST, 160, 30},
+ };
+diff --git a/src/rpc/blockchain.cpp b/src/rpc/blockchain.cpp
+index f7da891a370190e689677816a56ae248213d9aad..04b5755555f01a24d2cc41d370a5b647f5d30720 100644
+--- a/src/rpc/blockchain.cpp
++++ b/src/rpc/blockchain.cpp
+@@ -1537,6 +1537,7 @@ UniValue DeploymentInfo(const CBlockIndex* blockindex, const ChainstateManager&
+     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_CLTV);
+     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_CSV);
+     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_SEGWIT);
++    SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_P2MR); // BTCX, only listed where it is scheduled
+     SoftForkDescPushBack(blockindex, softforks, chainman, Consensus::DEPLOYMENT_TESTDUMMY);
+     return softforks;
+ }
+diff --git a/src/rpc/btcx.cpp b/src/rpc/btcx.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7107211cc70f92e49b9e87f387fc57cc68005cb
+--- /dev/null
++++ b/src/rpc/btcx.cpp
+@@ -0,0 +1,481 @@
++// Copyright (c) 2026 The Bitcoin2x developers
++// Distributed under the MIT software license, see the accompanying
++// file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++//! BTCX RPCs for BIP 360 Pay-to-Merkle-Root (P2MR) outputs and post-quantum keys.
++//!
++//! These are low-level tools: they build P2MR script trees, derive post-quantum keys from
++//! seeds, and sign P2MR inputs. Wallet integration (descriptors) is planned; until then a
++//! wallet can watch a P2MR address with importdescriptors addr(...), send to it with
++//! sendtoaddress, and spend it with signp2mrtransaction.
++
++#include <rpc/register.h> // IWYU pragma: associated
++
++#include <addresstype.h>
++#include <coins.h>
++#include <core_io.h>
++#include <hash.h>
++#include <key.h>
++#include <key_io.h>
++#include <node/coin.h>
++#include <policy/policy.h>
++#include <pqc/pqc.h>
++#include <primitives/transaction.h>
++#include <pubkey.h>
++#include <random.h>
++#include <rpc/protocol.h>
++#include <rpc/request.h>
++#include <rpc/server.h>
++#include <rpc/server_util.h>
++#include <rpc/util.h>
++#include <script/interpreter.h>
++#include <script/script.h>
++#include <script/script_error.h>
++#include <support/cleanse.h>
++#include <tinyformat.h>
++#include <uint256.h>
++#include <univalue.h>
++#include <util/result.h>
++#include <util/strencodings.h>
++#include <util/translation.h>
++
++#include <algorithm>
++#include <map>
++#include <optional>
++#include <string>
++#include <vector>
++
++namespace {
++
++struct Leaf {
++    uint8_t leaf_version;
++    std::vector<unsigned char> script;
++    uint256 hash;
++    std::vector<uint256> path; //!< Merkle path from the leaf up to the root
++};
++
++std::string AlgoNames()
++{
++    return "\"mldsa87\" (ML-DSA-87, FIPS 204, NSA CNSA 2.0), \"mldsa44\" (ML-DSA-44, FIPS 204), \"slhdsa128s\" (SLH-DSA-SHA2-128s, FIPS 205)";
++}
++
++pqc::Algo ParseAlgo(const UniValue& v)
++{
++    const std::string name{v.isNull() ? "mldsa87" : v.get_str()};
++    const auto algo{pqc::AlgoFromName(name)};
++    if (!algo) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Unknown post-quantum algorithm '%s'. Use one of %s", name, AlgoNames()));
++    return *algo;
++}
++
++std::vector<unsigned char> ParseSeed(const UniValue& v)
++{
++    std::vector<unsigned char> seed{ParseHexV(v, "seed")};
++    if (seed.size() != pqc::SEED_SIZE) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("seed must be %d bytes", pqc::SEED_SIZE));
++    return seed;
++}
++
++//! Leaf script for a single post-quantum key: <pubkey> OP_CHECKSIGPQ (leaf version 0xc2).
++CScript PQLeafScript(const std::vector<unsigned char>& pubkey)
++{
++    return CScript() << pubkey << OP_CHECKSIGPQ;
++}
++
++//! Build a balanced script tree over the leaves (pairing neighbours, an odd one moves up)
++//! and fill each leaf's Merkle path. Returns the root.
++uint256 BuildTree(std::vector<Leaf>& leaves)
++{
++    // Each node: hash plus the indices of the leaves below it.
++    std::vector<std::pair<uint256, std::vector<size_t>>> level;
++    for (size_t i = 0; i < leaves.size(); ++i) level.push_back({leaves[i].hash, {i}});
++    while (level.size() > 1) {
++        std::vector<std::pair<uint256, std::vector<size_t>>> next;
++        for (size_t i = 0; i + 1 < level.size(); i += 2) {
++            auto& [a_hash, a_leaves] = level[i];
++            auto& [b_hash, b_leaves] = level[i + 1];
++            for (size_t l : a_leaves) leaves[l].path.push_back(b_hash);
++            for (size_t l : b_leaves) leaves[l].path.push_back(a_hash);
++            std::vector<size_t> joined{a_leaves};
++            joined.insert(joined.end(), b_leaves.begin(), b_leaves.end());
++            next.push_back({ComputeTapbranchHash(a_hash, b_hash), std::move(joined)});
++        }
++        if (level.size() % 2 == 1) next.push_back(std::move(level.back()));
++        level = std::move(next);
++    }
++    return level.at(0).first;
++}
++
++std::vector<unsigned char> ControlBlock(const Leaf& leaf)
++{
++    std::vector<unsigned char> control{static_cast<unsigned char>(leaf.leaf_version | 1)};
++    for (const uint256& node : leaf.path) control.insert(control.end(), node.begin(), node.end());
++    return control;
++}
++
++std::optional<int> ParseSighash(const UniValue& v)
++{
++    if (v.isNull()) return SIGHASH_DEFAULT;
++    const auto parsed{SighashFromStr(v.get_str())};
++    if (!parsed) throw JSONRPCError(RPC_INVALID_PARAMETER, util::ErrorString(parsed).original);
++    return *parsed;
++}
++
++} // namespace
++
++static RPCMethod pqkeygen()
++{
++    return RPCMethod{
++        "pqkeygen",
++        "Derive a post-quantum key pair from a 32-byte seed (a fresh random seed if none is given).\n"
++        "The seed is the private key: anyone who has it can spend coins locked to the public key.\n"
++        "Keys are derived deterministically, see docs/btcx-pq-leaf.md.\n",
++        {
++            {"algorithm", RPCArg::Type::STR, RPCArg::Default{"mldsa87"}, "One of " + AlgoNames()},
++            {"seed", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "32-byte seed in hex"},
++        },
++        RPCResult{
++            RPCResult::Type::OBJ, "", "",
++            {
++                {RPCResult::Type::STR, "algorithm", "The algorithm"},
++                {RPCResult::Type::STR_HEX, "seed", "The seed (secret)"},
++                {RPCResult::Type::STR_HEX, "pubkey", "The public key"},
++                {RPCResult::Type::NUM, "pubkey_size", "Public key size in bytes"},
++                {RPCResult::Type::NUM, "signature_size", "Signature size in bytes"},
++                {RPCResult::Type::STR_HEX, "leaf_script", "Single-key P2MR leaf script <pubkey> OP_CHECKSIGPQ (leaf version 0xc2)"},
++            }},
++        RPCExamples{
++            HelpExampleCli("pqkeygen", "") + HelpExampleCli("pqkeygen", "mldsa44")
++        },
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue {
++            const pqc::Algo algo{ParseAlgo(request.params[0])};
++            std::vector<unsigned char> seed(pqc::SEED_SIZE);
++            if (request.params[1].isNull()) {
++                GetStrongRandBytes(seed);
++            } else {
++                seed = ParseSeed(request.params[1]);
++            }
++            std::vector<unsigned char> pubkey, seckey;
++            if (!pqc::KeyGenFromSeed(algo, seed, pubkey, seckey)) throw JSONRPCError(RPC_INTERNAL_ERROR, "Key generation failed");
++            const auto& params{pqc::GetParams(algo)};
++            UniValue ret(UniValue::VOBJ);
++            ret.pushKV("algorithm", params.name);
++            ret.pushKV("seed", HexStr(seed));
++            ret.pushKV("pubkey", HexStr(pubkey));
++            ret.pushKV("pubkey_size", (uint64_t)params.pubkey_size);
++            ret.pushKV("signature_size", (uint64_t)params.sig_size);
++            ret.pushKV("leaf_script", HexStr(PQLeafScript(pubkey)));
++            return ret;
++        },
++    };
++}
++
++static RPCMethod createp2mraddress()
++{
++    return RPCMethod{
++        "createp2mraddress",
++        "Build a BIP 360 Pay-to-Merkle-Root (witness v2) script tree and return its address.\n"
++        "Each leaf is either a key (post-quantum or BIP 340 Schnorr) or a raw script.\n"
++        "Leaves are paired left to right into a balanced tree.\n"
++        "A tree with a single leaf would have depth zero, which BIP 360 makes spendable by anyone who\n"
++        "knows the leaf, so a single leaf is paired with an unspendable OP_RETURN leaf holding a random nonce.\n",
++        {
++            {"leaves", RPCArg::Type::ARR, RPCArg::Optional::NO, "The script tree leaves",
++                {
++                    {"", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "",
++                        {
++                            {"pubkey", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "A public key. Post-quantum keys make a <pubkey> OP_CHECKSIGPQ leaf (version 0xc2); 32-byte Schnorr keys a <pubkey> OP_CHECKSIG leaf (version 0xc0)"},
++                            {"algorithm", RPCArg::Type::STR, RPCArg::DefaultHint{"from the key size"}, "With pubkey: \"schnorr\" or one of " + AlgoNames() + ". Required for 32-byte keys, which could be Schnorr or SLH-DSA"},
++                            {"script", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "A raw leaf script, instead of pubkey"},
++                            {"leaf_version", RPCArg::Type::NUM, RPCArg::Default{0xc2}, "Leaf version for a raw script: 192 (0xc0, BIP 342 tapscript) or 194 (0xc2, BTCX post-quantum tapscript)"},
++                        },
++                    },
++                },
++            },
++        },
++        RPCResult{
++            RPCResult::Type::OBJ, "", "",
++            {
++                {RPCResult::Type::STR, "address", "The P2MR address"},
++                {RPCResult::Type::STR_HEX, "scriptPubKey", "OP_2 <merkle root>"},
++                {RPCResult::Type::STR_HEX, "merkle_root", "The script tree Merkle root (the witness program)"},
++                {RPCResult::Type::ARR, "leaves", "",
++                    {
++                        {RPCResult::Type::OBJ, "", "",
++                            {
++                                {RPCResult::Type::NUM, "leaf_version", "Leaf version"},
++                                {RPCResult::Type::STR_HEX, "script", "Leaf script"},
++                                {RPCResult::Type::STR_HEX, "leaf_hash", "Tapleaf hash"},
++                                {RPCResult::Type::NUM, "depth", "Depth in the tree"},
++                                {RPCResult::Type::STR_HEX, "control_block", "Control block to spend this leaf"},
++                                {RPCResult::Type::BOOL, "padding", "True for the unspendable padding leaf"},
++                            }},
++                    }},
++            }},
++        RPCExamples{
++            HelpExampleCli("createp2mraddress", "'[{\"pubkey\":\"<mldsa87 pubkey>\"}]'")
++        },
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue {
++            const UniValue& in{request.params[0].get_array()};
++            if (in.empty()) throw JSONRPCError(RPC_INVALID_PARAMETER, "At least one leaf is required");
++            if (in.size() > 1024) throw JSONRPCError(RPC_INVALID_PARAMETER, "At most 1024 leaves");
++            std::vector<Leaf> leaves;
++            for (size_t i = 0; i < in.size(); ++i) {
++                const UniValue& o{in[i].get_obj()};
++                Leaf leaf;
++                const bool has_key{!o.find_value("pubkey").isNull()};
++                const bool has_script{!o.find_value("script").isNull()};
++                if (has_key == has_script) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Leaf %d needs exactly one of pubkey or script", i));
++                if (has_key) {
++                    const std::vector<unsigned char> pubkey{ParseHexV(o.find_value("pubkey"), "pubkey")};
++                    std::string algo{o.find_value("algorithm").isNull() ? "" : o.find_value("algorithm").get_str()};
++                    if (algo.empty()) {
++                        if (pubkey.size() == 32) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Leaf %d: a 32-byte key could be Schnorr or SLH-DSA; set algorithm", i));
++                        const auto from_size{pqc::AlgoFromPubKeySize(pubkey.size())};
++                        if (!from_size) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Leaf %d: unknown public key size %d", i, pubkey.size()));
++                        algo = pqc::GetParams(*from_size).name;
++                    }
++                    if (algo == "schnorr") {
++                        if (pubkey.size() != 32 || !XOnlyPubKey{pubkey}.IsFullyValid()) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Leaf %d: invalid x-only public key", i));
++                        leaf.leaf_version = TAPROOT_LEAF_TAPSCRIPT;
++                        CScript s{CScript() << pubkey << OP_CHECKSIG};
++                        leaf.script.assign(s.begin(), s.end());
++                    } else {
++                        const pqc::Algo a{ParseAlgo(UniValue{algo})};
++                        if (pubkey.size() != pqc::GetParams(a).pubkey_size) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Leaf %d: %s public keys are %d bytes", i, algo, pqc::GetParams(a).pubkey_size));
++                        leaf.leaf_version = P2MR_LEAF_PQ_TAPSCRIPT;
++                        CScript s{PQLeafScript(pubkey)};
++                        leaf.script.assign(s.begin(), s.end());
++                    }
++                } else {
++                    leaf.script = ParseHexV(o.find_value("script"), "script");
++                    const UniValue& v{o.find_value("leaf_version")};
++                    const int64_t version{v.isNull() ? P2MR_LEAF_PQ_TAPSCRIPT : v.getInt<int64_t>()};
++                    if (version < 0 || version > 0xff || (version & 1) != 0) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Leaf %d: leaf_version must be an even byte", i));
++                    leaf.leaf_version = static_cast<uint8_t>(version);
++                }
++                leaves.push_back(std::move(leaf));
++            }
++            bool padded{false};
++            if (leaves.size() == 1) {
++                // Avoid a depth-zero tree, which BIP 360 lets anyone spend.
++                uint256 nonce;
++                GetStrongRandBytes(nonce);
++                Leaf pad;
++                pad.leaf_version = TAPROOT_LEAF_TAPSCRIPT;
++                CScript s{CScript() << OP_RETURN << ToByteVector(nonce)};
++                pad.script.assign(s.begin(), s.end());
++                leaves.push_back(std::move(pad));
++                padded = true;
++            }
++            for (Leaf& leaf : leaves) leaf.hash = ComputeTapleafHash(leaf.leaf_version, leaf.script);
++            const uint256 root{BuildTree(leaves)};
++            const std::vector<unsigned char> program{root.begin(), root.end()};
++            const CTxDestination dest{WitnessUnknown{2, program}};
++            const CScript spk{GetScriptForDestination(dest)};
++
++            UniValue ret(UniValue::VOBJ);
++            ret.pushKV("address", EncodeDestination(dest));
++            ret.pushKV("scriptPubKey", HexStr(spk));
++            ret.pushKV("merkle_root", HexStr(program));
++            UniValue arr(UniValue::VARR);
++            for (size_t i = 0; i < leaves.size(); ++i) {
++                const Leaf& leaf{leaves[i]};
++                UniValue l(UniValue::VOBJ);
++                l.pushKV("leaf_version", (int)leaf.leaf_version);
++                l.pushKV("script", HexStr(leaf.script));
++                l.pushKV("leaf_hash", HexStr(leaf.hash));
++                l.pushKV("depth", (uint64_t)leaf.path.size());
++                l.pushKV("control_block", HexStr(ControlBlock(leaf)));
++                l.pushKV("padding", padded && i == leaves.size() - 1);
++                arr.push_back(std::move(l));
++            }
++            ret.pushKV("leaves", std::move(arr));
++            return ret;
++        },
++    };
++}
++
++static RPCMethod signp2mrtransaction()
++{
++    return RPCMethod{
++        "signp2mrtransaction",
++        "Sign one P2MR (witness v2) input of a raw transaction by spending the given leaf.\n"
++        "The signature message is the BIP 341/342 one, so the amounts and scripts of all inputs are needed:\n"
++        "they are looked up in the UTXO set and mempool unless given in prevtxs.\n"
++        "The witness is set to [signatures..., leaf script, control block]; signatures are produced in reverse\n"
++        "order of the keys list, so list keys in the order their public keys appear in the leaf script.\n"
++        "Other inputs are left as they are; sign them with signrawtransactionwithwallet or signrawtransactionwithkey first.\n",
++        {
++            {"hexstring", RPCArg::Type::STR, RPCArg::Optional::NO, "The transaction hex string"},
++            {"input_index", RPCArg::Type::NUM, RPCArg::Optional::NO, "Index of the P2MR input to sign"},
++            {"leaf_script", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The leaf script being spent"},
++            {"control_block", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "Its control block (from createp2mraddress)"},
++            {"keys", RPCArg::Type::ARR, RPCArg::Optional::NO, "Signing keys, in the order their public keys appear in the leaf script",
++                {
++                    {"", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "",
++                        {
++                            {"algorithm", RPCArg::Type::STR, RPCArg::Default{"mldsa87"}, "\"schnorr\" or one of " + AlgoNames()},
++                            {"seed", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "Post-quantum key seed (from pqkeygen)"},
++                            {"privkey", RPCArg::Type::STR, RPCArg::Optional::OMITTED, "Schnorr private key (WIF)"},
++                        },
++                    },
++                },
++            },
++            {"prevtxs", RPCArg::Type::ARR, RPCArg::Optional::OMITTED, "Outputs spent by the transaction that are not in the UTXO set or mempool",
++                {
++                    {"", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "",
++                        {
++                            {"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The transaction id"},
++                            {"vout", RPCArg::Type::NUM, RPCArg::Optional::NO, "The output number"},
++                            {"scriptPubKey", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "Output script"},
++                            {"amount", RPCArg::Type::AMOUNT, RPCArg::Optional::NO, "The amount"},
++                        },
++                    },
++                },
++            },
++            {"sighashtype", RPCArg::Type::STR, RPCArg::Default{"DEFAULT"}, "DEFAULT, ALL, NONE, SINGLE, or with |ANYONECANPAY"},
++        },
++        RPCResult{
++            RPCResult::Type::OBJ, "", "",
++            {
++                {RPCResult::Type::STR_HEX, "hex", "The transaction with the input's witness set"},
++                {RPCResult::Type::BOOL, "complete", "Whether this input now verifies under standard script rules"},
++                {RPCResult::Type::STR, "error", /*optional=*/true, "Script error, if it does not verify"},
++                {RPCResult::Type::NUM, "witness_size", "Serialized size of the input's witness in bytes"},
++            }},
++        RPCExamples{
++            HelpExampleCli("signp2mrtransaction", "\"rawtx\" 0 \"<leaf script>\" \"<control block>\" '[{\"algorithm\":\"mldsa87\",\"seed\":\"<seed>\"}]'")
++        },
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue {
++            CMutableTransaction mtx;
++            if (!DecodeHexTx(mtx, request.params[0].get_str())) {
++                throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed. Make sure the tx has at least one input.");
++            }
++            const int64_t n_in{request.params[1].getInt<int64_t>()};
++            if (n_in < 0 || n_in >= (int64_t)mtx.vin.size()) throw JSONRPCError(RPC_INVALID_PARAMETER, "input_index out of range");
++            const std::vector<unsigned char> script{ParseHexV(request.params[2], "leaf_script")};
++            const std::vector<unsigned char> control{ParseHexV(request.params[3], "control_block")};
++            if (control.empty() || control.size() > P2MR_CONTROL_MAX_SIZE || (control.size() - P2MR_CONTROL_BASE_SIZE) % P2MR_CONTROL_NODE_SIZE != 0) {
++                throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid P2MR control block size");
++            }
++            const uint8_t leaf_version = control[0] & TAPROOT_LEAF_MASK;
++            if (leaf_version != TAPROOT_LEAF_TAPSCRIPT && leaf_version != P2MR_LEAF_PQ_TAPSCRIPT) {
++                throw JSONRPCError(RPC_INVALID_PARAMETER, "Only leaf versions 0xc0 and 0xc2 can be signed");
++            }
++            const SigVersion sigversion{leaf_version == TAPROOT_LEAF_TAPSCRIPT ? SigVersion::TAPSCRIPT : SigVersion::P2MR_PQ};
++            const int hashtype{*ParseSighash(request.params[6])};
++
++            // Collect the spent outputs.
++            std::map<COutPoint, Coin> coins;
++            for (const CTxIn& txin : mtx.vin) coins[txin.prevout];
++            if (!request.params[5].isNull()) {
++                for (const UniValue& p : request.params[5].get_array().getValues()) {
++                    const UniValue& o{p.get_obj()};
++                    const Txid txid{Txid::FromUint256(ParseHashO(o, "txid"))};
++                    const int vout{o.find_value("vout").getInt<int>()};
++                    if (vout < 0) throw JSONRPCError(RPC_INVALID_PARAMETER, "vout cannot be negative");
++                    const std::vector<unsigned char> spk{ParseHexV(o.find_value("scriptPubKey"), "scriptPubKey")};
++                    Coin coin;
++                    coin.out.scriptPubKey = CScript(spk.begin(), spk.end());
++                    coin.out.nValue = AmountFromValue(o.find_value("amount"));
++                    coins[COutPoint{txid, (uint32_t)vout}] = std::move(coin);
++                }
++            }
++            std::map<COutPoint, Coin> missing;
++            for (const auto& [outpoint, coin] : coins) {
++                if (coin.IsSpent()) missing[outpoint];
++            }
++            if (!missing.empty()) {
++                node::FindCoins(EnsureAnyNodeContext(request.context), missing);
++                for (auto& [outpoint, coin] : missing) {
++                    if (coin.IsSpent()) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Spent output %s not found; pass it in prevtxs", outpoint.ToString()));
++                    coins[outpoint] = std::move(coin);
++                }
++            }
++            std::vector<CTxOut> spent_outputs;
++            for (const CTxIn& txin : mtx.vin) spent_outputs.push_back(coins.at(txin.prevout).out);
++            const CTxOut& spent{spent_outputs[n_in]};
++            int witversion;
++            std::vector<unsigned char> program;
++            if (!spent.scriptPubKey.IsWitnessProgram(witversion, program) || witversion != 2 || program.size() != WITNESS_V2_P2MR_SIZE) {
++                throw JSONRPCError(RPC_INVALID_PARAMETER, "The input does not spend a P2MR (witness v2, 32-byte) output");
++            }
++
++            ScriptExecutionData execdata;
++            execdata.m_annex_init = true;
++            execdata.m_annex_present = false;
++            execdata.m_tapleaf_hash = ComputeTapleafHash(leaf_version, script);
++            execdata.m_tapleaf_hash_init = true;
++            execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
++            execdata.m_codeseparator_pos_init = true;
++            if (ComputeP2MRMerkleRoot(control, execdata.m_tapleaf_hash) != uint256{program}) {
++                throw JSONRPCError(RPC_INVALID_PARAMETER, "The leaf script and control block do not match the output's Merkle root");
++            }
++
++            PrecomputedTransactionData txdata;
++            txdata.Init(mtx, std::vector<CTxOut>{spent_outputs}, /*force=*/true);
++            uint256 sighash;
++            if (!SignatureHashSchnorr(sighash, execdata, mtx, n_in, hashtype, sigversion, txdata, MissingDataBehavior::FAIL)) {
++                throw JSONRPCError(RPC_INVALID_PARAMETER, "Could not compute the signature hash (bad sighash type for this transaction?)");
++            }
++
++            std::vector<std::vector<unsigned char>> sigs;
++            for (const UniValue& k : request.params[4].get_array().getValues()) {
++                const UniValue& o{k.get_obj()};
++                const std::string algo{o.find_value("algorithm").isNull() ? "mldsa87" : o.find_value("algorithm").get_str()};
++                std::vector<unsigned char> sig;
++                if (algo == "schnorr") {
++                    const CKey key{DecodeSecret(o.find_value("privkey").get_str())};
++                    if (!key.IsValid()) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid private key");
++                    sig.resize(64);
++                    uint256 aux;
++                    GetStrongRandBytes(aux);
++                    if (!key.SignSchnorr(sighash, sig, nullptr, aux)) throw JSONRPCError(RPC_INTERNAL_ERROR, "Schnorr signing failed");
++                } else {
++                    if (leaf_version != P2MR_LEAF_PQ_TAPSCRIPT) throw JSONRPCError(RPC_INVALID_PARAMETER, "Post-quantum keys can only sign in 0xc2 leaves");
++                    const pqc::Algo a{ParseAlgo(UniValue{algo})};
++                    const std::vector<unsigned char> seed{ParseSeed(o.find_value("seed"))};
++                    std::vector<unsigned char> pubkey, seckey;
++                    if (!pqc::KeyGenFromSeed(a, seed, pubkey, seckey)) throw JSONRPCError(RPC_INTERNAL_ERROR, "Key derivation failed");
++                    const bool ok{pqc::Sign(a, seckey, sighash, sig)};
++                    memory_cleanse(seckey.data(), seckey.size());
++                    if (!ok) throw JSONRPCError(RPC_INTERNAL_ERROR, "Post-quantum signing failed");
++                }
++                if (hashtype != SIGHASH_DEFAULT) sig.push_back(static_cast<unsigned char>(hashtype));
++                sigs.push_back(std::move(sig));
++            }
++
++            CScriptWitness& witness{mtx.vin[n_in].scriptWitness};
++            witness.stack.clear();
++            for (auto it = sigs.rbegin(); it != sigs.rend(); ++it) witness.stack.push_back(*it);
++            witness.stack.push_back(script);
++            witness.stack.push_back(control);
++
++            // Check the result under standard rules.
++            PrecomputedTransactionData check_data;
++            check_data.Init(mtx, std::vector<CTxOut>{spent_outputs}, /*force=*/true);
++            ScriptError serror{SCRIPT_ERR_OK};
++            const bool complete{VerifyScript(mtx.vin[n_in].scriptSig, spent.scriptPubKey, &mtx.vin[n_in].scriptWitness,
++                                             STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_P2MR,
++                                             MutableTransactionSignatureChecker(&mtx, n_in, spent.nValue, check_data, MissingDataBehavior::FAIL), &serror)};
++
++            UniValue ret(UniValue::VOBJ);
++            ret.pushKV("hex", EncodeHexTx(CTransaction(mtx)));
++            ret.pushKV("complete", complete);
++            if (!complete) ret.pushKV("error", ScriptErrorString(serror));
++            ret.pushKV("witness_size", (uint64_t)::GetSerializeSize(witness.stack));
++            return ret;
++        },
++    };
++}
++
++void RegisterBTCXRPCCommands(CRPCTable& t)
++{
++    static const CRPCCommand commands[]{
++        {"btcx", &pqkeygen},
++        {"btcx", &createp2mraddress},
++        {"btcx", &signp2mrtransaction},
++    };
++    for (const auto& c : commands) {
++        t.appendCommand(c.name, &c);
++    }
++}
+diff --git a/src/rpc/client.cpp b/src/rpc/client.cpp
+index 4150543e478c4d9e5a265a29267a46c57b1cadc7..bf2e6327ba0907034a09e03ef535b620e7246b95 100644
+--- a/src/rpc/client.cpp
++++ b/src/rpc/client.cpp
+@@ -163,6 +163,10 @@ static const CRPCConvertParam vRPCConvertParams[] =
+     { "createrawtransaction", 3, "replaceable" },
+     { "createrawtransaction", 4, "version" },
+     { "decoderawtransaction", 1, "iswitness" },
++    { "createp2mraddress", 0, "leaves" },
++    { "signp2mrtransaction", 1, "input_index" },
++    { "signp2mrtransaction", 4, "keys" },
++    { "signp2mrtransaction", 5, "prevtxs" },
+     { "signrawtransactionwithkey", 1, "privkeys" },
+     { "signrawtransactionwithkey", 2, "prevtxs" },
+     { "signrawtransactionwithwallet", 1, "prevtxs" },
+diff --git a/src/rpc/rawtransaction.cpp b/src/rpc/rawtransaction.cpp
+index 97b10cc7041ec9bd2695841e3153b9cd282f23ad..ef643ba153c1d7722846b81e52fcc898bb943d78 100644
+--- a/src/rpc/rawtransaction.cpp
++++ b/src/rpc/rawtransaction.cpp
+@@ -535,6 +535,7 @@ static RPCMethod decodescript()
+         case TxoutType::SCRIPTHASH:
+         case TxoutType::WITNESS_UNKNOWN:
+         case TxoutType::WITNESS_V1_TAPROOT:
++        case TxoutType::WITNESS_V2_P2MR:
+         case TxoutType::ANCHOR:
+             // Should not be wrapped
+             return false;
+@@ -578,6 +579,7 @@ static RPCMethod decodescript()
+             case TxoutType::WITNESS_V0_KEYHASH:
+             case TxoutType::WITNESS_V0_SCRIPTHASH:
+             case TxoutType::WITNESS_V1_TAPROOT:
++            case TxoutType::WITNESS_V2_P2MR:
+             case TxoutType::ANCHOR:
+                 // Should not be wrapped
+                 return false;
+diff --git a/src/rpc/register.h b/src/rpc/register.h
+index 8d3089aefb14f266833678e7d35a373c3eb098d4..3682b7940ba43ce7859a1766048e751c0b701e25 100644
+--- a/src/rpc/register.h
++++ b/src/rpc/register.h
+@@ -12,6 +12,7 @@
+ class CRPCTable;
+ 
+ void RegisterBlockchainRPCCommands(CRPCTable &tableRPC);
++void RegisterBTCXRPCCommands(CRPCTable&);
+ void RegisterFeeRPCCommands(CRPCTable&);
+ void RegisterMempoolRPCCommands(CRPCTable&);
+ void RegisterMiningRPCCommands(CRPCTable &tableRPC);
+@@ -26,6 +27,7 @@ void RegisterTxoutProofRPCCommands(CRPCTable&);
+ static inline void RegisterAllCoreRPCCommands(CRPCTable &t)
+ {
+     RegisterBlockchainRPCCommands(t);
++    RegisterBTCXRPCCommands(t);
+     RegisterFeeRPCCommands(t);
+     RegisterMempoolRPCCommands(t);
+     RegisterMiningRPCCommands(t);
+diff --git a/src/script/interpreter.cpp b/src/script/interpreter.cpp
+index 98b16eca6bcdfb5c98b5f51f6afc42062efb5f01..6bc81a855c3e82d2c98c0f4450090589c4041ca4 100644
+--- a/src/script/interpreter.cpp
++++ b/src/script/interpreter.cpp
+@@ -8,6 +8,7 @@
+ #include <crypto/ripemd160.h>
+ #include <crypto/sha1.h>
+ #include <crypto/sha256.h>
++#include <pqc/pqc.h>
+ #include <prevector.h>
+ #include <pubkey.h>
+ #include <script/script.h>
+@@ -356,7 +357,7 @@ static bool EvalChecksigPreTapscript(const valtype& vchSig, const valtype& vchPu
+ 
+ static bool EvalChecksigTapscript(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
+ {
+-    assert(sigversion == SigVersion::TAPSCRIPT);
++    assert(IsTapscriptSigVersion(sigversion));
+ 
+     /*
+      *  The following validation sequence is consensus critical. Please note how --
+@@ -406,6 +407,7 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
+     case SigVersion::WITNESS_V0:
+         return EvalChecksigPreTapscript(sig, pubkey, pbegincodehash, pend, flags, checker, sigversion, serror, success);
+     case SigVersion::TAPSCRIPT:
++    case SigVersion::P2MR_PQ:
+         return EvalChecksigTapscript(sig, pubkey, execdata, flags, checker, sigversion, serror, success);
+     case SigVersion::TAPROOT:
+         // Key path spending in Taproot has no script, so this is unreachable.
+@@ -414,6 +416,44 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
+     assert(false);
+ }
+ 
++/** BTCX: validation weight charged per passing post-quantum signature check, by algorithm.
++ *  Calibrated against the reference implementations relative to a Schnorr check, which costs
++ *  VALIDATION_WEIGHT_PER_SIGOP_PASSED (50). See docs/btcx-pq-leaf.md. */
++static int64_t PQValidationWeight(pqc::Algo algo)
++{
++    switch (algo) {
++    case pqc::Algo::ML_DSA_44: return VALIDATION_WEIGHT_PER_PQ_MLDSA44;
++    case pqc::Algo::ML_DSA_87: return VALIDATION_WEIGHT_PER_PQ_MLDSA87;
++    case pqc::Algo::SLH_DSA_SHA2_128S: return VALIDATION_WEIGHT_PER_PQ_SLHDSA128S;
++    }
++    assert(false);
++}
++
++/** BTCX: helper for OP_CHECKSIGPQ / OP_CHECKSIGPQVERIFY (P2MR leaf version 0xc2 only).
++ *
++ * Same structure as EvalChecksigTapscript: an empty signature makes the check fail without
++ * failing the script; a non-empty invalid signature fails the script. Unlike tapscript, an
++ * unknown public key size is an error (new algorithms get a new leaf version).
++ */
++static bool EvalChecksigPQ(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
++{
++    assert(sigversion == SigVersion::P2MR_PQ);
++    const std::optional<pqc::Algo> algo{pqc::AlgoFromPubKeySize(pubkey.size())};
++    if (!algo) return set_error(serror, SCRIPT_ERR_PQ_PUBKEYTYPE);
++    success = !sig.empty();
++    if (success) {
++        assert(execdata.m_validation_weight_left_init);
++        execdata.m_validation_weight_left -= PQValidationWeight(*algo);
++        if (execdata.m_validation_weight_left < 0) {
++            return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
++        }
++        if (!checker.CheckPQSignature(sig, pubkey, sigversion, execdata, serror)) {
++            return false; // serror is set
++        }
++    }
++    return true;
++}
++
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror)
+ {
+     static const CScriptNum bnZero(0);
+@@ -425,7 +465,9 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+     static const valtype vchTrue(1, 1);
+ 
+     // sigversion cannot be TAPROOT here, as it admits no script execution.
+-    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || sigversion == SigVersion::TAPSCRIPT);
++    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || IsTapscriptSigVersion(sigversion));
++    // BTCX: P2MR post-quantum leaves allow larger stack elements (post-quantum keys and signatures).
++    const unsigned int max_element_size{sigversion == SigVersion::P2MR_PQ ? MAX_PQ_SCRIPT_ELEMENT_SIZE : MAX_SCRIPT_ELEMENT_SIZE};
+ 
+     CScript::const_iterator pc = script.begin();
+     CScript::const_iterator pend = script.end();
+@@ -454,7 +496,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+             //
+             if (!script.GetOp(pc, opcode, vchPushValue))
+                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+-            if (vchPushValue.size() > MAX_SCRIPT_ELEMENT_SIZE)
++            if (vchPushValue.size() > max_element_size)
+                 return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+ 
+             if (sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0) {
+@@ -621,7 +663,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                             return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                         valtype& vch = stacktop(-1);
+                         // Tapscript requires minimal IF/NOTIF inputs as a consensus rule.
+-                        if (sigversion == SigVersion::TAPSCRIPT) {
++                        if (IsTapscriptSigVersion(sigversion)) {
+                             // The input argument to the OP_IF and OP_NOTIF opcodes must be either
+                             // exactly 0 (the empty vector) or exactly 1 (the one-byte vector with value 1).
+                             if (vch.size() > 1 || (vch.size() == 1 && vch[0] != 1)) {
+@@ -1091,6 +1133,35 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 }
+                 break;
+ 
++                case OP_CHECKSIGPQ:
++                case OP_CHECKSIGPQVERIFY:
++                {
++                    // BTCX: only defined in P2MR leaf version 0xc2. In legacy and witness v0 scripts these
++                    // bytes stay undefined opcodes; in tapscript they are OP_SUCCESS187/188 and never
++                    // reach the interpreter.
++                    if (sigversion != SigVersion::P2MR_PQ) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
++
++                    // (sig pubkey -- bool)
++                    if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
++
++                    const valtype& vchSig = stacktop(-2);
++                    const valtype& vchPubKey = stacktop(-1);
++
++                    bool fSuccess = true;
++                    if (!EvalChecksigPQ(vchSig, vchPubKey, execdata, checker, sigversion, serror, fSuccess)) return false;
++                    popstack(stack);
++                    popstack(stack);
++                    stack.push_back(fSuccess ? vchTrue : vchFalse);
++                    if (opcode == OP_CHECKSIGPQVERIFY) {
++                        if (fSuccess) {
++                            popstack(stack);
++                        } else {
++                            return set_error(serror, SCRIPT_ERR_CHECKSIGVERIFY);
++                        }
++                    }
++                }
++                break;
++
+                 case OP_CHECKSIGADD:
+                 {
+                     // OP_CHECKSIGADD is only available in Tapscript
+@@ -1115,7 +1186,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 case OP_CHECKMULTISIG:
+                 case OP_CHECKMULTISIGVERIFY:
+                 {
+-                    if (sigversion == SigVersion::TAPSCRIPT) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
++                    if (IsTapscriptSigVersion(sigversion)) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
+ 
+                     // ([sig ...] num_of_signatures [pubkey ...] num_of_pubkeys -- bool)
+ 
+@@ -1426,7 +1497,8 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
+     for (size_t inpos = 0; inpos < txTo.vin.size() && !(uses_bip143_segwit && uses_bip341_taproot); ++inpos) {
+         if (!txTo.vin[inpos].scriptWitness.IsNull()) {
+             if (m_spent_outputs_ready && m_spent_outputs[inpos].scriptPubKey.size() == 2 + WITNESS_V1_TAPROOT_SIZE &&
+-                m_spent_outputs[inpos].scriptPubKey[0] == OP_1) {
++                (m_spent_outputs[inpos].scriptPubKey[0] == OP_1 || m_spent_outputs[inpos].scriptPubKey[0] == OP_2)) {
++                // BTCX: BIP 360 P2MR (witness v2) spends use the BIP 341/342 signature message too.
+                 // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
+                 // spend. This only works if spent_outputs was provided as well, but if it wasn't, actual validation
+                 // will fail anyway. Note that this branch may trigger for scriptPubKeys that aren't actually segwit
+@@ -1499,6 +1571,7 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
+         // key_version is not used and left uninitialized.
+         break;
+     case SigVersion::TAPSCRIPT:
++    case SigVersion::P2MR_PQ:
+         ext_flag = 1;
+         // key_version must be 0 for now, representing the current version of
+         // 32-byte public keys in the tapscript signature opcode execution.
+@@ -1566,8 +1639,8 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
+         ss << execdata.m_output_hash.value();
+     }
+ 
+-    // Additional data for BIP 342 signatures
+-    if (sigversion == SigVersion::TAPSCRIPT) {
++    // Additional data for BIP 342 signatures (also BIP 360 P2MR leaves, see BIP 360 "Common Signature Message Construction")
++    if (IsTapscriptSigVersion(sigversion)) {
+         assert(execdata.m_tapleaf_hash_init);
+         ss << execdata.m_tapleaf_hash;
+         ss << key_version;
+@@ -1726,7 +1799,7 @@ bool GenericTransactionSignatureChecker<T>::CheckECDSASignature(const std::vecto
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey_in, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
+ {
+-    assert(sigversion == SigVersion::TAPROOT || sigversion == SigVersion::TAPSCRIPT);
++    assert(sigversion == SigVersion::TAPROOT || IsTapscriptSigVersion(sigversion));
+     // Schnorr signatures have 32-byte public keys. The caller is responsible for enforcing this.
+     assert(pubkey_in.size() == 32);
+     // Note that in Tapscript evaluation, empty signatures are treated specially (invalid signature that does not
+@@ -1751,6 +1824,31 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
+     return true;
+ }
+ 
++template <class T>
++bool GenericTransactionSignatureChecker<T>::CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
++{
++    assert(sigversion == SigVersion::P2MR_PQ);
++    const std::optional<pqc::Algo> algo{pqc::AlgoFromPubKeySize(pubkey.size())};
++    // The caller (EvalChecksigPQ) only calls this for known public key sizes.
++    assert(algo);
++    const size_t sig_size{pqc::GetParams(*algo).sig_size};
++    // A signature is the raw post-quantum signature, optionally followed by a hash type byte,
++    // exactly like BIP 340 signatures in BIP 342.
++    if (sig.size() != sig_size && sig.size() != sig_size + 1) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
++    uint8_t hashtype = SIGHASH_DEFAULT;
++    if (sig.size() == sig_size + 1) {
++        hashtype = SpanPopBack(sig);
++        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_PQ_SIG_HASHTYPE);
++    }
++    uint256 sighash;
++    if (!this->txdata) return HandleMissingData(m_mdb);
++    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, sigversion, *this->txdata, m_mdb)) {
++        return set_error(serror, SCRIPT_ERR_PQ_SIG_HASHTYPE);
++    }
++    if (!pqc::Verify(*algo, pubkey, sighash, sig)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
++    return true;
++}
++
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
+ {
+@@ -1843,7 +1941,7 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+ {
+     std::vector<valtype> stack{stack_span.begin(), stack_span.end()};
+ 
+-    if (sigversion == SigVersion::TAPSCRIPT) {
++    if (IsTapscriptSigVersion(sigversion)) {
+         // OP_SUCCESSx processing overrides everything, including stack element size limits
+         CScript::const_iterator pc = exec_script.begin();
+         while (pc < exec_script.end()) {
+@@ -1853,6 +1951,8 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+             }
+             // New opcodes will be listed here. May use a different sigversion to modify existing opcodes.
++            // BTCX: in P2MR 0xc2 leaves, 0xbb/0xbc are OP_CHECKSIGPQ/OP_CHECKSIGPQVERIFY instead of OP_SUCCESS.
++            if (sigversion == SigVersion::P2MR_PQ && (opcode == OP_CHECKSIGPQ || opcode == OP_CHECKSIGPQVERIFY)) continue;
+             if (IsOpSuccess(opcode)) {
+                 if (flags & SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS) {
+                     return set_error(serror, SCRIPT_ERR_DISCOURAGE_OP_SUCCESS);
+@@ -1866,8 +1966,10 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+     }
+ 
+     // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack
++    // (BTCX: MAX_PQ_SCRIPT_ELEMENT_SIZE in P2MR post-quantum leaves)
++    const unsigned int max_element_size{sigversion == SigVersion::P2MR_PQ ? MAX_PQ_SCRIPT_ELEMENT_SIZE : MAX_SCRIPT_ELEMENT_SIZE};
+     for (const valtype& elem : stack) {
+-        if (elem.size() > MAX_SCRIPT_ELEMENT_SIZE) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
++        if (elem.size() > max_element_size) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+     }
+ 
+     // Run the script interpreter.
+@@ -1910,6 +2012,21 @@ uint256 ComputeTaprootMerkleRoot(std::span<const unsigned char> control, const u
+     return k;
+ }
+ 
++uint256 ComputeP2MRMerkleRoot(std::span<const unsigned char> control, const uint256& tapleaf_hash)
++{
++    assert(control.size() >= P2MR_CONTROL_BASE_SIZE);
++    assert(control.size() <= P2MR_CONTROL_MAX_SIZE);
++    assert((control.size() - P2MR_CONTROL_BASE_SIZE) % P2MR_CONTROL_NODE_SIZE == 0);
++
++    const int path_len = (control.size() - P2MR_CONTROL_BASE_SIZE) / P2MR_CONTROL_NODE_SIZE;
++    uint256 k = tapleaf_hash;
++    for (int i = 0; i < path_len; ++i) {
++        std::span node{control.subspan(P2MR_CONTROL_BASE_SIZE + P2MR_CONTROL_NODE_SIZE * i, P2MR_CONTROL_NODE_SIZE)};
++        k = ComputeTapbranchHash(k, node);
++    }
++    return k;
++}
++
+ static bool VerifyTaprootCommitment(const std::vector<unsigned char>& control, const std::vector<unsigned char>& program, const uint256& tapleaf_hash)
+ {
+     assert(control.size() >= TAPROOT_CONTROL_BASE_SIZE);
+@@ -1997,6 +2114,57 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion,
+             }
+             return set_success(serror);
+         }
++    } else if (witversion == 2 && program.size() == WITNESS_V2_P2MR_SIZE && !is_p2sh) {
++        // BIP 360 Pay-to-Merkle-Root: 32-byte non-P2SH witness v2 program (the script tree Merkle root).
++        // Like a BIP 341 script path spend, but with no internal key and no key path.
++        if (!(flags & SCRIPT_VERIFY_P2MR)) {
++            // Before activation this is an upgradable witness program: valid, but non-standard to spend.
++            if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM) {
++                return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM);
++            }
++            return set_success(serror);
++        }
++        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT);
++        if (stack.size() == 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++            // Exactly two elements with the last one looking like an annex: fail (BIP 360).
++            return set_error(serror, SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT);
++        }
++        if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++            // Drop annex (this is non-standard; see IsWitnessStandard)
++            const valtype& annex = SpanPopBack(stack);
++            execdata.m_annex_hash = (HashWriter{} << annex).GetSHA256();
++            execdata.m_annex_present = true;
++        } else {
++            execdata.m_annex_present = false;
++        }
++        execdata.m_annex_init = true;
++        const valtype& control = SpanPopBack(stack);
++        const valtype& script = SpanPopBack(stack);
++        if (control.size() < P2MR_CONTROL_BASE_SIZE || control.size() > P2MR_CONTROL_MAX_SIZE || ((control.size() - P2MR_CONTROL_BASE_SIZE) % P2MR_CONTROL_NODE_SIZE) != 0) {
++            return set_error(serror, SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE);
++        }
++        // The low bit of the control byte is unused in P2MR and must be 1 (BIP 360).
++        if ((control[0] & 1) != 1) return set_error(serror, SCRIPT_ERR_P2MR_CONTROL_PARITY);
++        const uint8_t leaf_version = control[0] & TAPROOT_LEAF_MASK;
++        execdata.m_tapleaf_hash = ComputeTapleafHash(leaf_version, script);
++        if (ComputeP2MRMerkleRoot(control, execdata.m_tapleaf_hash) != uint256{program}) {
++            return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++        }
++        execdata.m_tapleaf_hash_init = true;
++        // A depth-zero tree (m = 0) succeeds immediately without executing the script (BIP 360).
++        if (control.size() == P2MR_CONTROL_BASE_SIZE) return set_success(serror);
++        if (leaf_version == TAPROOT_LEAF_TAPSCRIPT || leaf_version == P2MR_LEAF_PQ_TAPSCRIPT) {
++            // Tapscript (0xc0, BIP 342) or BTCX post-quantum tapscript (0xc2)
++            exec_script = CScript(script.begin(), script.end());
++            execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
++            execdata.m_validation_weight_left_init = true;
++            const SigVersion sigversion{leaf_version == TAPROOT_LEAF_TAPSCRIPT ? SigVersion::TAPSCRIPT : SigVersion::P2MR_PQ};
++            return ExecuteWitnessScript(stack, exec_script, flags, sigversion, checker, execdata, serror);
++        }
++        if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
++            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
++        }
++        return set_success(serror);
+     } else if (!is_p2sh && CScript::IsPayToAnchor(witversion, program)) {
+         return true;
+     } else {
+@@ -2200,6 +2368,7 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
+         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),
++        FLAG_NAME(P2MR),
+     };
+ #undef FLAG_NAME
+     return g_names_to_enum;
+diff --git a/src/script/interpreter.h b/src/script/interpreter.h
+index 47d9bfb09c904638b60d1332234b506d4bac9b06..cd81eb3d81c64422455ff7ef1c3049ac604c9cd6 100644
+--- a/src/script/interpreter.h
++++ b/src/script/interpreter.h
+@@ -146,6 +146,11 @@ enum class script_verify_flag_name : uint8_t {
+     // Making unknown public key versions (in BIP 342 scripts) non-standard
+     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
+ 
++    // BTCX: validate BIP 360 Pay-to-Merkle-Root (witness v2, 32-byte program) spends, including
++    // post-quantum leaf scripts (leaf version 0xc2, see docs/btcx-pq-leaf.md).
++    //
++    SCRIPT_VERIFY_P2MR,
++
+     // Constants to point to the highest flag in use. Add new flags above this line.
+     //
+     SCRIPT_VERIFY_END_MARKER
+@@ -204,8 +209,16 @@ enum class SigVersion
+     WITNESS_V0 = 1,  //!< Witness v0 (P2WPKH and P2WSH); see BIP 141
+     TAPROOT = 2,     //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, key path spending; see BIP 341
+     TAPSCRIPT = 3,   //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, script path spending, leaf version 0xc0; see BIP 342
++                     //!< Also used for BIP 360 P2MR (witness v2) leaves with leaf version 0xc0.
++    P2MR_PQ = 4,     //!< BTCX: witness v2 P2MR leaf with leaf version 0xc2: tapscript plus post-quantum signature opcodes
+ };
+ 
++//! Whether a sigversion follows BIP 342 (tapscript) execution rules.
++inline constexpr bool IsTapscriptSigVersion(SigVersion sigversion)
++{
++    return sigversion == SigVersion::TAPSCRIPT || sigversion == SigVersion::P2MR_PQ;
++}
++
+ struct ScriptExecutionData
+ {
+     //! Whether m_tapleaf_hash is initialized.
+@@ -246,6 +259,18 @@ inline constexpr size_t TAPROOT_CONTROL_NODE_SIZE = 32;
+ inline constexpr size_t TAPROOT_CONTROL_MAX_NODE_COUNT = 128;
+ inline constexpr size_t TAPROOT_CONTROL_MAX_SIZE = TAPROOT_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
+ 
++/** BIP 360 Pay-to-Merkle-Root (P2MR): witness v2 with a 32-byte Merkle root as program. */
++inline constexpr size_t WITNESS_V2_P2MR_SIZE = 32;
++/** P2MR control blocks have no internal key: 1 control byte plus 32 bytes per Merkle path node. */
++inline constexpr size_t P2MR_CONTROL_BASE_SIZE = 1;
++inline constexpr size_t P2MR_CONTROL_NODE_SIZE = 32;
++inline constexpr size_t P2MR_CONTROL_MAX_NODE_COUNT = 128;
++inline constexpr size_t P2MR_CONTROL_MAX_SIZE = P2MR_CONTROL_BASE_SIZE + P2MR_CONTROL_NODE_SIZE * P2MR_CONTROL_MAX_NODE_COUNT;
++/** BTCX post-quantum tapscript leaf version (P2MR only). */
++inline constexpr uint8_t P2MR_LEAF_PQ_TAPSCRIPT = 0xc2;
++/** Maximum stack element / push size inside a 0xc2 leaf (fits an SLH-DSA-SHA2-128s signature plus hash type byte). */
++inline constexpr unsigned int MAX_PQ_SCRIPT_ELEMENT_SIZE = 8192;
++
+ extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
+ extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
+ extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.
+@@ -285,6 +310,13 @@ public:
+         return false;
+     }
+ 
++    //! BTCX: check a post-quantum signature (OP_CHECKSIGPQ in a P2MR 0xc2 leaf). The algorithm is
++    //! selected by the public key size; see pqc/pqc.h.
++    virtual bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
++    {
++        return false;
++    }
++
+     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
+     {
+          return false;
+@@ -330,6 +362,7 @@ public:
+     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
+     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
+     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
++    bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+     bool CheckSequence(const CScriptNum& nSequence) const override;
+ };
+@@ -355,6 +388,11 @@ public:
+         return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
+     }
+ 
++    bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
++    {
++        return m_checker.CheckPQSignature(sig, pubkey, sigversion, execdata, serror);
++    }
++
+     bool CheckLockTime(const CScriptNum& nLockTime) const override
+     {
+         return m_checker.CheckLockTime(nLockTime);
+@@ -374,6 +412,9 @@ uint256 ComputeTapbranchHash(std::span<const unsigned char> a, std::span<const u
+  *  Requires control block to have valid length (33 + k*32, with k in {0,1,..,128}). */
+ uint256 ComputeTaprootMerkleRoot(std::span<const unsigned char> control, const uint256& tapleaf_hash);
+ 
++/** BIP 360: compute the P2MR script tree Merkle root from a control block (1 + 32*m bytes) and tapleaf hash. */
++uint256 ComputeP2MRMerkleRoot(std::span<const unsigned char> control, const uint256& tapleaf_hash);
++
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* error = nullptr);
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* error = nullptr);
+ bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, const CScriptWitness* witness, script_verify_flags flags, const BaseSignatureChecker& checker, ScriptError* serror = nullptr);
+diff --git a/src/script/script.cpp b/src/script/script.cpp
+index 4097d13d2c4a625246cbf05e4d1d05ecadb73556..2fc65b90c3b8d0223033a1c4cd1e12c0f1cca672 100644
+--- a/src/script/script.cpp
++++ b/src/script/script.cpp
+@@ -149,6 +149,8 @@ std::string GetOpName(opcodetype opcode)
+ 
+     // Opcode added by BIP 342 (Tapscript)
+     case OP_CHECKSIGADD            : return "OP_CHECKSIGADD";
++    case OP_CHECKSIGPQ             : return "OP_CHECKSIGPQ";
++    case OP_CHECKSIGPQVERIFY       : return "OP_CHECKSIGPQVERIFY";
+ 
+     case OP_INVALIDOPCODE          : return "OP_INVALIDOPCODE";
+ 
+diff --git a/src/script/script.h b/src/script/script.h
+index 08cd18f2a27ea968a9db49b50743c46b74eb5e30..b6c60be116127a7fb7b7f4063c9ef9e7e8172de0 100644
+--- a/src/script/script.h
++++ b/src/script/script.h
+@@ -64,6 +64,15 @@ inline constexpr int64_t VALIDATION_WEIGHT_PER_SIGOP_PASSED{50};
+ // How much weight budget is added to the witness size (Tapscript only, see BIP 342).
+ inline constexpr int64_t VALIDATION_WEIGHT_OFFSET{50};
+ 
++// BTCX: validation weight per passing post-quantum signature check in a P2MR 0xc2 leaf.
++// Priced as 50 * (verify time / BIP 340 verify time), so that the worst-case block validation
++// time stays what it is for Schnorr. Reference code: Schnorr 33 us, ML-DSA-44 97 us,
++// ML-DSA-87 270 us, SLH-DSA-SHA2-128s 636 us median (with 20% headroom because the cost
++// depends on the message). Provisional; see docs/btcx-pq-leaf.md.
++inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA44{150};
++inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA87{400};
++inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SLHDSA128S{1200};
++
+ template <typename T>
+ std::vector<unsigned char> ToByteVector(const T& in)
+ {
+@@ -210,6 +219,11 @@ enum opcodetype
+     // Opcode added by BIP 342 (Tapscript)
+     OP_CHECKSIGADD = 0xba,
+ 
++    // BTCX: post-quantum signature opcodes, only defined in BIP 360 P2MR leaves with leaf version 0xc2.
++    // Everywhere else these bytes keep their existing meaning (undefined, or OP_SUCCESS187/188 in tapscript).
++    OP_CHECKSIGPQ = 0xbb,
++    OP_CHECKSIGPQVERIFY = 0xbc,
++
+     OP_INVALIDOPCODE = 0xff,
+ };
+ 
+diff --git a/src/script/script_error.cpp b/src/script/script_error.cpp
+index 7fa127420e6502097da00be57f3188f32e6b1289..dee111d187aeee209602e62de605ab239040adba 100644
+--- a/src/script/script_error.cpp
++++ b/src/script/script_error.cpp
+@@ -113,6 +113,20 @@ std::string ScriptErrorString(const ScriptError serror)
+             return "OP_IF/NOTIF argument must be minimal in tapscript";
+         case SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY:
+             return "Empty public key in tapscript";
++        case SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT:
++            return "P2MR witness must have a script and a control block";
++        case SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE:
++            return "Invalid P2MR control block size";
++        case SCRIPT_ERR_P2MR_CONTROL_PARITY:
++            return "P2MR control block low bit must be set";
++        case SCRIPT_ERR_PQ_PUBKEYTYPE:
++            return "Unknown post-quantum public key size";
++        case SCRIPT_ERR_PQ_SIG_SIZE:
++            return "Invalid post-quantum signature size";
++        case SCRIPT_ERR_PQ_SIG_HASHTYPE:
++            return "Invalid post-quantum signature hash type";
++        case SCRIPT_ERR_PQ_SIG:
++            return "Invalid post-quantum signature";
+         case SCRIPT_ERR_OP_CODESEPARATOR:
+             return "Using OP_CODESEPARATOR in non-witness script";
+         case SCRIPT_ERR_SIG_FINDANDDELETE:
+diff --git a/src/script/script_error.h b/src/script/script_error.h
+index 60ab3e51bfe61e3a36cc38fc5c1a60be9c607b9b..01e8d3fe4f9c9297d63d64f6288a30ecf5dbbfc4 100644
+--- a/src/script/script_error.h
++++ b/src/script/script_error.h
+@@ -80,6 +80,15 @@ typedef enum ScriptError_t
+     SCRIPT_ERR_TAPSCRIPT_MINIMALIF,
+     SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY,
+ 
++    /* BIP 360 P2MR and BTCX post-quantum leaves */
++    SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT,
++    SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE,
++    SCRIPT_ERR_P2MR_CONTROL_PARITY,
++    SCRIPT_ERR_PQ_PUBKEYTYPE,
++    SCRIPT_ERR_PQ_SIG_SIZE,
++    SCRIPT_ERR_PQ_SIG_HASHTYPE,
++    SCRIPT_ERR_PQ_SIG,
++
+     /* Constant scriptCode */
+     SCRIPT_ERR_OP_CODESEPARATOR,
+     SCRIPT_ERR_SIG_FINDANDDELETE,
+diff --git a/src/script/sign.cpp b/src/script/sign.cpp
+index efee5a35fe0188d9bbf64276b3e397bb0f27ff2f..43ac4b17fa3dd031f46ed1ba84a994f7635b4a88 100644
+--- a/src/script/sign.cpp
++++ b/src/script/sign.cpp
+@@ -655,6 +655,7 @@ static bool SignStep(const SigningProvider& provider, const BaseSignatureCreator
+     case TxoutType::NONSTANDARD:
+     case TxoutType::NULL_DATA:
+     case TxoutType::WITNESS_UNKNOWN:
++    case TxoutType::WITNESS_V2_P2MR: // BTCX: P2MR spends are signed with the signp2mrtransaction RPC for now
+         return false;
+     case TxoutType::PUBKEY:
+         if (!CreateSig(creator, sigdata, provider, sig, CPubKey(vSolutions[0]), scriptPubKey, sigversion)) return false;
+diff --git a/src/script/solver.cpp b/src/script/solver.cpp
+index e99f1f099c922a83af02fe0cd7520cf82c8a497a..fef334b0e46ff94382a6c94b143b3518624dcfe2 100644
+--- a/src/script/solver.cpp
++++ b/src/script/solver.cpp
+@@ -28,6 +28,7 @@ std::string GetTxnOutputType(TxoutType t)
+     case TxoutType::WITNESS_V0_KEYHASH: return "witness_v0_keyhash";
+     case TxoutType::WITNESS_V0_SCRIPTHASH: return "witness_v0_scripthash";
+     case TxoutType::WITNESS_V1_TAPROOT: return "witness_v1_taproot";
++    case TxoutType::WITNESS_V2_P2MR: return "witness_v2_p2mr";
+     case TxoutType::WITNESS_UNKNOWN: return "witness_unknown";
+     } // no default case, so the compiler can warn about missing cases
+     assert(false);
+@@ -166,6 +167,12 @@ TxoutType Solver(const CScript& scriptPubKey, std::vector<std::vector<unsigned c
+             vSolutionsRet.push_back(std::move(witnessprogram));
+             return TxoutType::WITNESS_V1_TAPROOT;
+         }
++        if (witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE) {
++            // Encoded like WITNESS_UNKNOWN so that destinations stay WitnessUnknown{2, program}.
++            vSolutionsRet.push_back(std::vector<unsigned char>{(unsigned char)witnessversion});
++            vSolutionsRet.push_back(std::move(witnessprogram));
++            return TxoutType::WITNESS_V2_P2MR;
++        }
+         if (scriptPubKey.IsPayToAnchor()) {
+             return TxoutType::ANCHOR;
+         }
+diff --git a/src/script/solver.h b/src/script/solver.h
+index 07e7b728741c4f82ae6fec55cb1ef2c87c88076a..8512ae6be70d0f093d3e8a669cfad27e622a05f6 100644
+--- a/src/script/solver.h
++++ b/src/script/solver.h
+@@ -31,6 +31,7 @@ enum class TxoutType {
+     WITNESS_V0_SCRIPTHASH,
+     WITNESS_V0_KEYHASH,
+     WITNESS_V1_TAPROOT,
++    WITNESS_V2_P2MR, //!< BIP 360 Pay-to-Merkle-Root (BTCX)
+     WITNESS_UNKNOWN, //!< Only for Witness versions not already defined above
+ };
+ 
+diff --git a/src/test/CMakeLists.txt b/src/test/CMakeLists.txt
+index 5d75d7010306f012896a754b49cdb873bae39bef..fef3f661041c90bb62fc9cacd89434a5b08b1dce 100644
+--- a/src/test/CMakeLists.txt
++++ b/src/test/CMakeLists.txt
+@@ -76,11 +76,13 @@ add_executable(test_bitcoin
+   node_init_tests.cpp
+   node_warnings_tests.cpp
+   orphanage_tests.cpp
++  p2mr_tests.cpp
+   pcp_tests.cpp
+   peerman_tests.cpp
+   pmt_tests.cpp
+   pool_tests.cpp
+   pow_tests.cpp
++  pqc_tests.cpp
+   prevector_tests.cpp
+   private_broadcast_tests.cpp
+   psbt_tests.cpp
+@@ -149,6 +151,7 @@ target_json_data_sources(test_bitcoin
+   data/blockfilters.json
+   data/key_io_invalid.json
+   data/key_io_valid.json
++  data/p2mr_construction.json
+   data/script_tests.json
+   data/sighash.json
+   data/siphash.json
+diff --git a/src/test/argsman_tests.cpp b/src/test/argsman_tests.cpp
+index d6175aef98f18767c6e9a5f1f3c3b221ff8ad90a..990985ee38da5f024164d8747ca47c21c94c11c4 100644
+--- a/src/test/argsman_tests.cpp
++++ b/src/test/argsman_tests.cpp
+@@ -1098,7 +1098,8 @@ BOOST_FIXTURE_TEST_CASE(util_ChainMerge, ChainMergeTestingSetup)
+     // Results file is formatted like:
+     //
+     //   <input> || <output>
+-    BOOST_CHECK_EQUAL(out_sha_hex, "c0e33aab0c74e040ddcee9edad59e8148d8e1cacb3cccd9ea1a1f485cb6bad21");
++    // BTCX: the only change from upstream (c0e33aab...) is "-btcxtest" in the "Invalid combination" error.
++    BOOST_CHECK_EQUAL(out_sha_hex, "2cd1691e968936c67573b10fcdb18bd65c53a087cb261866867f2e65ee3be852");
+ }
+ 
+ BOOST_AUTO_TEST_CASE(util_ReadWriteSettings)
+diff --git a/src/test/data/p2mr_construction.json b/src/test/data/p2mr_construction.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..f6da2c5480d89a756e1a36249998e7344ba110bd
+--- /dev/null
++++ b/src/test/data/p2mr_construction.json
+@@ -0,0 +1,303 @@
++{
++    "version": 1,
++    "test_vectors": [
++        {
++            "id": "p2mr_misuse_v2_witness_version_with_pubkey_error",
++            "objective": "Tests that P2MR fails with use of internal_pubkey",
++            "given": {
++                "internalPubkey": "d6889cb081036e0faefa3a35157ad71086b123b2b144b649798b494c300a961d",
++                "scriptTree": null
++            },
++            "intermediary": {
++                "merkleRoot": null,
++                "tweak": "b86e7be8f39bab32a6f2c0443abbc210f0edac0e2c53d501b36b64437d9c6c70",
++                "tweakedPubkey": "53a1f6e454df1aa2776a2814a721372d6258050de330b3c6d10ee8f4e0dda343"
++            },
++            "expected": {
++                "scriptPubKey": "522053a1f6e454df1aa2776a2814a721372d6258050de330b3c6d10ee8f4e0dda343",
++                "error": "P2MR does not support internal pubkeys"
++            }
++        },
++        {
++            "id": "p2mr_null_or_missing_script_tree_error",
++            "objective": "Tests P2MR with null or missing script tree",
++            "given": {
++                "scriptTree": null
++            },
++            "intermediary": {
++            },
++            "expected": {
++                "error": "P2MR requires a script tree with at least one leaf"
++            }
++        },
++        {
++            "id": "p2mr_single_leaf_script_tree",
++            "objective": "Tests P2MR with single leaf script tree",
++            "given": {
++                "scriptTree": {
++                    "id": 0,
++                    "script": "20b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007ac",
++                    "asm": "b617298552a72ade070667e86ca63b8f5789a9fe8731ef91202a91c9f3459007 OP_CHECKSIG",
++                    "leafVersion": 192
++                }
++            },
++            "intermediary": {
++                "leafHashes": [
++                    "c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b"
++                ],
++                "merkleRoot": "c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b"
++            },
++            "expected": {
++                "scriptPubKey": "5220c525714a7f49c28aedbbba78c005931a81c234b2f6c99a73e4d06082adc8bf2b",
++                "bip350Address": "bc1zc5jhzjnlf8pg4mdmhfuvqpvnr2quyd9j7mye5uly6psg9twghu4ssr0v9k",
++                "scriptPathControlBlocks": [
++                    "c1"
++                ]
++            }
++        },
++        {
++            "id": "p2mr_different_version_leaves",
++            "objective": "Tests P2MR with two script leaves of different versions. An unknown leaf version should be accepted and the P2MR output constructed successfully.",
++            "given": {
++                "scriptTree": [
++                    {
++                        "id": 0,
++                        "script": "20387671353e273264c495656e27e39ba899ea8fee3bb69fb2a680e22093447d48ac",
++                        "asm": "387671353e273264c495656e27e39ba899ea8fee3bb69fb2a680e22093447d48 OP_CHECKSIG",
++                        "leafVersion": 192
++                    },
++                    {
++                        "id": 1,
++                        "script": "06424950333431",
++                        "asm": "424950333431",
++                        "description": "just pushes the string 'BIP341' onto the stack",
++                        "leafVersion": 250
++                    }
++                ]
++            },
++            "intermediary": {
++                "leafHashes": [
++                    "8ad69ec7cf41c2a4001fd1f738bf1e505ce2277acdcaa63fe4765192497f47a7",
++                    "f224a923cd0021ab202ab139cc56802ddb92dcfc172b9212261a539df79a112a"
++                ],
++                "merkleRoot": "6c2dc106ab816b73f9d07e3cd1ef2c8c1256f519748e0813e4edd2405d277bef"
++            },
++            "expected": {
++                "scriptPubKey": "52206c2dc106ab816b73f9d07e3cd1ef2c8c1256f519748e0813e4edd2405d277bef",
++                "bip350Address": "bc1zdskuzp4ts94h87ws0c7drmev3sf9dagewj8qsylyahfyqhf800hsam4d6e",
++                "scriptPathControlBlocks": [
++                    "c1f224a923cd0021ab202ab139cc56802ddb92dcfc172b9212261a539df79a112a",
++                    "fb8ad69ec7cf41c2a4001fd1f738bf1e505ce2277acdcaa63fe4765192497f47a7"
++                ]
++            }
++        },
++        {
++            "id": "p2mr_simple_lightning_contract",
++            "objective": "Tests P2MR with two script leaves that simulate a simple lightning network contract.  Reference: https://github.com/bitcoin-core/btcdeb/blob/master/doc/tapscript-example-with-tap.md",
++            "given": {
++                "scriptTree": [
++                    {
++                        "id": 0,
++                        "script": "029000b275209997a497d964fc1a62885b05a51166a65a90df00492c8d7cf61d6accf54803beac",
++                        "asm": "144 OP_CHECKSEQUENCEVERIFY OP_DROP 9997a497d964fc1a62885b05a51166a65a90df00492c8d7cf61d6accf54803be OP_CHECKSIG",
++                        "description": "Alice takes the money after waiting 1 day",
++                        "leafVersion": 192
++                    },
++                    {
++                        "id": 1,
++                        "script": "a8206c60f404f8167a38fc70eaf8aa17ac351023bef86bcb9d1086a19afe95bd533388204edfcf9dfe6c0b5c83d1ab3f78d1b39a46ebac6798e08e19761f5ed89ec83c10ac",
++                        "asm": "OP_SHA256 6c60f404f8167a38fc70eaf8aa17ac351023bef86bcb9d1086a19afe95bd5333 OP_EQUALVERIFY 4edfcf9dfe6c0b5c83d1ab3f78d1b39a46ebac6798e08e19761f5ed89ec83c10 OP_CHECKSIG",
++                        "description": "Bob takes the money whenever he wishes to by revealing the preimage_hash",
++                        "leafVersion": 192
++                    }
++                ]
++            },
++            "intermediary": {
++                "leafHashes": [
++                    "c81451874bd9ebd4b6fd4bba1f84cdfb533c532365d22a0a702205ff658b17c9",
++                    "632c8632b4f29c6291416e23135cf78ecb82e525788ea5ed6483e3c6ce943b42"
++                ],
++                "merkleRoot": "41646f8c1fe2a96ddad7f5471bc4fee7da98794ef8c45a4f4fc6a559d60c9f6b"
++            },
++            "expected": {
++                "scriptPubKey": "522041646f8c1fe2a96ddad7f5471bc4fee7da98794ef8c45a4f4fc6a559d60c9f6b",
++                "bip350Address": "bc1zg9jxlrqlu25kmkkh74r3h387uldfs72wlrz95n60c6j4n4svna4s4lhfhe",
++                "scriptPathControlBlocks": [
++                    "c1632c8632b4f29c6291416e23135cf78ecb82e525788ea5ed6483e3c6ce943b42",
++                    "c1c81451874bd9ebd4b6fd4bba1f84cdfb533c532365d22a0a702205ff658b17c9"
++                ]
++            }
++        },
++        {
++            "id": "p2mr_two_leaf_same_version",
++            "objective": "Tests P2MR with two script leaves of same version",
++            "given": {
++                "scriptTree": [
++                    {
++                        "id": 0,
++                        "script": "2044b178d64c32c4a05cc4f4d1407268f764c940d20ce97abfd44db5c3592b72fdac",
++                        "asm": "44b178d64c32c4a05cc4f4d1407268f764c940d20ce97abfd44db5c3592b72fd OP_CHECKSIG",
++                        "leafVersion": 192
++                    },
++                    {
++                        "id": 1,
++                        "script": "07546170726f6f74",
++                        "asm": "546170726f6f74",
++                        "description": "pushes the string 'Taproot' onto the stack",
++                        "leafVersion": 192
++                    }
++                ]
++            },
++            "intermediary": {
++                "leafHashes": [
++                    "64512fecdb5afa04f98839b50e6f0cb7b1e539bf6f205f67934083cdcc3c8d89",
++                    "2cb2b90daa543b544161530c925f285b06196940d6085ca9474d41dc3822c5cb"
++                ],
++                "merkleRoot": "ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc"
++            },
++            "expected": {
++                "scriptPubKey": "5220ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc",
++                "bip350Address": "bc1z4vtegvwz35ak37me39tl4a2f045u3q7xlv0pek0czjpas7avjrxqz20g2y",
++                "scriptPathControlBlocks": [
++                    "c12cb2b90daa543b544161530c925f285b06196940d6085ca9474d41dc3822c5cb",
++                    "c164512fecdb5afa04f98839b50e6f0cb7b1e539bf6f205f67934083cdcc3c8d89"
++                ]
++            }
++        },
++        {
++            "id": "p2mr_three_leaf_complex",
++            "objective": "Tests P2MR with a complex three-leaf script tree structure, demonstrating nested script paths and multiple verification options",
++            "given": {
++                "scriptTree": [
++                    {
++                        "id": 0,
++                        "script": "2072ea6adcf1d371dea8fba1035a09f3d24ed5a059799bae114084130ee5898e69ac",
++                        "asm": "72ea6adcf1d371dea8fba1035a09f3d24ed5a059799bae114084130ee5898e69 OP_CHECKSIG",
++                        "leafVersion": 192
++                    },
++                    [
++                        {
++                            "id": 1,
++                            "script": "202352d137f2f3ab38d1eaa976758873377fa5ebb817372c71e2c542313d4abda8ac",
++                            "asm": "2352d137f2f3ab38d1eaa976758873377fa5ebb817372c71e2c542313d4abda8 OP_CHECKSIG",
++                            "leafVersion": 192
++                        },
++                        {
++                            "id": 2,
++                            "script": "207337c0dd4253cb86f2c43a2351aadd82cccb12a172cd120452b9bb8324f2186aac",
++                            "asm": "7337c0dd4253cb86f2c43a2351aadd82cccb12a172cd120452b9bb8324f2186a OP_CHECKSIG",
++                            "leafVersion": 192
++                        }
++                    ]
++                ]
++            },
++            "intermediary": {
++                "leafHashes": [
++                    "2645a02e0aac1fe69d69755733a9b7621b694bb5b5cde2bbfc94066ed62b9817",
++                    "ba982a91d4fc552163cb1c0da03676102d5b7a014304c01f0c77b2b8e888de1c",
++                    "9e31407bffa15fefbf5090b149d53959ecdf3f62b1246780238c24501d5ceaf6"
++                ],
++                "merkleRoot": "ccbd66c6f7e8fdab47b3a486f59d28262be857f30d4773f2d5ea47f7761ce0e2"
++            },
++            "expected": {
++                "scriptPubKey": "5220ccbd66c6f7e8fdab47b3a486f59d28262be857f30d4773f2d5ea47f7761ce0e2",
++                "bip350Address": "bc1zej7kd3hhar76k3an5jr0t8fgyc47s4lnp4rh8uk4afrlwasuur3qzgewqq",
++                "scriptPathControlBlocks": [
++                    "c1ffe578e9ea769027e4f5a3de40732f75a88a6353a09d767ddeb66accef85e553",
++                    "c19e31407bffa15fefbf5090b149d53959ecdf3f62b1246780238c24501d5ceaf62645a02e0aac1fe69d69755733a9b7621b694bb5b5cde2bbfc94066ed62b9817",
++                    "c1ba982a91d4fc552163cb1c0da03676102d5b7a014304c01f0c77b2b8e888de1c2645a02e0aac1fe69d69755733a9b7621b694bb5b5cde2bbfc94066ed62b9817"
++                ]
++            }
++        },
++        {
++            "id": "p2mr_three_leaf_alternative",
++            "objective": "Tests another variant of P2MR with three leaves arranged in a different tree structure, showing alternative script path spending options",
++            "given": {
++                "scriptTree": [
++                    {
++                        "id": 0,
++                        "script": "2071981521ad9fc9036687364118fb6ccd2035b96a423c59c5430e98310a11abe2ac",
++                        "asm": "71981521ad9fc9036687364118fb6ccd2035b96a423c59c5430e98310a11abe2 OP_CHECKSIG",
++                        "leafVersion": 192
++                    },
++                    [
++                        {
++                            "id": 1,
++                            "script": "20d5094d2dbe9b76e2c245a2b89b6006888952e2faa6a149ae318d69e520617748ac",
++                            "asm": "d5094d2dbe9b76e2c245a2b89b6006888952e2faa6a149ae318d69e520617748 OP_CHECKSIG",
++                            "leafVersion": 192
++                        },
++                        {
++                            "id": 2,
++                            "script": "20c440b462ad48c7a77f94cd4532d8f2119dcebbd7c9764557e62726419b08ad4cac",
++                            "asm": "c440b462ad48c7a77f94cd4532d8f2119dcebbd7c9764557e62726419b08ad4c OP_CHECKSIG",
++                            "leafVersion": 192
++                        }
++                    ]
++                ]
++            },
++            "intermediary": {
++                "leafHashes": [
++                    "f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d",
++                    "737ed1fe30bc42b8022d717b44f0d93516617af64a64753b7a06bf16b26cd711",
++                    "d7485025fceb78b9ed667db36ed8b8dc7b1f0b307ac167fa516fe4352b9f4ef7"
++                ],
++                "merkleRoot": "2f6b2c5397b6d68ca18e09a3f05161668ffe93a988582d55c6f07bd5b3329def"
++            },
++            "expected": {
++                "scriptPubKey": "52202f6b2c5397b6d68ca18e09a3f05161668ffe93a988582d55c6f07bd5b3329def",
++                "bip350Address": "bc1z9a4jc5uhkmtgegvwpx3lq5tpv68layaf3pvz64wx7paatvejnhhsv52lcv",
++                "scriptPathControlBlocks": [
++                    "c13cd369a528b326bc9d2133cbd2ac21451acb31681a410434672c8e34fe757e91",
++                    "c1d7485025fceb78b9ed667db36ed8b8dc7b1f0b307ac167fa516fe4352b9f4ef7f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d",
++                    "c1737ed1fe30bc42b8022d717b44f0d93516617af64a64753b7a06bf16b26cd711f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d"
++                ]
++            }
++        },
++        {
++            "id": "p2mr_duplicate_leaves",
++            "objective": "Ensure P2MR control blocks can be constructed correctly even when duplicate script leaves coexist in the same tree.",
++            "given": {
++                "scriptTree": [
++                    {
++                        "id": 0,
++                        "script": "2071981521ad9fc9036687364118fb6ccd2035b96a423c59c5430e98310a11abe2ac",
++                        "asm": "71981521ad9fc9036687364118fb6ccd2035b96a423c59c5430e98310a11abe2 OP_CHECKSIG",
++                        "leafVersion": 192
++                    },
++                    [
++                        {
++                            "id": 1,
++                            "script": "20d5094d2dbe9b76e2c245a2b89b6006888952e2faa6a149ae318d69e520617748ac",
++                            "asm": "d5094d2dbe9b76e2c245a2b89b6006888952e2faa6a149ae318d69e520617748 OP_CHECKSIG",
++                            "leafVersion": 192
++                        },
++                        {
++                            "id": 2,
++                            "script": "2071981521ad9fc9036687364118fb6ccd2035b96a423c59c5430e98310a11abe2ac",
++                            "asm": "71981521ad9fc9036687364118fb6ccd2035b96a423c59c5430e98310a11abe2 OP_CHECKSIG",
++                            "leafVersion": 192
++                        }
++                    ]
++                ]
++            },
++            "intermediary": {
++                "leafHashes": [
++                    "f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d",
++                    "737ed1fe30bc42b8022d717b44f0d93516617af64a64753b7a06bf16b26cd711",
++                    "f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d"
++                ],
++                "merkleRoot": "3ab4f80153012398a7df2df273b0bd3cdb839883320ff06d62e8cc1ecb351ba7"
++            },
++            "expected": {
++                "scriptPubKey": "52203ab4f80153012398a7df2df273b0bd3cdb839883320ff06d62e8cc1ecb351ba7",
++                "bip350Address": "bc1z8260sq2nqy3e3f7l9he88v9a8ndc8xyrxg8lqmtzarxpaje4rwnsxxww7h",
++                "scriptPathControlBlocks": [
++                    "c13a9adbb72f00022f76909e0f4bbab37dacafadb59618a4a13a123e13cb6f3019",
++                    "c1f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9df154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d",
++                    "c1737ed1fe30bc42b8022d717b44f0d93516617af64a64753b7a06bf16b26cd711f154e8e8e17c31d3462d7132589ed29353c6fafdb884c5a6e04ea938834f0d9d"
++                ]
++            }
++        }
++    ]
++}
+diff --git a/src/test/p2mr_tests.cpp b/src/test/p2mr_tests.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..96dfe3b7ff0674074652db56fecb17e4f0d794d0
+--- /dev/null
++++ b/src/test/p2mr_tests.cpp
+@@ -0,0 +1,343 @@
++// Copyright (c) 2026 The BTCX developers
++// Distributed under the MIT software license, see the accompanying
++// file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++#include <addresstype.h>
++#include <key_io.h>
++#include <pqc/pqc.h>
++#include <policy/policy.h>
++#include <primitives/transaction.h>
++#include <script/interpreter.h>
++#include <script/script.h>
++#include <script/script_error.h>
++#include <script/solver.h>
++#include <test/data/p2mr_construction.json.h>
++#include <test/util/json.h>
++#include <test/util/setup_common.h>
++#include <test/util/transaction_utils.h>
++#include <uint256.h>
++#include <univalue.h>
++#include <util/strencodings.h>
++
++#include <boost/test/unit_test.hpp>
++
++#include <array>
++#include <cstdint>
++#include <string>
++#include <vector>
++
++// BTCX: BIP 360 Pay-to-Merkle-Root construction vectors and spend rules, plus the
++// post-quantum leaf version 0xc2 (docs/btcx-pq-leaf.md).
++//
++// src/test/data/p2mr_construction.json is copied unchanged from
++// bitcoin/bips bip-0360/ref-impl/common/tests/data/ (BSD-3-Clause).
++
++namespace {
++
++void FlattenLeaves(const UniValue& tree, std::vector<UniValue>& leaves)
++{
++    if (tree.isArray()) {
++        for (const UniValue& sub : tree.getValues()) FlattenLeaves(sub, leaves);
++    } else if (tree.isObject()) {
++        leaves.push_back(tree);
++    }
++}
++
++//! 32 bytes in the order they are written (the vectors' leaf hashes and roots are not reversed).
++uint256 Bytes32(const std::string& hex)
++{
++    const auto bytes{ParseHex(hex)};
++    BOOST_REQUIRE_EQUAL(bytes.size(), 32U);
++    return uint256{bytes};
++}
++
++CScript P2MRScriptPubKey(const uint256& root)
++{
++    return CScript{} << OP_2 << std::vector<unsigned char>(root.begin(), root.end());
++}
++
++//! Control block for one of two sibling leaves: control byte, then the sibling's leaf hash.
++std::vector<unsigned char> ControlBlock(uint8_t leaf_version, const uint256& sibling)
++{
++    std::vector<unsigned char> control{static_cast<unsigned char>(leaf_version | 1)};
++    control.insert(control.end(), sibling.begin(), sibling.end());
++    return control;
++}
++
++uint256 BranchHash(const uint256& a, const uint256& b)
++{
++    // BIP 341 TapBranch: the two child hashes in lexicographic order.
++    HashWriter ss{HASHER_TAPBRANCH};
++    if (std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end())) {
++        ss << a << b;
++    } else {
++        ss << b << a;
++    }
++    return ss.GetSHA256();
++}
++
++struct P2MRSpend {
++    CMutableTransaction credit;
++    CMutableTransaction spend;
++    CScript spk;
++
++    P2MRSpend(const CScript& leaf, uint8_t leaf_version, const CScript& other_leaf)
++    {
++        const uint256 leaf_hash{ComputeTapleafHash(leaf_version, leaf)};
++        const uint256 other_hash{ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, other_leaf)};
++        spk = P2MRScriptPubKey(BranchHash(leaf_hash, other_hash));
++        credit = BuildCreditingTransaction(spk, 100000);
++        CScriptWitness witness;
++        witness.stack.emplace_back(leaf.begin(), leaf.end());
++        witness.stack.push_back(ControlBlock(leaf_version, other_hash));
++        spend = BuildSpendingTransaction(CScript{}, witness, CTransaction{credit});
++    }
++
++    std::vector<std::vector<unsigned char>>& Stack() { return spend.vin[0].scriptWitness.stack; }
++
++    bool Verify(script_verify_flags flags, ScriptError& err)
++    {
++        PrecomputedTransactionData txdata;
++        txdata.Init(spend, {credit.vout[0]});
++        MutableTransactionSignatureChecker checker(&spend, 0, credit.vout[0].nValue, txdata, MissingDataBehavior::ASSERT_FAIL);
++        return VerifyScript(CScript{}, spk, &spend.vin[0].scriptWitness, flags, checker, &err);
++    }
++
++    //! BIP 342 signature hash of input 0 for a leaf, as OP_CHECKSIGPQ computes it.
++    uint256 SigHash(const CScript& leaf, uint8_t leaf_version, uint8_t hashtype)
++    {
++        PrecomputedTransactionData txdata;
++        txdata.Init(spend, {credit.vout[0]});
++        ScriptExecutionData execdata;
++        execdata.m_annex_init = true;
++        execdata.m_annex_present = false;
++        execdata.m_tapleaf_hash_init = true;
++        execdata.m_tapleaf_hash = ComputeTapleafHash(leaf_version, leaf);
++        execdata.m_codeseparator_pos_init = true;
++        execdata.m_codeseparator_pos = 0xFFFFFFFFUL;
++        uint256 hash;
++        BOOST_REQUIRE(SignatureHashSchnorr(hash, execdata, spend, 0, hashtype, SigVersion::P2MR_PQ, txdata, MissingDataBehavior::ASSERT_FAIL));
++        return hash;
++    }
++};
++
++constexpr script_verify_flags CONSENSUS_FLAGS{SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_P2MR};
++
++} // namespace
++
++BOOST_FIXTURE_TEST_SUITE(p2mr_tests, BasicTestingSetup)
++
++BOOST_AUTO_TEST_CASE(bip360_construction_vectors)
++{
++    UniValue tests;
++    BOOST_REQUIRE(tests.read(json_tests::p2mr_construction));
++    int checked{0};
++    for (const UniValue& vec : tests["test_vectors"].getValues()) {
++        const UniValue& expected{vec["expected"]};
++        if (!expected.exists("scriptPathControlBlocks")) continue; // error cases are about wallet construction
++        const std::string id{vec["id"].get_str()};
++
++        std::vector<UniValue> leaves;
++        FlattenLeaves(vec["given"]["scriptTree"], leaves);
++        const UniValue& leaf_hashes{vec["intermediary"]["leafHashes"]};
++        const UniValue& controls{expected["scriptPathControlBlocks"]};
++        BOOST_REQUIRE_EQUAL(leaves.size(), leaf_hashes.size());
++        BOOST_REQUIRE_EQUAL(leaves.size(), controls.size());
++        const uint256 root{Bytes32(vec["intermediary"]["merkleRoot"].get_str())};
++
++        for (size_t i = 0; i < leaves.size(); ++i) {
++            const auto script{ParseHex(leaves[i]["script"].get_str())};
++            const uint8_t leaf_version{static_cast<uint8_t>(leaves[i]["leafVersion"].getInt<int>())};
++            const uint256 leaf_hash{ComputeTapleafHash(leaf_version, script)};
++            BOOST_CHECK_MESSAGE(leaf_hash == Bytes32(leaf_hashes[i].get_str()), id << " leaf " << i);
++            const auto control{ParseHex(controls[i].get_str())};
++            BOOST_CHECK_EQUAL((control.size() - P2MR_CONTROL_BASE_SIZE) % P2MR_CONTROL_NODE_SIZE, 0U);
++            BOOST_CHECK_EQUAL(control[0] & 1, 1);
++            BOOST_CHECK_EQUAL(control[0] & TAPROOT_LEAF_MASK, leaf_version);
++            BOOST_CHECK_MESSAGE(ComputeP2MRMerkleRoot(control, leaf_hash) == root, id << " control block " << i);
++        }
++
++        const CScript spk{P2MRScriptPubKey(root)};
++        BOOST_CHECK_EQUAL(HexStr(spk), expected["scriptPubKey"].get_str());
++        std::vector<std::vector<unsigned char>> solutions;
++        BOOST_CHECK(Solver(spk, solutions) == TxoutType::WITNESS_V2_P2MR);
++        CTxDestination dest;
++        BOOST_REQUIRE(ExtractDestination(spk, dest));
++        BOOST_CHECK_EQUAL(EncodeDestination(dest), expected["bip350Address"].get_str());
++        ++checked;
++    }
++    BOOST_CHECK_EQUAL(checked, 7);
++}
++
++BOOST_AUTO_TEST_CASE(p2mr_script_path_rules)
++{
++    const CScript leaf{CScript{} << OP_TRUE};
++    const CScript other{CScript{} << OP_RETURN};
++    ScriptError err;
++
++    {
++        P2MRSpend s{leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        BOOST_CHECK(s.Verify(CONSENSUS_FLAGS, err));
++        // Before activation it is an upgradable witness program: valid, non-standard.
++        BOOST_CHECK(s.Verify(CONSENSUS_FLAGS & ~SCRIPT_VERIFY_P2MR, err));
++        BOOST_CHECK(!s.Verify((CONSENSUS_FLAGS & ~SCRIPT_VERIFY_P2MR) | SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM);
++        BOOST_CHECK(s.Verify(STANDARD_SCRIPT_VERIFY_FLAGS, err));
++    }
++    {
++        // The control block's low bit must be set.
++        P2MRSpend s{leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        s.Stack().back()[0] &= 0xfe;
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_CONTROL_PARITY);
++    }
++    {
++        // Wrong size: not 1 + 32m bytes.
++        P2MRSpend s{leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        s.Stack().back().resize(1 + 32 + 1);
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE);
++    }
++    {
++        // Path does not commit to the program.
++        P2MRSpend s{leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        s.Stack().back()[5] ^= 1;
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++    }
++    {
++        // One element: no script and control block.
++        P2MRSpend s{leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        s.Stack().erase(s.Stack().begin());
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT);
++    }
++    {
++        // Exactly two elements where the last looks like an annex.
++        P2MRSpend s{leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        s.Stack().back() = {ANNEX_TAG};
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT);
++    }
++    {
++        // An annex after script and control block is allowed by consensus.
++        P2MRSpend s{leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        s.Stack().push_back({ANNEX_TAG, 0x01});
++        BOOST_CHECK(s.Verify(CONSENSUS_FLAGS, err));
++    }
++    {
++        // The executed leaf must succeed: the OP_RETURN sibling fails.
++        P2MRSpend s{other, TAPROOT_LEAF_TAPSCRIPT, leaf};
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_OP_RETURN);
++    }
++    {
++        // Unknown leaf versions succeed (reserved for future soft forks) but are non-standard.
++        P2MRSpend s{other, 0xc4, leaf};
++        BOOST_CHECK(s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS | SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION, err));
++    }
++    {
++        // A P2SH-wrapped v2 program is not P2MR.
++        std::vector<std::vector<unsigned char>> solutions;
++        P2MRSpend s{leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        BOOST_CHECK(Solver(GetScriptForDestination(ScriptHash(s.spk)), solutions) == TxoutType::SCRIPTHASH);
++    }
++}
++
++BOOST_AUTO_TEST_CASE(p2mr_depth_zero)
++{
++    // BIP 360: with no path nodes the leaf hash must equal the program, and the script is not run.
++    const CScript leaf{CScript{} << OP_RETURN};
++    const uint256 leaf_hash{ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, leaf)};
++    const CScript spk{P2MRScriptPubKey(leaf_hash)};
++    CMutableTransaction credit{BuildCreditingTransaction(spk, 1000)};
++    CScriptWitness witness;
++    witness.stack.emplace_back(leaf.begin(), leaf.end());
++    witness.stack.push_back({TAPROOT_LEAF_TAPSCRIPT | 1});
++    CMutableTransaction spend{BuildSpendingTransaction(CScript{}, witness, CTransaction{credit})};
++    PrecomputedTransactionData txdata;
++    txdata.Init(spend, {credit.vout[0]});
++    ScriptError err;
++    BOOST_CHECK(VerifyScript(CScript{}, spk, &spend.vin[0].scriptWitness, CONSENSUS_FLAGS,
++                             MutableTransactionSignatureChecker(&spend, 0, 1000, txdata, MissingDataBehavior::ASSERT_FAIL), &err));
++}
++
++BOOST_AUTO_TEST_CASE(pq_leaf_signatures)
++{
++    std::array<unsigned char, pqc::SEED_SIZE> seed{};
++    seed[0] = 0x42;
++    std::vector<unsigned char> pubkey, seckey;
++    BOOST_REQUIRE(pqc::KeyGenFromSeed(pqc::Algo::ML_DSA_44, seed, pubkey, seckey));
++    const CScript leaf{CScript{} << pubkey << OP_CHECKSIGPQ};
++    const CScript other{CScript{} << OP_RETURN};
++    ScriptError err;
++
++    // Pushes over 520 bytes are only allowed in 0xc2 leaves.
++    {
++        const CScript big_push{CScript{} << pubkey << OP_DROP << OP_TRUE};
++        P2MRSpend s{big_push, TAPROOT_LEAF_TAPSCRIPT, other};
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PUSH_SIZE);
++        P2MRSpend pq{big_push, P2MR_LEAF_PQ_TAPSCRIPT, other};
++        BOOST_CHECK(pq.Verify(CONSENSUS_FLAGS, err));
++    }
++
++    for (const uint8_t hashtype : {uint8_t{SIGHASH_DEFAULT}, uint8_t{SIGHASH_ALL}, uint8_t{SIGHASH_SINGLE | SIGHASH_ANYONECANPAY}}) {
++        P2MRSpend s{leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
++        std::vector<unsigned char> sig;
++        BOOST_REQUIRE(pqc::Sign(pqc::Algo::ML_DSA_44, seckey, s.SigHash(leaf, P2MR_LEAF_PQ_TAPSCRIPT, hashtype), sig));
++        if (hashtype != SIGHASH_DEFAULT) sig.push_back(hashtype);
++        s.Stack().insert(s.Stack().begin(), sig);
++        BOOST_CHECK_MESSAGE(s.Verify(CONSENSUS_FLAGS, err), ScriptErrorString(err));
++        BOOST_CHECK(s.Verify(STANDARD_SCRIPT_VERIFY_FLAGS, err));
++
++        // Flipped bit
++        s.Stack()[0][10] ^= 1;
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_SIG);
++        s.Stack()[0][10] ^= 1;
++
++        // Wrong size
++        s.Stack()[0].push_back(0x01);
++        if (hashtype == SIGHASH_DEFAULT) s.Stack()[0].push_back(0x01);
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_SIG_SIZE);
++    }
++
++    {
++        // An explicit SIGHASH_DEFAULT byte is invalid.
++        P2MRSpend s{leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
++        std::vector<unsigned char> sig;
++        BOOST_REQUIRE(pqc::Sign(pqc::Algo::ML_DSA_44, seckey, s.SigHash(leaf, P2MR_LEAF_PQ_TAPSCRIPT, SIGHASH_DEFAULT), sig));
++        sig.push_back(SIGHASH_DEFAULT);
++        s.Stack().insert(s.Stack().begin(), sig);
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_SIG_HASHTYPE);
++    }
++    {
++        // An empty signature makes OP_CHECKSIGPQ push false.
++        P2MRSpend s{leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
++        s.Stack().insert(s.Stack().begin(), std::vector<unsigned char>{});
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_EVAL_FALSE);
++    }
++    {
++        // A public key of an unknown size fails the script.
++        const CScript bad_leaf{CScript{} << std::vector<unsigned char>(33, 0x02) << OP_CHECKSIGPQ};
++        P2MRSpend s{bad_leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
++        s.Stack().insert(s.Stack().begin(), std::vector<unsigned char>(64, 0x01));
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_PUBKEYTYPE);
++    }
++    {
++        // In a 0xc0 leaf, 0xbb is still OP_SUCCESS187: valid by consensus, non-standard.
++        const CScript success_leaf{CScript{} << OP_CHECKSIGPQ};
++        P2MRSpend s{success_leaf, TAPROOT_LEAF_TAPSCRIPT, other};
++        BOOST_CHECK(s.Verify(CONSENSUS_FLAGS, err));
++        BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS | SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS, err));
++        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_DISCOURAGE_OP_SUCCESS);
++    }
++}
++
++BOOST_AUTO_TEST_SUITE_END()
+diff --git a/src/test/pqc_tests.cpp b/src/test/pqc_tests.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..cde93934302365c512ecaad9ee32e79e63ffe308
+--- /dev/null
++++ b/src/test/pqc_tests.cpp
+@@ -0,0 +1,386 @@
++// Copyright (c) 2026 The Bitcoin2x developers
++// Distributed under the MIT software license, see the accompanying
++// file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++#include <crypto/hex_base.h>
++#include <crypto/sha256.h>
++#include <pqc/pqc.h>
++#include <pqc/pqc_internal.h>
++#include <pqc/test/acvp_vectors.h>
++#include <test/util/setup_common.h>
++#include <util/strencodings.h>
++
++#include <array>
++#include <cstddef>
++#include <map>
++#include <optional>
++#include <span>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include <boost/test/unit_test.hpp>
++
++namespace {
++
++using pqc::Algo;
++using Bytes = std::vector<unsigned char>;
++
++constexpr std::array<Algo, 3> ALL_ALGOS{Algo::ML_DSA_44, Algo::ML_DSA_87, Algo::SLH_DSA_SHA2_128S};
++
++std::string Sha256Hex(std::span<const unsigned char> data)
++{
++    unsigned char out[CSHA256::OUTPUT_SIZE];
++    CSHA256().Write(data.data(), data.size()).Finalize(out);
++    return HexStr(out);
++}
++
++//! len consecutive byte values starting at start (wrapping at 0xff).
++Bytes Counting(unsigned char start, size_t len = 32)
++{
++    Bytes out(len);
++    for (size_t i = 0; i < len; ++i) out[i] = static_cast<unsigned char>(start + i);
++    return out;
++}
++
++//! The key, message and signature used by most tests: seed 00 01 .. 1f,
++//! message 80 81 .. 9f (standing in for a 32-byte BIP 342 sighash).
++struct Fixture {
++    Bytes pubkey;
++    Bytes seckey;
++    Bytes msg{Counting(0x80)};
++    Bytes sig;
++};
++
++//! Computed once per algorithm and shared by the test cases, because
++//! SLH-DSA-SHA2-128s signing takes most of a second.
++const Fixture& GetFixture(Algo algo)
++{
++    static std::map<Algo, Fixture> cache;
++    auto it{cache.find(algo)};
++    if (it == cache.end()) {
++        Fixture f;
++        BOOST_REQUIRE(pqc::KeyGenFromSeed(algo, Counting(0x00), f.pubkey, f.seckey));
++        BOOST_REQUIRE(pqc::Sign(algo, f.seckey, f.msg, f.sig));
++        it = cache.emplace(algo, std::move(f)).first;
++    }
++    return it->second;
++}
++
++//! Values below were computed once with this implementation and are pinned
++//! so that the BTCX key derivation and signing never change silently (wallets
++//! depend on them). Independent checks done when pinning: the seed expansion
++//! against Python's hashlib.shake_256, and the ML-DSA public keys and
++//! signatures against OpenSSL 4.0 (ML-DSA keygen from xi, verify). SLH-DSA
++//! has no second implementation in the tree; its FIPS 205 conformance is
++//! covered by the ACVP vectors below.
++struct PinnedVector {
++    Algo algo;
++    const char* expanded_seed; //!< detail::ExpandSeed(algo, 00 01 .. 1f)
++    const char* pubkey_sha256;
++    const char* seckey_sha256;
++    const char* sig_sha256; //!< Sign(seckey, 80 81 .. 9f)
++};
++
++constexpr std::array<PinnedVector, 3> PINNED{{
++    {Algo::ML_DSA_44,
++     "8da4d6d8235ee02f93caa037f40f9bb7e6a8a90e7bbee8002dfc6e147e978720",
++     "8ae36f0a3fab403b12de1be0a35a7065bc4ad8987e618e77d960fec4606406dd",
++     "e40f7c13fd4152887a13de6817153fcbe3b5331dcae37a8936049d8388fc75e9",
++     "2aa42b5d1a8f9d6e40af42615c52099662a5962faf3a71de9048d03c93c67276"},
++    {Algo::ML_DSA_87,
++     "ea1f8c8a09ea850f318890b1d658f9f14966050d433166dbf7d605ae6436c39f",
++     "00e9215a40ed3ee3a51503fcd62b229162c4a7623916a14fbc49a815bdcd85ab",
++     "e5741b33aee2c089565c0c20c0624c9859c553e4912ec0a3d8abd73ce7af2d7c",
++     "542f42d04a1cbb042a154187876e1c4baa3e323bd06e0cdd7bc1f1bc05618d17"},
++    {Algo::SLH_DSA_SHA2_128S,
++     "cecfd2bcd627a3a87a18d33484a1b905210f67f0626f9653de0422b51b8cce29aa882579ef2dfe701ab37ff70c2d74f7",
++     "512a75d89f72c1b33bd391fee36888e96d58f4826b8d9380785cbf77b914cf35",
++     "e4962e1481cadf6ada9df768aa0b8ab0685bce24967a2123b135440a94d2d34d",
++     "719762c3017b2bb65dbad7a316bd389ffbc7ae21586600c785121baa52b91744"},
++}};
++
++} // namespace
++
++BOOST_FIXTURE_TEST_SUITE(pqc_tests, BasicTestingSetup)
++
++BOOST_AUTO_TEST_CASE(params)
++{
++    BOOST_CHECK_EQUAL(pqc::SEED_SIZE, 32U);
++
++    const auto& p44 = pqc::GetParams(Algo::ML_DSA_44);
++    BOOST_CHECK(p44.algo == Algo::ML_DSA_44);
++    BOOST_CHECK_EQUAL(std::string{p44.name}, "mldsa44");
++    BOOST_CHECK_EQUAL(p44.pubkey_size, 1312U);
++    BOOST_CHECK_EQUAL(p44.seckey_size, 2560U);
++    BOOST_CHECK_EQUAL(p44.sig_size, 2420U);
++
++    const auto& p87 = pqc::GetParams(Algo::ML_DSA_87);
++    BOOST_CHECK(p87.algo == Algo::ML_DSA_87);
++    BOOST_CHECK_EQUAL(std::string{p87.name}, "mldsa87");
++    BOOST_CHECK_EQUAL(p87.pubkey_size, 2592U);
++    BOOST_CHECK_EQUAL(p87.seckey_size, 4896U);
++    BOOST_CHECK_EQUAL(p87.sig_size, 4627U);
++
++    const auto& slh = pqc::GetParams(Algo::SLH_DSA_SHA2_128S);
++    BOOST_CHECK(slh.algo == Algo::SLH_DSA_SHA2_128S);
++    BOOST_CHECK_EQUAL(std::string{slh.name}, "slhdsa128s");
++    BOOST_CHECK_EQUAL(slh.pubkey_size, 32U);
++    BOOST_CHECK_EQUAL(slh.seckey_size, 64U);
++    BOOST_CHECK_EQUAL(slh.sig_size, 7856U);
++
++    // Consensus picks the algorithm from the public key length.
++    BOOST_CHECK(p44.pubkey_size != p87.pubkey_size);
++    BOOST_CHECK(p44.pubkey_size != slh.pubkey_size);
++    BOOST_CHECK(p87.pubkey_size != slh.pubkey_size);
++
++    BOOST_CHECK_EQUAL(pqc::detail::KeyGenInputSize(Algo::ML_DSA_44), 32U);
++    BOOST_CHECK_EQUAL(pqc::detail::KeyGenInputSize(Algo::ML_DSA_87), 32U);
++    BOOST_CHECK_EQUAL(pqc::detail::KeyGenInputSize(Algo::SLH_DSA_SHA2_128S), 48U);
++    BOOST_CHECK_EQUAL(pqc::detail::KeyGenInputSize(static_cast<Algo>(0)), 0U);
++}
++
++BOOST_AUTO_TEST_CASE(algo_lookup)
++{
++    for (Algo algo : ALL_ALGOS) {
++        const auto& params = pqc::GetParams(algo);
++        BOOST_CHECK(pqc::AlgoFromPubKeySize(params.pubkey_size) == algo);
++        BOOST_CHECK(pqc::AlgoFromName(params.name) == algo);
++        // Secret key and signature sizes are not public key sizes.
++        BOOST_CHECK(pqc::AlgoFromPubKeySize(params.seckey_size) == std::nullopt);
++        BOOST_CHECK(pqc::AlgoFromPubKeySize(params.sig_size) == std::nullopt);
++        BOOST_CHECK(pqc::AlgoFromPubKeySize(params.pubkey_size - 1) == std::nullopt);
++        BOOST_CHECK(pqc::AlgoFromPubKeySize(params.pubkey_size + 1) == std::nullopt);
++    }
++    BOOST_CHECK(pqc::AlgoFromPubKeySize(0) == std::nullopt);
++    BOOST_CHECK(pqc::AlgoFromPubKeySize(33) == std::nullopt); // compressed secp256k1 key
++    for (const char* bad : {"", "mldsa", "mldsa65", "MLDSA44", "ML-DSA-44", "mldsa44 ", "slhdsa128f", "slhdsa"}) {
++        BOOST_CHECK(pqc::AlgoFromName(bad) == std::nullopt);
++    }
++}
++
++BOOST_AUTO_TEST_CASE(keygen_determinism)
++{
++    const Bytes seed_a{Counting(0x00)};
++    Bytes seed_b{seed_a};
++    seed_b[31] ^= 0x01;
++    for (Algo algo : ALL_ALGOS) {
++        const auto& params = pqc::GetParams(algo);
++        Bytes pk1, sk1, pk2, sk2, pk3, sk3;
++        BOOST_REQUIRE(pqc::KeyGenFromSeed(algo, seed_a, pk1, sk1));
++        BOOST_CHECK_EQUAL(pk1.size(), params.pubkey_size);
++        BOOST_CHECK_EQUAL(sk1.size(), params.seckey_size);
++        BOOST_REQUIRE(pqc::KeyGenFromSeed(algo, seed_a, pk2, sk2));
++        BOOST_CHECK(pk1 == pk2);
++        BOOST_CHECK(sk1 == sk2);
++        BOOST_REQUIRE(pqc::KeyGenFromSeed(algo, seed_b, pk3, sk3));
++        BOOST_CHECK(pk1 != pk3);
++        BOOST_CHECK(sk1 != sk3);
++
++        // KeyGenFromSeed is KeyGenInternal over the documented seed expansion.
++        const Bytes input{pqc::detail::ExpandSeed(algo, seed_a)};
++        BOOST_CHECK_EQUAL(input.size(), pqc::detail::KeyGenInputSize(algo));
++        BOOST_REQUIRE(pqc::detail::KeyGenInternal(algo, input, pk2, sk2));
++        BOOST_CHECK(pk1 == pk2);
++        BOOST_CHECK(sk1 == sk2);
++
++        if (algo == Algo::SLH_DSA_SHA2_128S) {
++            // FIPS 205: SK = SK.seed || SK.prf || PK.seed || PK.root, PK = PK.seed || PK.root.
++            BOOST_CHECK(Bytes(sk1.begin(), sk1.begin() + 48) == input);
++            BOOST_CHECK(Bytes(sk1.begin() + 32, sk1.end()) == pk1);
++        } else {
++            // FIPS 204: pk and sk both start with rho.
++            BOOST_CHECK(Bytes(pk1.begin(), pk1.begin() + 32) == Bytes(sk1.begin(), sk1.begin() + 32));
++        }
++
++        // Bad seeds are rejected and leave empty outputs.
++        for (size_t bad_size : {size_t{0}, size_t{31}, size_t{33}, size_t{64}}) {
++            BOOST_CHECK(!pqc::KeyGenFromSeed(algo, Bytes(bad_size, 0x42), pk2, sk2));
++            BOOST_CHECK(pk2.empty() && sk2.empty());
++            BOOST_CHECK(pqc::detail::ExpandSeed(algo, Bytes(bad_size, 0x42)).empty());
++        }
++        BOOST_CHECK(!pqc::detail::KeyGenInternal(algo, Bytes(input.size() + 1, 0), pk2, sk2));
++    }
++
++    // The algorithm is part of the derivation: one seed, unrelated keys.
++    BOOST_CHECK(pqc::detail::ExpandSeed(Algo::ML_DSA_44, seed_a) != pqc::detail::ExpandSeed(Algo::ML_DSA_87, seed_a));
++
++    Bytes pk, sk;
++    for (Algo bad : {static_cast<Algo>(0), static_cast<Algo>(4), static_cast<Algo>(0xff)}) {
++        BOOST_CHECK(!pqc::KeyGenFromSeed(bad, seed_a, pk, sk));
++        BOOST_CHECK(pqc::detail::ExpandSeed(bad, seed_a).empty());
++    }
++}
++
++BOOST_AUTO_TEST_CASE(pinned_vectors)
++{
++    for (const PinnedVector& v : PINNED) {
++        const auto& params = pqc::GetParams(v.algo);
++        BOOST_TEST_MESSAGE("pinned vector " << params.name);
++        BOOST_CHECK_EQUAL(HexStr(pqc::detail::ExpandSeed(v.algo, Counting(0x00))), v.expanded_seed);
++        const Fixture& f{GetFixture(v.algo)};
++        BOOST_CHECK_EQUAL(Sha256Hex(f.pubkey), v.pubkey_sha256);
++        BOOST_CHECK_EQUAL(Sha256Hex(f.seckey), v.seckey_sha256);
++        BOOST_CHECK_EQUAL(Sha256Hex(f.sig), v.sig_sha256);
++        BOOST_CHECK(pqc::Verify(v.algo, f.pubkey, f.msg, f.sig));
++    }
++    // The SLH-DSA public key is short enough to pin in full.
++    Bytes pk, sk;
++    BOOST_REQUIRE(pqc::KeyGenFromSeed(Algo::SLH_DSA_SHA2_128S, Counting(0x00), pk, sk));
++    BOOST_CHECK_EQUAL(HexStr(pk), "aa882579ef2dfe701ab37ff70c2d74f7076b1e8de03503ef59c5f90de4a4046d");
++}
++
++BOOST_AUTO_TEST_CASE(sign_verify)
++{
++    for (Algo algo : ALL_ALGOS) {
++        const auto& params = pqc::GetParams(algo);
++        BOOST_TEST_MESSAGE("sign/verify " << params.name);
++        const Fixture& f{GetFixture(algo)};
++        BOOST_CHECK_EQUAL(f.sig.size(), params.sig_size);
++        BOOST_CHECK(pqc::Verify(algo, f.pubkey, f.msg, f.sig));
++
++        // Deterministic: the same key and message always give the same signature.
++        Bytes sig2;
++        BOOST_REQUIRE(pqc::Sign(algo, f.seckey, f.msg, sig2));
++        BOOST_CHECK(sig2 == f.sig);
++
++        // Empty message.
++        Bytes empty_sig;
++        BOOST_REQUIRE(pqc::Sign(algo, f.seckey, {}, empty_sig));
++        BOOST_CHECK(empty_sig != f.sig);
++        BOOST_CHECK(pqc::Verify(algo, f.pubkey, {}, empty_sig));
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, empty_sig));
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, {}, f.sig));
++
++        if (algo != Algo::SLH_DSA_SHA2_128S) { // SLH-DSA signing is slow; its long message case is an ACVP vector
++            const Bytes long_msg{Counting(0x01, 1000)};
++            Bytes long_sig;
++            BOOST_REQUIRE(pqc::Sign(algo, f.seckey, long_msg, long_sig));
++            BOOST_CHECK(pqc::Verify(algo, f.pubkey, long_msg, long_sig));
++            BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, long_sig));
++        }
++    }
++}
++
++BOOST_AUTO_TEST_CASE(verify_rejects)
++{
++    for (Algo algo : ALL_ALGOS) {
++        const auto& params = pqc::GetParams(algo);
++        BOOST_TEST_MESSAGE("verify rejects " << params.name);
++        const Fixture& f{GetFixture(algo)};
++        BOOST_REQUIRE(pqc::Verify(algo, f.pubkey, f.msg, f.sig));
++
++        // Wrong message.
++        for (size_t pos : {size_t{0}, size_t{31}}) {
++            Bytes msg{f.msg};
++            msg[pos] ^= 0x01;
++            BOOST_CHECK(!pqc::Verify(algo, f.pubkey, msg, f.sig));
++        }
++        Bytes longer_msg{f.msg};
++        longer_msg.push_back(0x00);
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, longer_msg, f.sig));
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, Bytes(f.msg.begin(), f.msg.end() - 1), f.sig));
++
++        // Flipped signature bits: start, middle and end of the encoding.
++        for (size_t pos : {size_t{0}, f.sig.size() / 2, f.sig.size() - 1}) {
++            for (unsigned char bit : {0x01, 0x80}) {
++                Bytes sig{f.sig};
++                sig[pos] ^= bit;
++                BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, sig));
++            }
++        }
++
++        // Flipped public key bits.
++        for (size_t pos : {size_t{0}, f.pubkey.size() - 1}) {
++            Bytes pubkey{f.pubkey};
++            pubkey[pos] ^= 0x01;
++            BOOST_CHECK(!pqc::Verify(algo, pubkey, f.msg, f.sig));
++        }
++
++        // Another key.
++        Bytes other_pk, other_sk;
++        BOOST_REQUIRE(pqc::KeyGenFromSeed(algo, Counting(0x01), other_pk, other_sk));
++        BOOST_CHECK(!pqc::Verify(algo, other_pk, f.msg, f.sig));
++
++        // Wrong-size public keys.
++        Bytes pk_long{f.pubkey};
++        pk_long.push_back(0x00);
++        BOOST_CHECK(!pqc::Verify(algo, pk_long, f.msg, f.sig));
++        BOOST_CHECK(!pqc::Verify(algo, Bytes(f.pubkey.begin(), f.pubkey.end() - 1), f.msg, f.sig));
++        BOOST_CHECK(!pqc::Verify(algo, {}, f.msg, f.sig));
++
++        // Wrong-size signatures.
++        Bytes sig_long{f.sig};
++        sig_long.push_back(0x00);
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, sig_long));
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, Bytes(f.sig.begin(), f.sig.end() - 1)));
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, {}));
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, Bytes(params.sig_size + 1000, 0x00)));
++
++        // Right sizes for another algorithm.
++        for (Algo other : ALL_ALGOS) {
++            if (other == algo) continue;
++            BOOST_CHECK(!pqc::Verify(other, f.pubkey, f.msg, f.sig));
++        }
++
++        // All-zero inputs of the right size.
++        BOOST_CHECK(!pqc::Verify(algo, Bytes(params.pubkey_size, 0x00), f.msg, Bytes(params.sig_size, 0x00)));
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, Bytes(params.sig_size, 0x00)));
++        BOOST_CHECK(!pqc::Verify(algo, f.pubkey, f.msg, Bytes(params.sig_size, 0xff)));
++    }
++
++    for (Algo bad : {static_cast<Algo>(0), static_cast<Algo>(4)}) {
++        BOOST_CHECK(!pqc::Verify(bad, Bytes(32, 0), Bytes(32, 0), Bytes(7856, 0)));
++    }
++}
++
++BOOST_AUTO_TEST_CASE(sign_rejects)
++{
++    const Bytes msg{Counting(0x80)};
++    for (Algo algo : ALL_ALGOS) {
++        const auto& params = pqc::GetParams(algo);
++        Bytes sig{0x01};
++        for (size_t bad_size : {size_t{0}, params.seckey_size - 1, params.seckey_size + 1, size_t{32}}) {
++            BOOST_CHECK(!pqc::Sign(algo, Bytes(bad_size, 0x42), msg, sig));
++            BOOST_CHECK(sig.empty());
++        }
++    }
++    Bytes sig;
++    BOOST_CHECK(!pqc::Sign(static_cast<Algo>(0), Bytes(64, 0x42), msg, sig));
++}
++
++BOOST_AUTO_TEST_CASE(acvp_keygen_vectors)
++{
++    for (const auto& v : pqc_test_vectors::ACVP_KEYGEN) {
++        BOOST_TEST_MESSAGE(v.source);
++        const Bytes input{ParseHex(v.input)};
++        BOOST_REQUIRE_EQUAL(input.size(), pqc::detail::KeyGenInputSize(v.algo));
++        Bytes pk, sk;
++        BOOST_REQUIRE(pqc::detail::KeyGenInternal(v.algo, input, pk, sk));
++        BOOST_CHECK_EQUAL(Sha256Hex(pk), v.pubkey_sha256);
++        BOOST_CHECK_EQUAL(Sha256Hex(sk), v.seckey_sha256);
++    }
++}
++
++BOOST_AUTO_TEST_CASE(acvp_siggen_vectors)
++{
++    for (const auto& v : pqc_test_vectors::ACVP_SIGGEN) {
++        BOOST_TEST_MESSAGE(v.source);
++        const auto& params = pqc::GetParams(v.algo);
++        const Bytes sk{ParseHex(v.seckey)};
++        const Bytes pk{ParseHex(v.pubkey)};
++        const Bytes msg{ParseHex(v.msg)};
++        BOOST_REQUIRE_EQUAL(sk.size(), params.seckey_size);
++        BOOST_REQUIRE_EQUAL(pk.size(), params.pubkey_size);
++        BOOST_REQUIRE(pqc::AlgoFromPubKeySize(pk.size()) == v.algo);
++        Bytes sig;
++        BOOST_REQUIRE(pqc::Sign(v.algo, sk, msg, sig));
++        BOOST_CHECK_EQUAL(Sha256Hex(sig), v.sig_sha256);
++        BOOST_CHECK(pqc::Verify(v.algo, pk, msg, sig));
++        Bytes bad_msg{msg};
++        bad_msg[0] ^= 0x01;
++        BOOST_CHECK(!pqc::Verify(v.algo, pk, bad_msg, sig));
++    }
++}
++
++BOOST_AUTO_TEST_SUITE_END()
+diff --git a/src/test/script_tests.cpp b/src/test/script_tests.cpp
+index e6e0744fffe26f5d5f8e54c4cc50114dda0a0e53..375749fbd620c69fc521029005f6a2914fe226f5 100644
+--- a/src/test/script_tests.cpp
++++ b/src/test/script_tests.cpp
+@@ -92,6 +92,13 @@ static ScriptErrorDesc script_errors[]={
+     {SCRIPT_ERR_WITNESS_UNEXPECTED, "WITNESS_UNEXPECTED"},
+     {SCRIPT_ERR_WITNESS_PUBKEYTYPE, "WITNESS_PUBKEYTYPE"},
+     {SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY, "TAPSCRIPT_EMPTY_PUBKEY"},
++    {SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT, "P2MR_WITNESS_TOO_SHORT"},
++    {SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE, "P2MR_WRONG_CONTROL_SIZE"},
++    {SCRIPT_ERR_P2MR_CONTROL_PARITY, "P2MR_CONTROL_PARITY"},
++    {SCRIPT_ERR_PQ_PUBKEYTYPE, "PQ_PUBKEYTYPE"},
++    {SCRIPT_ERR_PQ_SIG_SIZE, "PQ_SIG_SIZE"},
++    {SCRIPT_ERR_PQ_SIG_HASHTYPE, "PQ_SIG_HASHTYPE"},
++    {SCRIPT_ERR_PQ_SIG, "PQ_SIG"},
+     {SCRIPT_ERR_OP_CODESEPARATOR, "OP_CODESEPARATOR"},
+     {SCRIPT_ERR_SIG_FINDANDDELETE, "SIG_FINDANDDELETE"},
+     {SCRIPT_ERR_SCRIPTNUM, "SCRIPTNUM"}
+diff --git a/src/test/transaction_tests.cpp b/src/test/transaction_tests.cpp
+index df15b97d8e4ae7616412ca2f76381dcd0fc364ad..bf311453739b12176a5232f757a670336291de2f 100644
+--- a/src/test/transaction_tests.cpp
++++ b/src/test/transaction_tests.cpp
+@@ -1376,7 +1376,8 @@ BOOST_AUTO_TEST_CASE(spends_witness_prog)
+     const auto program{ToByteVector(XOnlyPubKey{pubkey})};
+     for (int i{2}; i <= 16; ++i) {
+         tx_create.vout[0].scriptPubKey = GetScriptForDestination(WitnessUnknown{i, program});
+-        BOOST_CHECK_EQUAL(Solver(tx_create.vout[0].scriptPubKey, sol_dummy), TxoutType::WITNESS_UNKNOWN);
++        // BTCX: a 32-byte version 2 program is BIP 360 P2MR.
++        BOOST_CHECK_EQUAL(Solver(tx_create.vout[0].scriptPubKey, sol_dummy), i == 2 ? TxoutType::WITNESS_V2_P2MR : TxoutType::WITNESS_UNKNOWN);
+         tx_spend.vin[0].prevout.hash = tx_create.GetHash();
+         AddCoins(coins, CTransaction{tx_create}, 0, false);
+         BOOST_CHECK(::SpendsNonAnchorWitnessProg(CTransaction{tx_spend}, coins));
+diff --git a/src/util/chaintype.cpp b/src/util/chaintype.cpp
+index 6029002af7f1272e4506ac6a2b02922e9397df5f..a266e5da16a6b1c061926917cce11c267f78d70c 100644
+--- a/src/util/chaintype.cpp
++++ b/src/util/chaintype.cpp
+@@ -22,6 +22,8 @@ std::string ChainTypeToString(ChainType chain)
+         return "signet";
+     case ChainType::REGTEST:
+         return "regtest";
++    case ChainType::BTCXTEST:
++        return "btcxtest";
+     }
+     assert(false);
+ }
+@@ -38,6 +40,8 @@ std::optional<ChainType> ChainTypeFromString(std::string_view chain)
+         return ChainType::SIGNET;
+     } else if (chain == "regtest") {
+         return ChainType::REGTEST;
++    } else if (chain == "btcxtest") {
++        return ChainType::BTCXTEST;
+     } else {
+         return std::nullopt;
+     }
+diff --git a/src/util/chaintype.h b/src/util/chaintype.h
+index caae77c1965d86d2f9467df3d57f5d4c4018e09c..e7cf03f3a454b0a252f6ba1e32958bce3dfb0831 100644
+--- a/src/util/chaintype.h
++++ b/src/util/chaintype.h
+@@ -15,6 +15,7 @@ enum class ChainType {
+     SIGNET,
+     REGTEST,
+     TESTNET4,
++    BTCXTEST, //!< BTCX testnet: Bitcoin testnet4 history up to the BTCX fork height, then BIP 360 P2MR and post-quantum signatures
+ };
+ 
+ std::string ChainTypeToString(ChainType chain);
+diff --git a/src/validation.cpp b/src/validation.cpp
+index c85a3af7303f787c4fdcd9212a4a3e1514fc3885..8409b9a28a374cab71805ce68637ae970308e804 100644
+--- a/src/validation.cpp
++++ b/src/validation.cpp
+@@ -1133,7 +1133,11 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
+     const CTransaction& tx = *ws.m_ptx;
+     TxValidationState& state = ws.m_state;
+ 
+-    constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
++    script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
++    // BTCX: before P2MR activates, witness v2 spends stay non-standard (DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM).
++    if (!DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_P2MR)) {
++        scriptVerifyFlags &= ~SCRIPT_VERIFY_P2MR;
++    }
+ 
+     // Check input scripts and signatures.
+     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
+@@ -2284,6 +2288,11 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
+         flags |= SCRIPT_VERIFY_NULLDUMMY;
+     }
+ 
++    // BTCX: enforce BIP 360 P2MR and post-quantum leaf scripts
++    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_P2MR)) {
++        flags |= SCRIPT_VERIFY_P2MR;
++    }
++
+     return flags;
+ }
+ 
+diff --git a/src/wallet/feebumper.h b/src/wallet/feebumper.h
+index 4e0befe41276b4b1e9bdcb759d546009b2838be4..95c929ab06927017e2832e7082cc96995bc1fe70 100644
+--- a/src/wallet/feebumper.h
++++ b/src/wallet/feebumper.h
+@@ -92,6 +92,7 @@ public:
+             break;
+         case SigVersion::TAPROOT:
+         case SigVersion::TAPSCRIPT:
++        case SigVersion::P2MR_PQ:
+             assert(false);
+         }
+     }
+diff --git a/src/wallet/scriptpubkeyman.cpp b/src/wallet/scriptpubkeyman.cpp
+index 245a2dcbfd87dc2741533717cefc6adb37521167..436a518183bf12b6c02d820506c3dff622119fcd 100644
+--- a/src/wallet/scriptpubkeyman.cpp
++++ b/src/wallet/scriptpubkeyman.cpp
+@@ -96,6 +96,7 @@ IsMineResult LegacyWalletIsMineInnerDONOTUSE(const LegacyDataSPKM& keystore, con
+     case TxoutType::NULL_DATA:
+     case TxoutType::WITNESS_UNKNOWN:
+     case TxoutType::WITNESS_V1_TAPROOT:
++    case TxoutType::WITNESS_V2_P2MR:
+     case TxoutType::ANCHOR:
+         break;
+     case TxoutType::PUBKEY:
+diff --git a/src/wallet/spend.cpp b/src/wallet/spend.cpp
+index cf5be440f73291914b20c5de9303b81c2d0e74f9..891be2642bcf48273e03066819d6b5767b02b935 100644
+--- a/src/wallet/spend.cpp
++++ b/src/wallet/spend.cpp
+@@ -247,6 +247,7 @@ static OutputType GetOutputType(TxoutType type, bool is_from_p2sh)
+ {
+     switch (type) {
+         case TxoutType::WITNESS_V1_TAPROOT:
++        case TxoutType::WITNESS_V2_P2MR:
+             return OutputType::BECH32M;
+         case TxoutType::WITNESS_V0_KEYHASH:
+         case TxoutType::WITNESS_V0_SCRIPTHASH:
+diff --git a/test/functional/feature_btcx_p2mr.py b/test/functional/feature_btcx_p2mr.py
+new file mode 100755
+index 0000000000000000000000000000000000000000..1f6440a60981e0322a71439a0ee41e9f762c435b
+--- /dev/null
++++ b/test/functional/feature_btcx_p2mr.py
+@@ -0,0 +1,291 @@
++#!/usr/bin/env python3
++# Copyright (c) 2026 The Bitcoin2x developers
++# Distributed under the MIT software license, see the accompanying
++# file COPYING or http://www.opensource.org/licenses/mit-license.php.
++"""BTCX: BIP 360 Pay-to-Merkle-Root (P2MR) with post-quantum leaf scripts.
++
++Covers, end to end on regtest:
++- pqkeygen / createp2mraddress / signp2mrtransaction RPCs
++- funding P2MR addresses from the wallet and spending them with ML-DSA-87,
++  ML-DSA-44 and SLH-DSA-SHA2-128s signatures (leaf version 0xc2)
++- a BIP 342 Schnorr leaf (0xc0) and a hybrid Schnorr + ML-DSA leaf in one tree
++- invalid signatures, wrong control blocks and the depth-zero rule of BIP 360
++- soft-fork behaviour: a node without the P2MR rules (node 1) refuses to relay
++  P2MR spends but accepts blocks with them, and accepts a block that breaks the
++  P2MR rules, which an upgraded node (node 0) rejects.
++"""
++
++from decimal import Decimal
++
++from test_framework.key import compute_xonly_pubkey, generate_privkey, TaggedHash
++from test_framework.messages import COIN, CTransaction, CTxIn, CTxInWitness, CTxOut, COutPoint, tx_from_hex
++from test_framework.script import CScript, OP_2, OP_CHECKSIGPQ, OP_CHECKSIGVERIFY, OP_TRUE
++from test_framework.segwit_addr import encode_segwit_address
++from test_framework.test_framework import BitcoinTestFramework
++from test_framework.util import assert_equal, assert_greater_than, assert_raises_rpc_error
++from test_framework.wallet_util import bytes_to_wif
++
++ALGOS = {
++    # name: (pubkey size, signature size)
++    "mldsa87": (2592, 4627),
++    "mldsa44": (1312, 2420),
++    "slhdsa128s": (32, 7856),
++}
++
++
++class BTCXP2MRTest(BitcoinTestFramework):
++    def set_test_params(self):
++        self.num_nodes = 2
++        self.setup_clean_chain = True
++        # Node 1 runs without the P2MR rules, like a Bitcoin node that has not upgraded.
++        self.extra_args = [["-txindex"], ["-testactivationheight=p2mr@100000"]]
++
++    def skip_test_if_missing_module(self):
++        self.skip_if_no_wallet()
++
++    def fund(self, address, amount=Decimal("1.0")):
++        node = self.nodes[0]
++        txid = node.sendtoaddress(address, amount)
++        self.generate(node, 1)
++        tx = node.getrawtransaction(txid, True)
++        vout = next(o["n"] for o in tx["vout"] if o["scriptPubKey"].get("address") == address)
++        assert_equal(tx["vout"][vout]["scriptPubKey"]["type"], "witness_v2_p2mr")
++        return txid, vout, tx["vout"][vout]["value"]
++
++    def spend_tx(self, txid, vout, value):
++        node = self.nodes[0]
++        dest = node.getnewaddress()
++        return node.createrawtransaction([{"txid": txid, "vout": vout}], {dest: value - Decimal("0.001")})
++
++    def run_test(self):
++        node = self.nodes[0]
++        self.generate(node, 110)
++
++        self.log.info("Deployment info reports p2mr")
++        info = node.getdeploymentinfo()["deployments"]["p2mr"]
++        assert_equal(info["type"], "buried")
++        assert info["active"]
++        assert not self.nodes[1].getdeploymentinfo()["deployments"]["p2mr"]["active"]
++
++        self.test_pq_spends()
++        self.test_mixed_tree()
++        self.test_failures()
++        self.test_depth_zero()
++        self.test_soft_fork()
++
++    def test_pq_spends(self):
++        node = self.nodes[0]
++        for algo, (pk_size, sig_size) in ALGOS.items():
++            self.log.info(f"Spend a P2MR output with a {algo} key")
++            key = node.pqkeygen(algo)
++            assert_equal(key["algorithm"], algo)
++            assert_equal(key["pubkey_size"], pk_size)
++            assert_equal(len(key["pubkey"]), 2 * pk_size)
++            # Same seed, same key
++            assert_equal(node.pqkeygen(algo, key["seed"])["pubkey"], key["pubkey"])
++
++            leaf = {"pubkey": key["pubkey"]}
++            if algo == "slhdsa128s":
++                assert_raises_rpc_error(-8, "set algorithm", node.createp2mraddress, [leaf])
++                leaf["algorithm"] = algo
++            tree = node.createp2mraddress([leaf])
++            address = tree["address"]
++            assert address.startswith("bcrt1z")
++            # A single key is padded with an unspendable leaf so the tree is not depth zero.
++            assert_equal(len(tree["leaves"]), 2)
++            assert tree["leaves"][1]["padding"]
++            pq_leaf = tree["leaves"][0]
++            assert_equal(pq_leaf["leaf_version"], 0xc2)
++            assert_equal(pq_leaf["script"], key["leaf_script"])
++            assert_equal(pq_leaf["depth"], 1)
++
++            v = node.validateaddress(address)
++            assert v["isvalid"]
++            assert_equal(v["witness_version"], 2)
++            assert_equal(node.decodescript(tree["scriptPubKey"])["type"], "witness_v2_p2mr")
++
++            txid, vout, value = self.fund(address)
++            raw = self.spend_tx(txid, vout, value)
++            signed = node.signp2mrtransaction(raw, 0, pq_leaf["script"], pq_leaf["control_block"],
++                                              [{"algorithm": algo, "seed": key["seed"]}])
++            assert signed["complete"], signed
++            tx = tx_from_hex(signed["hex"])
++            witness = tx.wit.vtxinwit[0].scriptWitness.stack
++            assert_equal(len(witness), 3)
++            assert_equal(len(witness[0]), sig_size)
++            assert_equal(witness[2][0], 0xc3)  # leaf version 0xc2 with the low bit set
++            decoded = node.decoderawtransaction(signed["hex"])
++            self.log.info(f"  {algo}: witness {signed['witness_size']} bytes, tx vsize {decoded['vsize']} vB, weight {decoded['weight']} WU")
++
++            # Not yet broadcast: the unupgraded node refuses to relay it.
++            res = self.nodes[1].testmempoolaccept([signed["hex"]])[0]
++            assert not res["allowed"]
++            assert "reserved for soft-fork upgrades" in res["reject-reason"], res
++            assert node.testmempoolaccept([signed["hex"]])[0]["allowed"]
++
++            spend_txid = node.sendrawtransaction(signed["hex"])
++            self.generate(node, 1)  # also checks that node 1 accepts the block
++            assert_equal(node.getrawtransaction(spend_txid, True)["confirmations"], 1)
++
++            # A signature hash type byte can be appended.
++            txid, vout, value = self.fund(address)
++            raw = self.spend_tx(txid, vout, value)
++            signed = node.signp2mrtransaction(raw, 0, pq_leaf["script"], pq_leaf["control_block"],
++                                              [{"algorithm": algo, "seed": key["seed"]}], None, "ALL")
++            assert signed["complete"], signed
++            assert_equal(len(tx_from_hex(signed["hex"]).wit.vtxinwit[0].scriptWitness.stack[0]), sig_size + 1)
++            node.sendrawtransaction(signed["hex"])
++            self.generate(node, 1)
++
++    def test_mixed_tree(self):
++        node = self.nodes[0]
++        self.log.info("Tree with a Schnorr leaf, an ML-DSA-87 leaf and a hybrid Schnorr + ML-DSA-44 leaf")
++        priv = generate_privkey()
++        xonly, _ = compute_xonly_pubkey(priv)
++        wif = bytes_to_wif(priv)
++        pq87 = node.pqkeygen("mldsa87")
++        pq44 = node.pqkeygen("mldsa44")
++        hybrid = CScript([xonly, OP_CHECKSIGVERIFY, bytes.fromhex(pq44["pubkey"]), OP_CHECKSIGPQ])
++        tree = node.createp2mraddress([
++            {"pubkey": xonly.hex(), "algorithm": "schnorr"},
++            {"pubkey": pq87["pubkey"]},
++            {"script": hybrid.hex(), "leaf_version": 0xc2},
++        ])
++        assert_equal(len(tree["leaves"]), 3)
++        schnorr_leaf, pq_leaf, hybrid_leaf = tree["leaves"]
++        assert_equal(schnorr_leaf["leaf_version"], 0xc0)
++        assert_equal([leaf["depth"] for leaf in tree["leaves"]], [2, 2, 1])
++
++        self.log.info("  spend the BIP 342 Schnorr leaf")
++        txid, vout, value = self.fund(tree["address"])
++        signed = node.signp2mrtransaction(self.spend_tx(txid, vout, value), 0, schnorr_leaf["script"],
++                                          schnorr_leaf["control_block"], [{"algorithm": "schnorr", "privkey": wif}])
++        assert signed["complete"], signed
++        node.sendrawtransaction(signed["hex"])
++        self.generate(node, 1)
++
++        self.log.info("  spend the hybrid leaf (both signatures needed)")
++        txid, vout, value = self.fund(tree["address"])
++        raw = self.spend_tx(txid, vout, value)
++        keys = [{"algorithm": "schnorr", "privkey": wif}, {"algorithm": "mldsa44", "seed": pq44["seed"]}]
++        signed = node.signp2mrtransaction(raw, 0, hybrid_leaf["script"], hybrid_leaf["control_block"], keys)
++        assert signed["complete"], signed
++        only_schnorr = node.signp2mrtransaction(raw, 0, hybrid_leaf["script"], hybrid_leaf["control_block"], keys[:1])
++        assert not only_schnorr["complete"]
++        node.sendrawtransaction(signed["hex"])
++        self.generate(node, 1)
++
++        self.log.info("  spend the ML-DSA-87 leaf")
++        txid, vout, value = self.fund(tree["address"])
++        signed = node.signp2mrtransaction(self.spend_tx(txid, vout, value), 0, pq_leaf["script"],
++                                          pq_leaf["control_block"], [{"seed": pq87["seed"]}])
++        assert signed["complete"], signed
++        node.sendrawtransaction(signed["hex"])
++        self.generate(node, 1)
++
++    def test_failures(self):
++        node = self.nodes[0]
++        self.log.info("Invalid spends are rejected")
++        key = node.pqkeygen("mldsa87")
++        other = node.pqkeygen("mldsa87")
++        tree = node.createp2mraddress([{"pubkey": key["pubkey"]}, {"pubkey": other["pubkey"]}])
++        leaf, other_leaf = tree["leaves"]
++        txid, vout, value = self.fund(tree["address"])
++        raw = self.spend_tx(txid, vout, value)
++
++        # Wrong key for the leaf
++        res = node.signp2mrtransaction(raw, 0, leaf["script"], leaf["control_block"], [{"seed": other["seed"]}])
++        assert not res["complete"]
++        assert_equal(res["error"], "Invalid post-quantum signature")
++        assert_raises_rpc_error(-26, "Invalid post-quantum signature", node.sendrawtransaction, res["hex"])
++
++        # Corrupted signature
++        good = node.signp2mrtransaction(raw, 0, leaf["script"], leaf["control_block"], [{"seed": key["seed"]}])
++        tx = tx_from_hex(good["hex"])
++        sig = bytearray(tx.wit.vtxinwit[0].scriptWitness.stack[0])
++        sig[100] ^= 1
++        tx.wit.vtxinwit[0].scriptWitness.stack[0] = bytes(sig)
++        assert_raises_rpc_error(-26, "Invalid post-quantum signature", node.sendrawtransaction, tx.serialize().hex())
++
++        # Truncated signature
++        tx.wit.vtxinwit[0].scriptWitness.stack[0] = bytes(sig[:-2])
++        assert_raises_rpc_error(-26, "Invalid post-quantum signature size", node.sendrawtransaction, tx.serialize().hex())
++
++        # Leaf script with the other leaf's control block
++        assert_raises_rpc_error(-8, "do not match", node.signp2mrtransaction, raw, 0, leaf["script"],
++                                other_leaf["control_block"], [{"seed": key["seed"]}])
++        tx = tx_from_hex(good["hex"])
++        tx.wit.vtxinwit[0].scriptWitness.stack[2] = bytes.fromhex(other_leaf["control_block"])
++        assert_raises_rpc_error(-26, "Witness program hash mismatch", node.sendrawtransaction, tx.serialize().hex())
++
++        # Control block low bit cleared
++        tx = tx_from_hex(good["hex"])
++        control = bytearray(tx.wit.vtxinwit[0].scriptWitness.stack[2])
++        control[0] &= 0xfe
++        tx.wit.vtxinwit[0].scriptWitness.stack[2] = bytes(control)
++        assert_raises_rpc_error(-26, "P2MR control block low bit must be set", node.sendrawtransaction, tx.serialize().hex())
++
++        # Witness with only one element: non-standard, and invalid in a block
++        tx = tx_from_hex(good["hex"])
++        tx.wit.vtxinwit[0].scriptWitness.stack = [b"\x01"]
++        assert_raises_rpc_error(-26, "bad-witness-nonstandard", node.sendrawtransaction, tx.serialize().hex())
++        assert_raises_rpc_error(-25, "P2MR witness must have a script and a control block",
++                                self.generateblock, node, node.getnewaddress(), [tx.serialize().hex()])
++
++        # The good one still works
++        node.sendrawtransaction(good["hex"])
++        self.generate(node, 1)
++
++    def test_depth_zero(self):
++        node = self.nodes[0]
++        self.log.info("BIP 360: a depth-zero tree succeeds without running its script")
++        # The leaf script would fail if it ran (OP_RETURN), but with m = 0 it is never executed.
++        script = bytes([0x6a])
++        leaf_hash = TaggedHash("TapLeaf", bytes([0xc0, len(script)]) + script)
++        address = encode_segwit_address("bcrt", 2, leaf_hash)
++        txid, vout, value = self.fund(address)
++        tx = CTransaction()
++        tx.vin = [CTxIn(COutPoint(int(txid, 16), vout))]
++        dest = bytes.fromhex(node.getaddressinfo(node.getnewaddress())["scriptPubKey"])
++        tx.vout = [CTxOut(int((value - Decimal("0.001")) * COIN), CScript(dest))]
++        tx.wit.vtxinwit = [CTxInWitness()]
++        tx.wit.vtxinwit[0].scriptWitness.stack = [script, bytes([0xc1])]
++        node.sendrawtransaction(tx.serialize().hex())
++        self.generate(node, 1)
++
++    def test_soft_fork(self):
++        node, old = self.nodes
++        self.log.info("Soft fork: an unupgraded node accepts a block that breaks the P2MR rules, an upgraded one does not")
++        key = node.pqkeygen("mldsa87")
++        tree = node.createp2mraddress([{"pubkey": key["pubkey"]}])
++        leaf = tree["leaves"][0]
++        txid, vout, value = self.fund(tree["address"])
++        self.sync_all()
++        self.disconnect_nodes(0, 1)
++
++        # Steal the output with a garbage signature: valid under the old rules (anyone can spend witness v2).
++        tx = CTransaction()
++        tx.vin = [CTxIn(COutPoint(int(txid, 16), vout))]
++        tx.vout = [CTxOut(int((value - Decimal("0.001")) * COIN), CScript([OP_TRUE]))]
++        tx.wit.vtxinwit = [CTxInWitness()]
++        tx.wit.vtxinwit[0].scriptWitness.stack = [b"\x00" * ALGOS["mldsa87"][1], bytes.fromhex(leaf["script"]), bytes.fromhex(leaf["control_block"])]
++        theft = tx.serialize().hex()
++
++        block_hash = self.generateblock(old, old.getnewaddress(), [theft], sync_fun=self.no_op)["hash"]
++        block_hex = old.getblock(block_hash, 0)
++        assert_equal(old.getbestblockhash(), block_hash)
++        result = node.submitblock(block_hex)
++        assert result is not None and "script-verify-flag-failed (Invalid post-quantum signature)" in result, result
++        assert block_hash != node.getbestblockhash()
++
++        # And the honest spend is still valid for the upgraded node.
++        signed = node.signp2mrtransaction(self.spend_tx(txid, vout, value), 0, leaf["script"], leaf["control_block"], [{"seed": key["seed"]}])
++        assert signed["complete"]
++        node.sendrawtransaction(signed["hex"])
++        tip = self.generate(node, 1, sync_fun=self.no_op)[0]
++        assert_greater_than(node.getblockcount(), 0)
++        assert_equal(node.getbestblockhash(), tip)
++
++
++if __name__ == '__main__':
++    BTCXP2MRTest(__file__).main()
+diff --git a/test/functional/feature_taproot.py b/test/functional/feature_taproot.py
+index 188d2011424b1eafb1a89dab96aca8277353774c..9f2c730704672c12baa89d4b2aad75c1ac8f2e1c 100755
+--- a/test/functional/feature_taproot.py
++++ b/test/functional/feature_taproot.py
+@@ -861,6 +861,8 @@ def spenders_taproot_active():
+                     elif witlen > 32:
+                         prog += bytes([0 for _ in range(witlen - 32)])
+                     return CScript([CScriptOp.encode_op_n(witver), prog])
++                if not p2sh and witver == 2 and witlen == 32:
++                    continue  # BTCX: BIP 360 P2MR, tested in feature_btcx_p2mr.py
+                 scripts = [("s0", CScript([pubs[0], OP_CHECKSIG])), ("dummy", CScript([OP_RETURN]))]
+                 tap = taproot_construct(pubs[1], scripts)
+                 if not p2sh and witver == 1 and witlen == 32:
+diff --git a/test/functional/p2p_segwit.py b/test/functional/p2p_segwit.py
+index 41e6764fc09f99c7a8e53ea09a9d436a56db58f4..d9c2113f0bb86465f6f112fea430c1fcb124570f 100755
+--- a/test/functional/p2p_segwit.py
++++ b/test/functional/p2p_segwit.py
+@@ -1349,8 +1349,9 @@ class SegWitTest(BitcoinTestFramework):
+         assert_equal(len(self.nodes[1].getrawmempool()), 0)
+         for version in list(range(OP_1, OP_16 + 1)) + [OP_0]:
+             # First try to spend to a future version segwit script_pubkey.
+-            if version == OP_1:
++            if version in (OP_1, OP_2):
+                 # Don't use 32-byte v1 witness (used by Taproot; see BIP 341)
++                # BTCX: nor 32-byte v2 witness (used by P2MR; see BIP 360)
+                 script_pubkey = CScript([CScriptOp(version), witness_hash + b'\x00'])
+             else:
+                 script_pubkey = CScript([CScriptOp(version), witness_hash])
+@@ -1365,8 +1366,8 @@ class SegWitTest(BitcoinTestFramework):
+         assert_equal(len(self.nodes[0].getrawmempool()), 0)
+ 
+         # Finally, verify that version 0 -> version 2 transactions
+-        # are standard
+-        script_pubkey = CScript([CScriptOp(OP_2), witness_hash])
++        # are standard (BTCX: 33-byte program, as 32-byte v2 is P2MR)
++        script_pubkey = CScript([CScriptOp(OP_2), witness_hash + b'\x00'])
+         tx2 = CTransaction()
+         tx2.vin = [CTxIn(COutPoint(tx.txid_int, 0), b"")]
+         tx2.vout = [CTxOut(tx.vout[0].nValue - 1000, script_pubkey)]
+diff --git a/test/functional/rpc_blockchain.py b/test/functional/rpc_blockchain.py
+index d731907fd8cab231de88d10fd4e707e709f47c21..650ea4d364b7146118e56c9c7678b03e450cabea 100755
+--- a/test/functional/rpc_blockchain.py
++++ b/test/functional/rpc_blockchain.py
+@@ -216,13 +216,14 @@ class BlockchainTest(BitcoinTestFramework):
+         assert_equal(gdi_result, {
+           "hash": blockhash,
+           "height": height,
+-          "script_flags": ["CHECKLOCKTIMEVERIFY","CHECKSEQUENCEVERIFY","DERSIG","NULLDUMMY","P2SH","TAPROOT","WITNESS"],
++          "script_flags": ["CHECKLOCKTIMEVERIFY","CHECKSEQUENCEVERIFY","DERSIG","NULLDUMMY","P2MR","P2SH","TAPROOT","WITNESS"],
+           "deployments": {
+             'bip34': {'type': 'buried', 'active': True, 'height': 2},
+             'bip66': {'type': 'buried', 'active': True, 'height': 3},
+             'bip65': {'type': 'buried', 'active': True, 'height': 4},
+             'csv': {'type': 'buried', 'active': True, 'height': 5},
+             'segwit': {'type': 'buried', 'active': True, 'height': 6},
++            'p2mr': {'type': 'buried', 'active': True, 'height': 0},  # BTCX: active from genesis on regtest
+             'testdummy': {
+                 'type': 'bip9',
+                 'bip9': {
+diff --git a/test/functional/rpc_help.py b/test/functional/rpc_help.py
+index 5a09169974f13d3eab7d972acbac856db606628f..20df969c040abfa5718f98aff6f7a90272ed15c1 100755
+--- a/test/functional/rpc_help.py
++++ b/test/functional/rpc_help.py
+@@ -136,7 +136,7 @@ class HelpRpcTest(BitcoinTestFramework):
+         # command titles
+         titles = [line[3:-3] for line in node.help().splitlines() if line.startswith('==')]
+ 
+-        components = ['Blockchain', 'Control', 'Mining', 'Network', 'Rawtransactions', 'Util']
++        components = ['Blockchain', 'Btcx', 'Control', 'Mining', 'Network', 'Rawtransactions', 'Util']  # BTCX: post-quantum RPCs
+ 
+         if self.is_wallet_compiled():
+             components.append('Wallet')
+diff --git a/test/functional/test_framework/script.py b/test/functional/test_framework/script.py
+index fb168928c3e8b654dbb75700984e73a0a0dce83a..ccc6ab3a8c2e3246413c03ccb1606329e9480ecf 100644
+--- a/test/functional/test_framework/script.py
++++ b/test/functional/test_framework/script.py
+@@ -256,6 +256,10 @@ OP_NOP10 = CScriptOp(0xb9)
+ # BIP 342 opcodes (Tapscript)
+ OP_CHECKSIGADD = CScriptOp(0xba)
+ 
++# BTCX post-quantum opcodes (only defined in P2MR leaf version 0xc2)
++OP_CHECKSIGPQ = CScriptOp(0xbb)
++OP_CHECKSIGPQVERIFY = CScriptOp(0xbc)
++
+ OP_INVALIDOPCODE = CScriptOp(0xff)
+ 
+ OPCODE_NAMES.update({
+@@ -371,6 +375,8 @@ OPCODE_NAMES.update({
+     OP_NOP9: 'OP_NOP9',
+     OP_NOP10: 'OP_NOP10',
+     OP_CHECKSIGADD: 'OP_CHECKSIGADD',
++    OP_CHECKSIGPQ: 'OP_CHECKSIGPQ',
++    OP_CHECKSIGPQVERIFY: 'OP_CHECKSIGPQVERIFY',
+     OP_INVALIDOPCODE: 'OP_INVALIDOPCODE',
+ })
+ 
+diff --git a/test/functional/test_runner.py b/test/functional/test_runner.py
+index d56051c2fd9fe83ac3ee920ffa33f8eaad2b537f..141c0bec9f20f03a4dbd5532cd98d25ff3c828b7 100755
+--- a/test/functional/test_runner.py
++++ b/test/functional/test_runner.py
+@@ -104,6 +104,7 @@ BASE_SCRIPTS = [
+     # vv Tests less than 5m vv
+     'feature_fee_estimation.py',
+     'feature_taproot.py',
++    'feature_btcx_p2mr.py',
+     'feature_block.py',
+     'mempool_ephemeral_dust.py',
+     'wallet_conflicts.py',
+diff --git a/test/lint/lint_ignore_dirs.py b/test/lint/lint_ignore_dirs.py
+index 60637832309a14c8aef530b135ddcfa5529581be..66e16cc3bf3f7a92ee97f7c49f17a908bd189cd1 100644
+--- a/test/lint/lint_ignore_dirs.py
++++ b/test/lint/lint_ignore_dirs.py
+@@ -10,4 +10,7 @@ SHARED_EXCLUDED_SUBTREES = ["src/leveldb/",
+                  "src/minisketch/",
+                  "src/ipc/libmultiprocess/",
+                  "src/crypto/ctaes/",
++                 # BTCX: vendored post-quantum reference code
++                 "src/pqc/mldsa/",
++                 "src/pqc/slhdsa/",
+                 ]
+diff --git a/test/lint/test_runner/src/util.rs b/test/lint/test_runner/src/util.rs
+index 11e332e4c5e09a8e9706b2ed864fda407a07c980..b2e8d1c6cf8c221cf24993d6dff93354fb887455 100644
+--- a/test/lint/test_runner/src/util.rs
++++ b/test/lint/test_runner/src/util.rs
+@@ -78,6 +78,8 @@ pub fn get_pathspecs_default_excludes() -> Vec<String> {
+         .iter()
+         .chain(&[
+             "doc/release-notes/release-notes-*", // archived notes
++            "src/pqc/mldsa",                     // BTCX: vendored post-quantum code
++            "src/pqc/slhdsa",                    // BTCX: vendored post-quantum code
+         ])
+         .map(|s| format!(":(exclude){s}"))
+         .collect()

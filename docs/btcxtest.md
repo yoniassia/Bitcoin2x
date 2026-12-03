@@ -1,0 +1,91 @@
+# btcxtest: the BTCX public test network
+
+`btcxtest` is stage one of a proposed Bitcoin soft fork. It is a test network
+that shares Bitcoin testnet4's history and then turns on BIP 360 P2MR plus the
+BTCX post-quantum leaf (see [btcx-pq-leaf.md](btcx-pq-leaf.md)). Miners, wallets,
+exchanges and custodians can integrate and test quantum-safe outputs on it now,
+before the Bitcoin community has agreed on any soft fork.
+
+Coins on btcxtest have no value, the same as testnet coins.
+
+## Parameters
+
+| | btcxtest | testnet4 (parent) |
+|---|---|---|
+| Command-line flag | `-btcxtest` (or `-chain=btcxtest`) | `-testnet4` |
+| Genesis block | testnet4 genesis | same |
+| Last shared block | height 171,359 (provisional) | |
+| First BTCX block | height 171,360 | |
+| Network magic | `f3 b7 58 d2` | `1c 16 3f 28` |
+| P2P port | 19777 | 48333 |
+| RPC port | 19778 | 48332 |
+| Bech32 prefix | `tbtcx` (P2MR: `tbtcx1z...`) | `tb` |
+| Base58 prefixes | testnet ones | same |
+| Proof-of-work limit | `0x1e00ffff` after the fork | `0x1d00ffff` |
+| BIP 94 rules (timewarp fix, 20-minute rule) | kept | yes |
+| P2MR + post-quantum leaf | active from height 171,360 | no |
+| Data directory | `~/.bitcoin/btcxtest/` | `~/.bitcoin/testnet4/` |
+| DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` | |
+
+The fork height must be one less than a multiple of 2016 so that the first
+BTCX block starts a difficulty period. It is provisional and will be fixed on
+launch day to the most recent such height, so that BTCX keeps all of testnet4's
+existing coins and history.
+
+### Difficulty at the fork
+
+Testnet4's real hash rate will not follow BTCX. The first BTCX block is
+therefore mined at the new, 256 times lower proof-of-work limit, and normal
+retargeting takes over from there. Up to the fork height the testnet4 limit
+still applies, so the shared history validates exactly as on testnet4.
+
+### Replay protection
+
+Not implemented yet. A testnet4 transaction that spends only pre-fork coins is
+also valid on btcxtest. This is acceptable for a test network but must be
+solved (for example with a sighash change or a required marker output) before
+any value-bearing split. On Bitcoin mainnet the intended path is a soft fork,
+where no split and therefore no replay problem exists.
+
+## Running a node
+
+    bitcoind -btcxtest -daemon
+    bitcoin-cli -btcxtest getblockchaininfo
+
+BTCX nodes use their own magic from block 0, so they never connect to testnet4
+nodes and cannot download the shared history from them. Until BTCX seed nodes
+serve the history, import it from a synced testnet4 node:
+
+    bitcoind -testnet4 -server -rpcuser=t4 -rpcpassword=...
+    bitcoind -btcxtest -server -rpcuser=btcx -rpcpassword=...
+    contrib/import-parent-blocks.py \
+        --source http://t4:PASS@127.0.0.1:48332 \
+        --dest http://btcx:PASS@127.0.0.1:19778
+
+Each block is fully validated by the BTCX node.
+
+## Mining
+
+    bitcoin-cli -btcxtest createwallet miner
+    bitcoin-cli -btcxtest -rpcwallet=miner getnewaddress
+    bitcoin-cli -btcxtest generatetoaddress 1 <address>   # CPU mining, small difficulty only
+
+For real mining, use any `getblocktemplate` pool or miner pointed at the BTCX node's
+RPC port. Templates include P2MR spends once they are in the mempool.
+
+## Using P2MR
+
+    bitcoin-cli -btcxtest pqkeygen mldsa87
+    bitcoin-cli -btcxtest createp2mraddress '[{"pubkey":"<pubkey hex>","algorithm":"mldsa87"}]'
+    # send coins to the tbtcx1z... address, then build a spend with createrawtransaction
+    bitcoin-cli -btcxtest signp2mrtransaction <hex> 0 <leaf script> <control block> \
+        '[{"algorithm":"mldsa87","seed":"<seed hex>"}]' '[{"txid":...,"vout":...,"scriptPubKey":...,"amount":...}]'
+
+See `help createp2mraddress` and `help signp2mrtransaction` for all fields, and
+`core/test/functional/feature_btcx_p2mr.py` for complete examples.
+
+## Regtest
+
+On `-regtest` the `p2mr` deployment is active from height 0 (override with
+`-testactivationheight=p2mr@<height>`). Regtest keeps the `bcrt` prefix so the
+upstream test suite runs unchanged; P2MR regtest addresses are `bcrt1z...`.

@@ -1,0 +1,34 @@
+# Gitleaks configuration for Bitcoin2x (BTCX).
+#
+# The default rules stay on. The allowlist below only covers published test vectors
+# that came with the unmodified Bitcoin Core v32.1 import in core/ (deterministic
+# test keys, not secrets), one hash constant in core/src/net.cpp, and placeholder
+# values in documentation. Keep it narrow: list files, not directories.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Bitcoin Core public test vectors, hash constants and documentation placeholders"
+regexTarget = "line"
+paths = [
+  # libsecp256k1 BIP 352 silent payments test vectors
+  '''^core/src/secp256k1/src/modules/silentpayments/bip352_send_and_receive_test_vectors\.json$''',
+  # BIP 341 wallet test vectors
+  '''^core/src/test/data/bip341_wallet_vectors\.json$''',
+  # Bitcoin Core unit and functional tests with fixed test keys
+  '''^core/src/test/key_tests\.cpp$''',
+  '''^core/src/test/util_tests\.cpp$''',
+  '''^core/test/functional/rpc_users\.py$''',
+  '''^core/test/functional/rpc_generate\.py$''',
+  '''^core/test/functional/wallet_hd\.py$''',
+  '''^core/test/functional/rpc_signmessagewithprivkey\.py$''',
+  '''^core/test/functional/rpc_scanblocks\.py$''',
+  '''^core/test/functional/feature_taproot\.py$''',
+]
+regexes = [
+  # SipHash randomizer IDs in core/src/net.cpp, documented as SHA256("<name>")[0:8]
+  '''static const uint64_t RANDOMIZER_ID_[A-Z]+ = 0x[0-9a-f]{16}ULL; // SHA256\("[a-z]+"\)\[0:8\]''',
+  # Placeholder in explorer/README.md
+  '''<long random password>''',
+]

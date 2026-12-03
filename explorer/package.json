@@ -1,0 +1,16 @@
+{
+  "name": "btcx-explorer",
+  "version": "0.1.0",
+  "description": "Block explorer and testnet faucet for BTCX, a post-quantum (BIP 360 P2MR) fork of Bitcoin Core. Zero dependencies.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/"
+  }
+}

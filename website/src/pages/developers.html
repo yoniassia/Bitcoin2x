@@ -75,8 +75,8 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
     <tr><td>Address prefix (HRP)</td><td><code>tbtcx</code>, so P2MR addresses start with <code>tbtcx1z</code>. Regtest keeps Bitcoin's <code>bcrt</code> so the upstream test suite runs unchanged</td></tr>
     <tr><td>P2P port</td><td>19777</td></tr>
     <tr><td>RPC port</td><td>19778</td></tr>
-    <tr><td>Binaries</td><td><code>btcxd</code>, <code>btcx-cli</code>, <code>btcx-wallet</code>, <code>btcx-tx</code>, <code>btcx-util</code>, <code>btcx-qt</code></td></tr>
-    <tr><td>Chain flag / name</td><td><code>-btcxtest</code> / <code>btcxtest</code> (data dir <code>~/.btcx/btcxtest</code>)</td></tr>
+    <tr><td>Binaries</td><td>Bitcoin Core's names: <code>bitcoind</code>, <code>bitcoin-cli</code>, <code>bitcoin-wallet</code>, <code>bitcoin-tx</code>, <code>bitcoin-util</code>, <code>bitcoin-qt</code></td></tr>
+    <tr><td>Chain flag / name</td><td><code>-btcxtest</code> / <code>btcxtest</code> (data dir <code>~/.bitcoin/btcxtest</code>)</td></tr>
     <tr><td>Network magic</td><td><code>f3 b7 58 d2</code></td></tr>
     <tr><td>Fork height</td><td>Provisionally 171,359: testnet4 blocks up to there are shared and the first BTCX block is 171,360. Final value set on launch day</td></tr>
     <tr><td>Minimum difficulty</td><td>256× easier than testnet4 after the fork, so CPU mining works</td></tr>
@@ -85,7 +85,7 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
   </table>
 
   <h2 id="rpc">RPC</h2>
-  <p>The JSON-RPC interface is Bitcoin Core's, with these additions for P2MR. Run <code>btcx-cli help &lt;command&gt;</code> for arguments.</p>
+  <p>The JSON-RPC interface is Bitcoin Core's, with these additions for P2MR. Run <code>bitcoin-cli -btcxtest help &lt;command&gt;</code> for arguments. Every change to Bitcoin Core is in one <a href="https://github.com/yoniassia/Bitcoin2x/tree/master/patches">patch against v32.1</a>.</p>
   <pre><code>pqkeygen                          # generate a post-quantum key pair (ML-DSA / SLH-DSA)
 createp2mraddress                 # build a P2MR address from one or more leaf keys
 signp2mrtransaction               # sign P2MR inputs of a raw transaction
@@ -97,7 +97,7 @@ decodescript 5220&lt;root&gt;          # scriptPubKey type "witness_v2_p2mr"</co
     <li><a href="https://github.com/jbride/libbitcoinpqc-bindings">libbitcoinpqc bindings</a> (Rust and JavaScript examples moved out of the BIP repository).</li>
     <li><a href="https://docs.rs/crate/bitcoinpqc/">bitcoinpqc</a> Rust crate for Bitcoin-oriented post-quantum signatures.</li>
     <li><a href="https://csrc.nist.gov/pubs/fips/204/final">NIST FIPS 204 (ML-DSA)</a> and <a href="https://csrc.nist.gov/pubs/fips/205/final">FIPS 205 (SLH-DSA)</a>.</li>
-    <li><a href="https://github.com/yoniassia/Bitcoin2x/blob/master/core/README-BTCX.md">Building the BTCX node from source</a> (core/README-BTCX.md).</li>
+    <li><a href="https://github.com/yoniassia/Bitcoin2x/blob/master/docs/btcx-node.md">Building the BTCX node from source</a> (docs/btcx-node.md).</li>
     <li>The <a href="/assets/p2mr.js">source of the P2MR tool on this page</a>, MIT-licensed and tested against the BIP 360 vectors.</li>
   </ul>
 </section>
