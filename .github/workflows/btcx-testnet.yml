@@ -173,6 +173,21 @@ jobs:
             fi
           done < "$RUNNER_TEMP/inventory"
 
+      - name: DNS names and seed connections
+        if: env.TASK == 'status'
+        run: |
+          seed1=$(awk '$2 ~ /(^|,)import(,|$)/ {print $3}' "$RUNNER_TEMP/inventory")
+          seed2=$(awk '$2 ~ /(^|,)explorer(,|$)/ {print $3}' "$RUNNER_TEMP/inventory")
+          for pair in "seed.testnet.bitcoin2x.org $seed1" "seed2.testnet.bitcoin2x.org $seed2" "explorer.bitcoin2x.org $seed2"; do
+            set -- $pair
+            got=$(getent ahostsv4 "$1" | awk 'NR==1 {print $1}' || true)
+            if [[ $got == "$2" ]]; then echo "DNS ok: $1 -> $got"; else echo "DNS wrong: $1 -> ${got:-unresolved}, expected $2"; fi
+          done
+          for host in seed.testnet.bitcoin2x.org seed2.testnet.bitcoin2x.org; do
+            python3 infra/hetzner/p2p-handshake.py "$host" || echo "handshake failed: $host"
+          done
+          curl -sS -m 20 -o /dev/null -w 'https://explorer.bitcoin2x.org/api: HTTP %{http_code}\n' https://explorer.bitcoin2x.org/api || true
+
       - name: Explorer API samples
         if: env.TASK == 'status'
         run: |
