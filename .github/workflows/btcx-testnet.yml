@@ -94,7 +94,7 @@ jobs:
     needs: [task, build]
     if: always() && needs.task.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       TASK: ${{ needs.task.outputs.task }}
       HCLOUD_TOKEN: ${{ secrets.HCLOUD_TOKEN }}
@@ -173,9 +173,9 @@ jobs:
             fi
           done < "$RUNNER_TEMP/inventory"
 
-      - name: P2MR spend on the live network
+      - name: Client test on the live network (faucet, P2MR address, post-quantum spend)
         if: env.TASK == 'verify'
+        timeout-minutes: 100
         run: |
-          source infra/hetzner/ssh.sh
           ip=$(awk '$2 ~ /(^|,)explorer(,|$)/ {print $3}' "$RUNNER_TEMP/inventory")
-          remote "$ip" /opt/btcx/src/remote/verify-p2mr.sh
+          infra/hetzner/client-test.sh "https://${ip//./-}.sslip.io" "$ip"

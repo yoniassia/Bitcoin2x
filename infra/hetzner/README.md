@@ -31,7 +31,7 @@ server into Hetzner's rescue system with the new key and adds the key to the ser
 | `plan` | Shows prices, existing servers and the testnet4 tip. Changes nothing. |
 | `apply` | Builds `bitcoind` and `bitcoin-cli`, creates missing servers, installs or updates all of them. |
 | `status` | Prints each server's node height, peers, import progress, miner log, explorer health. |
-| `verify` | Pays faucet coins to a new ML-DSA-87 P2MR address on the live network and spends them. |
+| `verify` | Client test from outside: claims faucet coins over the public API for a new ML-DSA-87 P2MR address, spends them with a post-quantum signature, and checks the explorer reports it. |
 | `rekey` | Installs the SSH key derived from the current token, through rescue mode. |
 
 ## Launch sequence
