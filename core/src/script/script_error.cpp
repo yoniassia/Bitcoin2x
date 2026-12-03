@@ -113,6 +113,20 @@ std::string ScriptErrorString(const ScriptError serror)
             return "OP_IF/NOTIF argument must be minimal in tapscript";
         case SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY:
             return "Empty public key in tapscript";
+        case SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT:
+            return "P2MR witness must have a script and a control block";
+        case SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE:
+            return "Invalid P2MR control block size";
+        case SCRIPT_ERR_P2MR_CONTROL_PARITY:
+            return "P2MR control block low bit must be set";
+        case SCRIPT_ERR_PQ_PUBKEYTYPE:
+            return "Unknown post-quantum public key size";
+        case SCRIPT_ERR_PQ_SIG_SIZE:
+            return "Invalid post-quantum signature size";
+        case SCRIPT_ERR_PQ_SIG_HASHTYPE:
+            return "Invalid post-quantum signature hash type";
+        case SCRIPT_ERR_PQ_SIG:
+            return "Invalid post-quantum signature";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

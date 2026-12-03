@@ -64,6 +64,12 @@ inline constexpr int64_t VALIDATION_WEIGHT_PER_SIGOP_PASSED{50};
 // How much weight budget is added to the witness size (Tapscript only, see BIP 342).
 inline constexpr int64_t VALIDATION_WEIGHT_OFFSET{50};
 
+// BTCX: validation weight per passing post-quantum signature check in a P2MR 0xc2 leaf.
+// Priced from measured verification time relative to a BIP 340 check (see doc/btcx/pq-leaf.md).
+inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA44{100};
+inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA87{200};
+inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SLHDSA128S{1000};
+
 template <typename T>
 std::vector<unsigned char> ToByteVector(const T& in)
 {
@@ -209,6 +215,11 @@ enum opcodetype
 
     // Opcode added by BIP 342 (Tapscript)
     OP_CHECKSIGADD = 0xba,
+
+    // BTCX: post-quantum signature opcodes, only defined in BIP 360 P2MR leaves with leaf version 0xc2.
+    // Everywhere else these bytes keep their existing meaning (undefined, or OP_SUCCESS187/188 in tapscript).
+    OP_CHECKSIGPQ = 0xbb,
+    OP_CHECKSIGPQVERIFY = 0xbc,
 
     OP_INVALIDOPCODE = 0xff,
 };

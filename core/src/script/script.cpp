@@ -149,6 +149,8 @@ std::string GetOpName(opcodetype opcode)
 
     // Opcode added by BIP 342 (Tapscript)
     case OP_CHECKSIGADD            : return "OP_CHECKSIGADD";
+    case OP_CHECKSIGPQ             : return "OP_CHECKSIGPQ";
+    case OP_CHECKSIGPQVERIFY       : return "OP_CHECKSIGPQVERIFY";
 
     case OP_INVALIDOPCODE          : return "OP_INVALIDOPCODE";
 
