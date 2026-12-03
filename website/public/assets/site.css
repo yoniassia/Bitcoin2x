@@ -60,7 +60,7 @@ header.site .wrap { display: flex; align-items: center; gap: 16px; min-height: 7
 .brand b { color: var(--btc); font-weight: 600; }
 .brand small { color: #c9ccd6; font-size: 0.72rem; border: 1px solid #3a3f55; padding: 0 7px; border-radius: 99px; letter-spacing: 0.04em; }
 nav.main { margin-left: auto; display: flex; gap: 2px; flex-wrap: wrap; }
-nav.main a { color: #fff; padding: 8px 11px; font-size: 1rem; }
+nav.main a { color: #fff; padding: 8px 10px; font-size: 1rem; }
 nav.main a:hover, nav.main a[aria-current="page"] { color: var(--orange-2); text-decoration: none; }
 .menu-btn { display: none; margin-left: auto; background: none; border: 1px solid #3a3f55; color: #fff; border-radius: 4px; padding: 6px 12px; cursor: pointer; font: inherit; }
 @media (max-width: 1080px) {
@@ -167,3 +167,13 @@ footer.site a:hover { color: var(--orange-2); text-decoration: none; }
 .x-list { columns: 2 320px; padding-left: 18px; }
 .x-full { margin-top: 18px; }
 .x-offline strong { display: block; color: var(--heading); margin-bottom: 4px; }
+
+/* run a node: agent prompts */
+details.prompt { border: 1px solid var(--border); border-radius: 4px; padding: 12px 16px; margin: 10px 0; }
+details.prompt summary { font-size: 1.08rem; }
+.prompt-box { position: relative; }
+.prompt-box pre { white-space: pre-wrap; word-break: break-word; margin: 0; padding-top: 52px; font-size: 0.82rem; }
+.prompt-box .copy-btn { position: absolute; top: 8px; right: 8px; padding: 4px 14px; font-size: 0.9rem; }
+nav.main a.gh { display: inline-flex; align-items: center; gap: 6px; }
+@media (min-width: 1081px) { nav.main a.gh .gh-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+nav.main a.gh svg { flex: none; }

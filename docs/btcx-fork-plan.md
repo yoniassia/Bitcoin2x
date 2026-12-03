@@ -48,7 +48,7 @@ No Electrum, btcd, BDK or mempool.space fork with P2MR support exists yet.
 
 | Component | Where it lives | Hosting |
 |---|---|---|
-| Website bitcoin2x.org | `website/` | Vercel project `bitcoin2x-website` (live at https://bitcoin2x-website.vercel.app); Cloudflare Workers config included for the long term |
+| Website bitcoin2x.org | `website/` | Vercel project `bitcoin2x-website` (live at https://bitcoin2x.org); Cloudflare Workers config included for the long term |
 | Node and wallet | `core/` | Binaries via GitHub releases (none yet) |
 | Seed nodes | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` | Two small VPSs (2 vCPU, 4 GB RAM, 50 GB disk) running `bitcoind -btcxtest` plus a DNS seeder |
 | Explorer and faucet | `explorer/` | Same VPS as a full node with `-txindex`, behind Caddy or nginx; cannot run on Vercel or Cloudflare static hosting |

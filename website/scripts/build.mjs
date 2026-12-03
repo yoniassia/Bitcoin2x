@@ -1,6 +1,7 @@
 // Zero-dependency static site build: src/pages/*.html + layout -> dist/
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync, rmSync } from "node:fs";
 import { join, basename } from "node:path";
+import { CLOUDS, INSTALL_CMD, SEEDS, promptText } from "../src/data/run-a-node.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const SRC = join(root, "src/pages");
@@ -13,13 +14,22 @@ const NAV = [
   ["how-it-works", "How it works"],
   ["bip-360", "BIP 360"],
   ["getting-started", "Get started"],
+  ["run-a-node", "Run a node"],
   ["download", "Download"],
   ["developers", "Developers"],
-  ["testnet", "Testnet"],
   ["explorer", "Explorer"],
-  ["community", "Community"],
   ["faq", "FAQ"],
 ];
+
+const GITHUB = "https://github.com/yoniassia/Bitcoin2x";
+const GH_ICON = `<svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>`;
+
+const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const promptsHtml = () => CLOUDS.map((c, i) => `<details class="prompt"${i === 0 ? " open" : ""} id="agent-${c.id}">
+  <summary>${esc(c.name)} <span class="x-small">· ${esc(c.cli)}</span></summary>
+  <p>${esc(c.note)}</p>
+  <div class="prompt-box"><button class="btn primary copy-btn" type="button" data-target="prompt-${c.id}">Copy prompt</button><pre><code id="prompt-${c.id}">${esc(promptText(c))}</code></pre></div>
+</details>`).join("\n");
 
 const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1.5 29 9v14l-13 7.5L3 23V9z" fill="#f7931a"/><g stroke="#13161f" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M9.5 11 16 7.5l6.5 3.5v10L16 24.5 9.5 21z"/><path d="M9.5 11 16 14.5l6.5-3.5M16 14.5v10"/></g></svg>`;
 
@@ -51,7 +61,7 @@ function layout({ slug, title, description, body }) {
 <header class="site"><div class="wrap">
   <a class="brand" href="/">${LOGO}<span>Bitcoin<b>2x</b></span><small>BTCX</small></a>
   <button class="menu-btn" aria-expanded="false" aria-controls="nav">Menu</button>
-  <nav class="main" id="nav">${nav}</nav>
+  <nav class="main" id="nav">${nav}<a class="gh" href="${GITHUB}" aria-label="Source code on GitHub">${GH_ICON}<span class="gh-label">GitHub</span></a></nav>
 </div></header>
 <main>
 ${body}
@@ -59,11 +69,11 @@ ${body}
 <footer class="site"><div class="wrap">
   <div class="cols">
     <div><h4>Bitcoin2x</h4><a href="/how-it-works/">How it works</a><a href="/bip-360/">BIP 360 explained</a><a href="/faq/">FAQ</a></div>
-    <div><h4>Use it</h4><a href="/getting-started/">Get started</a><a href="/download/">Download</a><a href="/testnet/">Testnet and faucet</a><a href="/explorer/">Block explorer</a></div>
-    <div><h4>Build</h4><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 spec</a></div>
-    <div><h4>Community</h4><a href="/community/">Get involved</a><a href="/community/#security">Report a vulnerability</a></div>
+    <div><h4>Use it</h4><a href="/getting-started/">Get started</a><a href="/run-a-node/">Run a node</a><a href="/download/">Download</a><a href="/testnet/">Testnet and faucet</a><a href="/explorer/">Block explorer</a></div>
+    <div><h4>Build</h4><a href="${GITHUB}">GitHub repository</a><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 spec</a></div>
+    <div><h4>Community</h4><a href="/community/">Get involved</a><a href="${GITHUB}">GitHub</a><a href="/community/#security">Report a vulnerability</a></div>
   </div>
-  <p class="fine">Bitcoin2x (BTCX) is an independent, experimental open-source project. It is not Bitcoin, and it is not affiliated with bitcoin.org, Bitcoin Core, BTQ Technologies or the BIP 360 authors. Testnet only; nothing on this site is financial advice. Visual design adapted from <a href="https://github.com/bitcoin-dot-org/Bitcoin.org">bitcoin.org</a> under the MIT License. Content CC BY 4.0, code MIT. <a href="https://github.com/yoniassia/Bitcoin2x">Source on GitHub</a>.</p>
+  <p class="fine">Bitcoin2x (BTCX) is an independent, experimental open-source project. It is not Bitcoin, and it is not affiliated with bitcoin.org, Bitcoin Core, BTQ Technologies or the BIP 360 authors. Testnet only; nothing on this site is financial advice. Visual design adapted from <a href="https://github.com/bitcoin-dot-org/Bitcoin.org">bitcoin.org</a> under the MIT License. Content CC BY 4.0, code MIT. <a href="${GITHUB}">Source on GitHub</a>.</p>
 </div></footer>
 <script>
 (function(){
@@ -73,6 +83,71 @@ ${body}
 </script>
 </body>
 </html>
+`;
+}
+
+function runANodeMd() {
+  return `# Run a BTCX testnet node
+
+BTCX (Bitcoin2x) is an experimental post-quantum fork of Bitcoin Core: BIP 360 Pay-to-Merkle-Root (P2MR)
+outputs with ML-DSA and SLH-DSA signatures, on a public testnet called \`btcxtest\`. It is not Bitcoin and
+its coins have no value. Website: ${SITE}/ · Source: ${GITHUB}
+
+This file is written for AI agents and people. To set up a node on a cloud account, follow the prompt
+for that cloud below. Ask the user before creating anything that costs money.
+
+## Facts
+
+- OS: Ubuntu 22.04 or 24.04, x86-64 or ARM64.
+- Size: 1 vCPU / 1 GB / 20 GB disk minimum with \`BTCX_PRUNE=2000\`; 2+ vCPU / 4 GB / 60 GB for the full chain (about 35 GB).
+- Firewall: allow inbound TCP 19777 (P2P) from anywhere. Never expose RPC (19776).
+- Install (builds from source, 20 to 60 minutes the first time; run again to update):
+
+      ${INSTALL_CMD}
+
+  Options before \`bash\`: \`BTCX_PRUNE=<MB>\` (550 or more), \`BTCX_TXINDEX=1\`, \`BTCX_OPEN_PORT=0\`, \`BTCX_REF=<branch or tag>\`.
+- Service: \`bitcoind@btcxtest\` (systemd). Config: /etc/bitcoin/bitcoin.conf (own settings below the \`# --- local settings ---\` line). Data: /var/lib/bitcoin. CLI wrapper: \`btcx-cli\`.
+- Seed nodes: ${SEEDS.map(([h, ip]) => `${h} (${ip})`).join(", ")}, port 19777.
+- Verify: \`btcx-cli getblockchaininfo\` shows \`"chain": "btcxtest"\` and \`blocks\` reaching the tip from ${EXPLORER_API.split(" (")[0]} (field \`chain.height\`; fallback https://5-222-62-161.sslip.io/api); \`btcx-cli getconnectioncount\` is 2 or more; \`nc -vz <public IP> 19777\` connects from outside.
+- Oracle Cloud: its Ubuntu images block ports with iptables; the install script inserts an ACCEPT rule for 19777 before the REJECT rule. Also add an ingress rule in the subnet's security list.
+- Serverless platforms (Vercel, Cloudflare Workers/Containers) cannot run a node: it needs an always-on process, a persistent 35 GB disk and inbound TCP.
+
+## Prompts by cloud
+
+${CLOUDS.map((c) => `### ${c.name}\n\nTool: ${c.cli}. ${c.note}\n\n\`\`\`text\n${promptText(c)}\n\`\`\``).join("\n\n")}
+
+## Remove
+
+    sudo systemctl disable --now bitcoind@btcxtest
+    sudo rm -rf /var/lib/bitcoin /opt/btcx /etc/bitcoin /etc/systemd/system/bitcoind@.service /usr/local/bin/btcx-cli
+    sudo userdel bitcoin
+`;
+}
+
+function llmsTxt() {
+  return `# Bitcoin2x (BTCX)
+
+> Bitcoin2x (BTCX) is an independent, experimental post-quantum testnet forked from Bitcoin Core. It runs
+> BIP 360 Pay-to-Merkle-Root (P2MR) outputs with NIST post-quantum signatures (ML-DSA-87, ML-DSA-44,
+> SLH-DSA-SHA2-128s) so wallets, miners and exchanges can test before Bitcoin decides on activation.
+> It is not Bitcoin and not bitcoin.org. Testnet coins have no value.
+
+## Run a node
+- [Run a node (agent-readable)](${SITE}/run-a-node.md): one-command install, cloud-by-cloud prompts for AI agents (Oracle, Hetzner, DigitalOcean, Vultr, AWS, Google Cloud, Azure, Linode), verification
+- [Run a node (web page)](${SITE}/run-a-node/)
+
+## Network
+- Chain \`btcxtest\`, P2P port 19777, RPC 19776 (local only), address prefix \`tbtcx\` (P2MR addresses \`tbtcx1z…\`)
+- [Network parameters](${SITE}/developers/#network)
+- [Block explorer](${SITE}/explorer/), JSON API at ${EXPLORER_API.split(" (")[0]} (CORS enabled)
+- [Faucet](${SITE}/testnet/#faucet)
+
+## Docs
+- [How it works](${SITE}/how-it-works/)
+- [BIP 360 explained](${SITE}/bip-360/)
+- [Developers](${SITE}/developers/)
+- [Source code on GitHub](${GITHUB})
+- [BIP 360 specification](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)
 `;
 }
 
@@ -87,7 +162,10 @@ for (const f of readdirSync(SRC).filter((f) => f.endsWith(".html"))) {
   if (!m) throw new Error(`${f}: missing front-matter comment`);
   const meta = JSON.parse(m[1]);
   const slug = basename(f, ".html");
-  const body = raw.slice(m[0].length).replaceAll("{{EXPLORER_API}}", EXPLORER_API).replace(/<section class="page-head[^"]*">[\s\S]*?<\/section>/, (h) => `<div class="page-head-band">${h}</div>`);
+  const body = raw.slice(m[0].length).replaceAll("{{EXPLORER_API}}", EXPLORER_API)
+    .replaceAll("{{RUN_A_NODE_PROMPTS}}", promptsHtml())
+    .replaceAll("{{INSTALL_CMD}}", esc(INSTALL_CMD))
+    .replaceAll("{{SEEDS}}", SEEDS.map(([h, ip]) => `<code>${h}</code> (${ip})`).join(" and ")).replace(/<section class="page-head[^"]*">[\s\S]*?<\/section>/, (h) => `<div class="page-head-band">${h}</div>`);
   const html = layout({ slug, ...meta, body });
   if (slug === "404") { writeFileSync(join(DIST, "404.html"), html); continue; }
   const outDir = slug === "index" ? DIST : join(DIST, slug);
@@ -97,5 +175,7 @@ for (const f of readdirSync(SRC).filter((f) => f.endsWith(".html"))) {
 }
 writeFileSync(join(DIST, "sitemap.xml"),
   `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((u) => `  <url><loc>${u}</loc></url>`).join("\n")}\n</urlset>\n`);
+writeFileSync(join(DIST, "run-a-node.md"), runANodeMd());
+writeFileSync(join(DIST, "llms.txt"), llmsTxt());
 writeFileSync(join(DIST, "robots.txt"), `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`);
 console.log(`Built ${urls.length} pages into dist/`);

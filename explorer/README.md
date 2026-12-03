@@ -163,8 +163,7 @@ then does the faucet call `sendtoaddress` on the faucet wallet.
 ## Deploy on a VPS (systemd and a TLS proxy)
 
 **Hosting note:** the explorer needs a long-running process next to a full node, with a
-private RPC connection to it. Static or serverless hosting such as Vercel or Cloudflare
-Pages cannot run it. Put it on a VPS (or any machine) that also runs the BTCX node. The marketing
+private RPC connection to it. Static or serverless hosting cannot run it. Put it on a VPS (or any machine) that also runs the BTCX node. The marketing
 website can stay on static hosting and link to the explorer on its own subdomain. The
 examples below use `explorer.example.org`; use your own hostname.
 
