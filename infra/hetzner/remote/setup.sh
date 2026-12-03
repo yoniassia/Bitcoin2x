@@ -98,21 +98,23 @@ if has explorer; then
   id btcx-explorer >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin -G bitcoin btcx-explorer
   install -d -o btcx-explorer -g btcx-explorer -m 750 /var/lib/btcx-explorer
   rsync -a --delete "$SRC/explorer/" /opt/btcx/explorer/
-  if [[ ! -e /etc/btcx/explorer.env ]]; then
+  # Rewritten on every deploy; only the faucet secret is kept.
+  secret=$(sed -n 's/^BTCX_FAUCET_SECRET=//p' /etc/btcx/explorer.env 2>/dev/null || true)
+  [[ -n $secret ]] || secret=$(openssl rand -hex 32)
+  (
     umask 077
     cat > /etc/btcx/explorer.env <<ENV
 BTCX_RPC_URL=http://127.0.0.1:19776
 BTCX_RPC_COOKIE=$DATA/btcxtest/.cookie
 BTCX_FAUCET_WALLET=faucet
 BTCX_FAUCET_LOG=/var/lib/btcx-explorer/faucet-claims.jsonl
-BTCX_FAUCET_SECRET=$(openssl rand -hex 32)
+BTCX_FAUCET_SECRET=$secret
 BTCX_TRUST_PROXY=1
 HOST=127.0.0.1
 PORT=3000
 ENV
-    chown root:btcx-explorer /etc/btcx/explorer.env; chmod 640 /etc/btcx/explorer.env
-    umask 022
-  fi
+  )
+  chown root:btcx-explorer /etc/btcx/explorer.env; chmod 640 /etc/btcx/explorer.env
   # Faucet wallet, loaded at every start once created.
   for _ in $(seq 60); do btcx-cli getblockchaininfo >/dev/null 2>&1 && break; sleep 2; done
   if ! btcx-cli getblockchaininfo >/dev/null 2>&1; then
