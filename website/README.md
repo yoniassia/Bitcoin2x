@@ -6,7 +6,7 @@ for Bitcoin. BTCX is a public testnet running
 outputs with NIST post-quantum signatures (ML-DSA-87, ML-DSA-44, SLH-DSA-SHA2-128s), so wallets, miners,
 exchanges and custodians can integrate and test before the Bitcoin community agrees on activation.
 
-- Live: https://bitcoin2x.org (once DNS is pointed, see below) and https://bitcoin2x-website.vercel.app
+- Live: https://bitcoin2x-website.vercel.app (production, deployed from `master`). https://bitcoin2x.org serves the same deployment as soon as the GoDaddy DNS records below are in place; as of 2026-12-03 they still point to the old host.
 - Source: this folder of [yoniassia/Bitcoin2x](https://github.com/yoniassia/Bitcoin2x). The node lives in `core/`, plans in `docs/`.
 
 ## Pages
@@ -77,8 +77,10 @@ downloads), it deliberately keeps:
 
 - Project `bitcoin2x-website` in the "yoniassia-gmailcom's projects" team, connected to this repo with
   **Root Directory `website`**, build `npm run build`, output `dist`, Node 22.
-- Pushes to the production branch deploy to production; other branches and PRs get preview URLs
-  (previews require Vercel login; production is public).
+- **Production branch: `master`.** Every merge to `master` that touches `website/` deploys to production
+  automatically. Other branches and PRs get preview URLs (previews require Vercel login; production is public).
+- "Skip deployments when there are no changes to the root directory" is on, so pushes that only touch
+  `core/` or `docs/` don't redeploy the site.
 - Domains on the project: `bitcoin2x.org` (production) and `www.bitcoin2x.org` (308 redirect to the apex).
 
 ### DNS at GoDaddy (bitcoin2x.org)
@@ -100,6 +102,16 @@ records resolve (usually within an hour). Check status in Vercel → Project →
 Unlimited free bandwidth, commercial use on the free plan and built-in DDoS protection. To switch:
 `npm run build && npx wrangler deploy` (uses `wrangler.jsonc`, Workers static assets), then point DNS at
 Cloudflare instead of the Vercel records above.
+
+## Workflow
+
+1. Branch from `master`, edit `src/pages/*.html` (or `scripts/build.mjs` for the shared layout).
+2. `npm run build && npm test`, and run `test/smoke.cjs` against a local preview.
+3. Open a PR. Vercel posts a preview link on it and Gitleaks scans for secrets.
+4. Merge, and production updates within a minute.
+
+When the node changes a value in the table above (names, ports, prefix, fork height), update
+`developers.html`, `getting-started.html`, `download.html` and `faq.html`, plus this README.
 
 ## Content sources
 
