@@ -167,7 +167,7 @@ jobs:
             remote "$ip" /opt/btcx/src/remote/status.sh || echo "$name ($ip): status failed"
             if [[ ,$roles, == *,explorer,* ]]; then
               for url in "https://${ip//./-}.sslip.io/api" https://explorer.bitcoin2x.org/api; do
-                echo "public $url: $(curl -fsS -m 20 -D - -o /tmp/api.json "$url" 2>&1 | grep -i -E '^HTTP|access-control' | tr -d '\r' | tr '\n' ' ')"
+                echo "public $url: $(curl -sS -m 20 -D - -o /tmp/api.json "$url" 2>&1 | grep -i -E '^HTTP|access-control|curl:' | tr -d '\r' | tr '\n' ' ' || true)"
                 head -c 300 /tmp/api.json 2>/dev/null; echo; rm -f /tmp/api.json
               done
             fi
