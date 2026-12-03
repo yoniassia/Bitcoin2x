@@ -173,6 +173,13 @@ jobs:
             fi
           done < "$RUNNER_TEMP/inventory"
 
+      - name: Explorer API samples
+        if: env.TASK == 'status'
+        run: |
+          ip=$(awk '$2 ~ /(^|,)explorer(,|$)/ {print $3}' "$RUNNER_TEMP/inventory")
+          source infra/hetzner/samples.env
+          infra/hetzner/explorer-samples.sh "https://${ip//./-}.sslip.io" "$RUNNER_TEMP/explorer-samples" "$SPEND" "$FUND" "$ADDR"
+
       - name: Client test on the live network (faucet, P2MR address, post-quantum spend)
         if: env.TASK == 'verify'
         timeout-minutes: 100
