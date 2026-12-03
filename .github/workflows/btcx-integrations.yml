@@ -85,13 +85,23 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      # Maven Central rate-limits shared runner IPs (HTTP 429); keep drongo's dependencies cached.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-drongo-${{ runner.os }}-${{ hashFiles('integrations/sparrow/drongo/upstream.env', 'integrations/sparrow/drongo/patches/**') }}
+          restore-keys: gradle-drongo-${{ runner.os }}-
       - name: Apply
         run: |
           integrations/tools/apply.sh integrations/sparrow/drongo "$WORK"
           integrations/tools/apply.sh integrations/sparrow "$WORK"
       - name: drongo tests (all)
         working-directory: work/drongo
-        run: ./gradlew test
+        run: |
+          ./gradlew -q testClasses || { sleep 60; ./gradlew -q testClasses; }   # one retry of the download step for a Maven Central 429
+          ./gradlew test
 
   ckpool:
     name: ckpool patch
@@ -150,6 +160,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+      # Maven Central rate-limits shared runner IPs (HTTP 429); keep drongo's dependencies cached.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-drongo-${{ runner.os }}-${{ hashFiles('integrations/sparrow/drongo/upstream.env', 'integrations/sparrow/drongo/patches/**') }}
+          restore-keys: gradle-drongo-${{ runner.os }}-
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: integrations/bdk/btcx-p2mr
