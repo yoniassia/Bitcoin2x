@@ -31,7 +31,7 @@ Agreed with the node work in `core/` (see `docs/btcx-node.md`). Update the pages
 | | BTCX testnet |
 |---|---|
 | Chain | `-btcxtest` / `btcxtest`, data dir `~/.bitcoin/btcxtest`, forked from Bitcoin testnet4 |
-| Fork height | Provisionally 171,359 (first BTCX block 171,360), final value on launch day |
+| Fork height | 163,295 (first BTCX block 163,296), fixed at launch |
 | Network magic | `f3 b7 58 d2` |
 | Address prefix | `tbtcx` (P2MR addresses `tbtcx1z…`); regtest keeps `bcrt` |
 | Ports | P2P 19777, RPC 19778 |

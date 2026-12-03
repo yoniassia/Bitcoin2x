@@ -65,7 +65,7 @@ real integration data.
 |---|---|
 | BIP 360 P2MR consensus (v0.12.1) | Implemented in `core/`, tested against the BIP 360 test vectors |
 | Post-quantum leaf (0xc2, `OP_CHECKSIGPQ`) | Implemented; ML-DSA-44, ML-DSA-87, SLH-DSA-SHA2-128s pass the NIST ACVP vectors |
-| btcxtest chain parameters | Implemented; fork height provisional (171,359) |
+| btcxtest chain parameters | Implemented; fork height 163,295 (fixed at launch) |
 | RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction` | Implemented |
 | Wallet holding post-quantum keys | Not yet; keys are passed to `signp2mrtransaction` |
 | Block explorer and faucet | Implemented, tested against a mock node |
@@ -94,9 +94,9 @@ The files at the root from the earlier Node/Express "hello world" (`web.js`, `Pr
 
 ```
                     Bitcoin testnet4                                   BTCX (btcxtest)
-  genesis ── ... ── block 171,359 ──┬── 171,360 ── ... (testnet4 continues, unchanged)
+  genesis ── ... ── block 163,295 ──┬── 163,296 ── ... (testnet4 continues, unchanged)
                                     │
-                                    └── 171,360 ── 171,361 ── ...   P2MR + post-quantum leaf active
+                                    └── 163,296 ── 163,297 ── ...   P2MR + post-quantum leaf active
                                         (difficulty reset,            magic f3b758d2, port 19777
                                          new network magic)           addresses tbtcx1z...
 ```
@@ -198,8 +198,8 @@ Full description: [`docs/btcxtest.md`](docs/btcxtest.md).
 | | btcxtest |
 |---|---|
 | Flag | `-btcxtest` (or `-chain=btcxtest`) |
-| History | Bitcoin testnet4 up to height 171,359 (provisional, final value on launch day) |
-| First BTCX block | 171,360, mined at the new minimum difficulty |
+| History | Bitcoin testnet4 up to height 163,295 (fixed at launch, 2026-12-03) |
+| First BTCX block | 163,296, mined at the new minimum difficulty |
 | Proof-of-work limit after the fork | `0x1e00ffff`, 256 times easier than testnet4, so CPUs can mine |
 | Network magic | `f3 b7 58 d2` |
 | Ports | P2P 19777, RPC 19778 |

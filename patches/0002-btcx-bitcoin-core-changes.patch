@@ -14,7 +14,7 @@ Every changed file is described in patches/README.md.
  src/consensus/params.h                   |  24 +-
  src/deploymentinfo.cpp                   |   4 +
  src/kernel/CMakeLists.txt                |   5 +
- src/kernel/chainparams.cpp               |  64 +++
+ src/kernel/chainparams.cpp               |  65 +++
  src/kernel/chainparams.h                 |   2 +
  src/policy/policy.cpp                    |  25 +
  src/policy/policy.h                      |   3 +-
@@ -58,7 +58,7 @@ Every changed file is described in patches/README.md.
  test/functional/test_runner.py           |   1 +
  test/lint/lint_ignore_dirs.py            |   3 +
  test/lint/test_runner/src/util.rs        |   2 +
- 53 files changed, 2295 insertions(+), 26 deletions(-)
+ 53 files changed, 2296 insertions(+), 26 deletions(-)
 
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 15b60ef9aea7d8484f5a15e252ceae4a03e3b68d..49678eb2805869b2d0c1ea5e5c1b4c29934cb08d 100644
@@ -280,7 +280,7 @@ index d2a467f6955e9b09d957cd372ad3f4756405b600..c27165a279243b77807628d8a28d1c4f
  
  # Compiler warnings that apply only to the kernel and its dependencies.
 diff --git a/src/kernel/chainparams.cpp b/src/kernel/chainparams.cpp
-index a0718333709efc09de22c99d299cf90195195d71..409b33454ef2cf37026c731f2fc1dcfcfae40e52 100644
+index a0718333709efc09de22c99d299cf90195195d71..993d064421fea6b91e61f5b9b69886bea6ea5752 100644
 --- a/src/kernel/chainparams.cpp
 +++ b/src/kernel/chainparams.cpp
 @@ -92,6 +92,9 @@ void CChainParams::ApplyDeploymentOptions(const DeploymentOptions& opts)
@@ -293,7 +293,7 @@ index a0718333709efc09de22c99d299cf90195195d71..409b33454ef2cf37026c731f2fc1dcfc
          }
      }
  
-@@ -455,6 +458,58 @@ public:
+@@ -455,6 +458,59 @@ public:
      }
  };
  
@@ -309,8 +309,9 @@ index a0718333709efc09de22c99d299cf90195195d71..409b33454ef2cf37026c731f2fc1dcfc
 +class CBTCXTestParams : public CTestNet4Params {
 +public:
 +    //! Last block shared with testnet4. The block after it must start a difficulty period
-+    //! (multiple of 2016). Provisional until launch day; see docs/btcxtest.md.
-+    static constexpr int BTCX_TESTNET_FORK_HEIGHT{2016 * 85 - 1}; // 171359
++    //! (multiple of 2016). Fixed at launch on 2026-12-03 to the last such height below the testnet4
++    //! tip (164,641); see docs/btcxtest.md.
++    static constexpr int BTCX_TESTNET_FORK_HEIGHT{2016 * 81 - 1}; // 163295
 +
 +    explicit CBTCXTestParams(const TestNetOptions& opts) : CTestNet4Params(opts)
 +    {
@@ -352,7 +353,7 @@ index a0718333709efc09de22c99d299cf90195195d71..409b33454ef2cf37026c731f2fc1dcfc
  /**
   * Signet: test network with an additional consensus parameter (see BIP325).
   */
-@@ -599,6 +654,7 @@ public:
+@@ -599,6 +655,7 @@ public:
          consensus.BIP66Height = 1;  // Always active unless overridden
          consensus.CSVHeight = 1;    // Always active unless overridden
          consensus.SegwitHeight = 0; // Always active unless overridden
@@ -360,7 +361,7 @@ index a0718333709efc09de22c99d299cf90195195d71..409b33454ef2cf37026c731f2fc1dcfc
          consensus.MinBIP9WarningHeight = 0;
          consensus.powLimit = uint256{"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
          consensus.nPowTargetTimespan = 24 * 60 * 60; // one day
-@@ -710,6 +766,11 @@ std::unique_ptr<const CChainParams> CChainParams::TestNet4(const TestNetOptions&
+@@ -710,6 +767,11 @@ std::unique_ptr<const CChainParams> CChainParams::TestNet4(const TestNetOptions&
      return std::make_unique<const CTestNet4Params>(options);
  }
  
@@ -372,7 +373,7 @@ index a0718333709efc09de22c99d299cf90195195d71..409b33454ef2cf37026c731f2fc1dcfc
  std::vector<int> CChainParams::GetAvailableSnapshotHeights() const
  {
      std::vector<int> heights;
-@@ -726,6 +787,7 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
+@@ -726,6 +788,7 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
      const auto mainnet_msg = CChainParams::Main()->MessageStart();
      const auto testnet_msg = CChainParams::TestNet()->MessageStart();
      const auto testnet4_msg = CChainParams::TestNet4()->MessageStart();
@@ -380,7 +381,7 @@ index a0718333709efc09de22c99d299cf90195195d71..409b33454ef2cf37026c731f2fc1dcfc
      const auto regtest_msg = CChainParams::RegTest()->MessageStart();
      const auto signet_msg = CChainParams::SigNet()->MessageStart();
  
-@@ -735,6 +797,8 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
+@@ -735,6 +798,8 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
          return ChainType::TESTNET;
      } else if (std::ranges::equal(message, testnet4_msg)) {
          return ChainType::TESTNET4;

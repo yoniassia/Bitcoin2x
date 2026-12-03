@@ -18,7 +18,7 @@ can integrate and test them before the Bitcoin community agrees on activation.
 | Framing | Stage one of a proposed soft fork, testnet only | Lets the ecosystem integrate before agreement; no new coin |
 | Code base | Bitcoin Core **v32.1** (latest release), imported unmodified, BTCX changes in separate commits | Reviewable against upstream; BTQ Core is on Core 26.0 (Dec 2023) |
 | Size of the change | Only what the soft fork, the btcxtest chain and the new RPCs need; docs and tools live outside `core/`; the full diff is in `patches/` and CI checks it stays current | Easy to review, rebase and propose upstream |
-| Network | Fork of Bitcoin **testnet4** at height 171,359 (provisional, `(H+1) % 2016 == 0`) | "A fork of the existing Bitcoin network, starting with testnet"; keeps all testnet4 coins |
+| Network | Fork of Bitcoin **testnet4** at height 163,295 (`(H+1) % 2016 == 0`, fixed at launch on 2026-12-03) | "A fork of the existing Bitcoin network, starting with testnet"; keeps all testnet4 coins |
 | Consensus | BIP 360 P2MR v0.12.1 as specified, buried deployment `p2mr` | Follows the draft exactly; never active on Bitcoin mainnet |
 | Post-quantum signatures | New P2MR leaf version 0xc2 = tapscript + `OP_CHECKSIGPQ` / `OP_CHECKSIGPQVERIFY`, algorithm by key size | BIP 360 leaves post-quantum signatures to a later soft fork; a new leaf version is the clean upgrade path |
 | Algorithms | ML-DSA-87 (default), ML-DSA-44, SLH-DSA-SHA2-128s | ML-DSA-87 is the CNSA 2.0 algorithm (NSA advisory of 2 Dec 2026); ML-DSA-44 is the smallest lattice option; SLH-DSA is a hash-only hedge |

@@ -29,7 +29,7 @@ import urllib.parse
 import urllib.request
 
 # Must match consensus.BTCXForkHeight in src/kernel/chainparams.cpp.
-DEFAULT_FORK_HEIGHT = 171359
+DEFAULT_FORK_HEIGHT = 163295
 
 
 class RPC:
