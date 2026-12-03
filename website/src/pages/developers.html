@@ -27,7 +27,7 @@
       <div class="row">
         <div><label for="ver">Leaf version</label><input id="ver" value="c0"></div>
         <div><label for="hrp">Address prefix (HRP)</label>
-          <select id="hrp"><option value="tbtx">tbtx (BTCX testnet)</option><option value="btxrt">btxrt (BTCX regtest)</option><option value="bc">bc (Bitcoin mainnet format)</option><option value="tb">tb (Bitcoin testnet / signet format)</option><option value="bcrt">bcrt (regtest)</option></select></div>
+          <select id="hrp"><option value="tbtcx">tbtcx (BTCX testnet)</option><option value="bc">bc (Bitcoin mainnet format)</option><option value="tb">tb (Bitcoin testnet / signet format)</option><option value="bcrt">bcrt (regtest, also used by BTCX regtest)</option></select></div>
       </div>
       <button class="btn primary" type="submit">Build P2MR output</button>
     </form>
@@ -71,20 +71,24 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
     <tr><td>Proof of work</td><td>SHA-256d</td></tr>
     <tr><td>P2MR witness version</td><td>2</td></tr>
     <tr><td>Chain</td><td>"BTCX testnet", forked from Bitcoin testnet4 at a fork height set on launch day</td></tr>
-    <tr><td>Address prefix (HRP)</td><td><code>tbtx</code>, so P2MR addresses start with <code>tbtx1z</code>. Regtest: <code>btxrt</code></td></tr>
+    <tr><td>Address prefix (HRP)</td><td><code>tbtcx</code>, so P2MR addresses start with <code>tbtcx1z</code>. Regtest keeps Bitcoin's <code>bcrt</code> so the upstream test suite runs unchanged</td></tr>
     <tr><td>P2P port</td><td>19777</td></tr>
     <tr><td>RPC port</td><td>19778</td></tr>
-    <tr><td>Binaries</td><td><code>btxd</code>, <code>btx-cli</code>, <code>btx-wallet</code>, <code>btx-tx</code>, <code>btx-qt</code></td></tr>
-    <tr><td>Network magic, fork height</td><td>Announced on launch day</td></tr>
+    <tr><td>Binaries</td><td><code>btcxd</code>, <code>btcx-cli</code>, <code>btcx-wallet</code>, <code>btcx-tx</code>, <code>btcx-util</code>, <code>btcx-qt</code></td></tr>
+    <tr><td>Chain flag / name</td><td><code>-btcxtest</code> / <code>btcxtest</code> (data dir <code>~/.btcx/btcxtest</code>)</td></tr>
+    <tr><td>Network magic</td><td><code>f3 b7 58 d2</code></td></tr>
+    <tr><td>Fork height</td><td>Provisionally 171,359: testnet4 blocks up to there are shared and the first BTCX block is 171,360. Final value set on launch day</td></tr>
+    <tr><td>Minimum difficulty</td><td>256× easier than testnet4 after the fork, so CPU mining works</td></tr>
+    <tr><td>P2MR scriptPubKey type</td><td><code>witness_v2_p2mr</code></td></tr>
     <tr><td>Mainnet</td><td>Not launched</td></tr>
   </table>
 
   <h2 id="rpc">RPC</h2>
-  <p>The JSON-RPC interface is Bitcoin Core's. Additions for P2MR (provisional):</p>
-  <pre><code>getnewaddress "" p2mr              # new P2MR address with an ML-DSA leaf
-getaddressinfo &lt;addr&gt;             # shows the script tree and leaf versions
-decodescript 5220&lt;root&gt;          # recognises witness_v2_p2mr
-createrawtransaction / signrawtransactionwithwallet  # sign P2MR inputs</code></pre>
+  <p>The JSON-RPC interface is Bitcoin Core's, with these additions for P2MR. Run <code>btcx-cli help &lt;command&gt;</code> for arguments.</p>
+  <pre><code>pqkeygen                          # generate a post-quantum key pair (ML-DSA / SLH-DSA)
+createp2mraddress                 # build a P2MR address from one or more leaf keys
+signp2mrtransaction               # sign P2MR inputs of a raw transaction
+decodescript 5220&lt;root&gt;          # scriptPubKey type "witness_v2_p2mr"</code></pre>
 
   <h2 id="libs">Libraries and references</h2>
   <ul>

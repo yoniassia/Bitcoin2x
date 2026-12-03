@@ -12,9 +12,10 @@ Testnet only (a fork of Bitcoin testnet4; mainnet is not launched). Test coins h
 
 | | BTCX testnet |
 |---|---|
-| Address prefix | `tbtx` (P2MR: `tbtx1z…`), regtest `btxrt` |
+| Address prefix | `tbtcx` (P2MR: `tbtcx1z…`), regtest `bcrt` (unchanged from Bitcoin) |
+| Chain | `-btcxtest`, magic `f3 b7 58 d2`, provisional fork at testnet4 height 171,359 |
 | Ports | P2P 19777, RPC 19778 |
-| Binaries | `btxd`, `btx-cli`, `btx-wallet`, `btx-tx`, `btx-qt` |
+| Binaries | `btcxd`, `btcx-cli`, `btcx-wallet`, `btcx-tx`, `btcx-util`, `btcx-qt` |
 | PQ signatures | ML-DSA-87 (default), ML-DSA-44, SLH-DSA-SHA2-128s |
 | Releases | [GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases) (none yet) |
 
