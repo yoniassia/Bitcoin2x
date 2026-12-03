@@ -1098,7 +1098,8 @@ BOOST_FIXTURE_TEST_CASE(util_ChainMerge, ChainMergeTestingSetup)
     // Results file is formatted like:
     //
     //   <input> || <output>
-    BOOST_CHECK_EQUAL(out_sha_hex, "c0e33aab0c74e040ddcee9edad59e8148d8e1cacb3cccd9ea1a1f485cb6bad21");
+    // BTCX: the only change from upstream (c0e33aab...) is "-btcxtest" in the "Invalid combination" error.
+    BOOST_CHECK_EQUAL(out_sha_hex, "2cd1691e968936c67573b10fcdb18bd65c53a087cb261866867f2e65ee3be852");
 }
 
 BOOST_AUTO_TEST_CASE(util_ReadWriteSettings)
