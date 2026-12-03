@@ -165,6 +165,12 @@ jobs:
           while read -r name roles ip; do
             [[ -n $ip && $ip != null ]] || continue
             remote "$ip" /opt/btcx/src/remote/status.sh || echo "$name ($ip): status failed"
+            if [[ ,$roles, == *,explorer,* ]]; then
+              for url in "https://${ip//./-}.sslip.io/api" https://explorer.bitcoin2x.org/api; do
+                echo "public $url: $(curl -fsS -m 20 -D - -o /tmp/api.json "$url" 2>&1 | grep -i -E '^HTTP|access-control' | tr -d '\r' | tr '\n' ' ')"
+                head -c 300 /tmp/api.json 2>/dev/null; echo; rm -f /tmp/api.json
+              done
+            fi
           done < "$RUNNER_TEMP/inventory"
 
       - name: P2MR spend on the live network
