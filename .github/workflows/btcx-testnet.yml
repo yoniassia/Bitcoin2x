@@ -178,4 +178,12 @@ jobs:
         timeout-minutes: 100
         run: |
           ip=$(awk '$2 ~ /(^|,)explorer(,|$)/ {print $3}' "$RUNNER_TEMP/inventory")
-          infra/hetzner/client-test.sh "https://${ip//./-}.sslip.io" "$ip"
+          SAMPLES_DIR="$RUNNER_TEMP/explorer-samples" infra/hetzner/client-test.sh "https://${ip//./-}.sslip.io" "$ip"
+
+      - uses: actions/upload-artifact@v4
+        if: env.TASK == 'verify' && always()
+        with:
+          name: explorer-samples
+          path: ${{ runner.temp }}/explorer-samples
+          if-no-files-found: ignore
+          retention-days: 7

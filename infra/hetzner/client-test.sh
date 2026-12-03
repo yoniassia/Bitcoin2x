@@ -81,3 +81,16 @@ pq=$(echo "$json" | jq '[.. | objects | .pqSpends? // empty] | max // 0')
 echo "   confirmed: $BASE/tx/$spend, quantum-safe inputs reported by the explorer: $pq"
 (( pq >= 1 )) || { echo "ERROR: explorer does not report a quantum-safe spend"; exit 1; }
 echo "CLIENT_TEST_OK fund=$fund spend=$spend address=$addr"
+
+# Sample API responses for the website's explorer page (uploaded as a workflow artifact).
+if [[ -n ${SAMPLES_DIR:-} ]]; then
+  mkdir -p "$SAMPLES_DIR"
+  curl -fsS -m 20 "$BASE/api" > "$SAMPLES_DIR/api.json"
+  tip=$(jq -r '[.. | objects | .height? // empty] | max' "$SAMPLES_DIR/api.json")
+  curl -fsS -m 20 "$BASE/api/block/$tip" > "$SAMPLES_DIR/block-tip.json" || true
+  curl -fsS -m 20 "$BASE/api/tx/$spend" > "$SAMPLES_DIR/tx-p2mr-spend.json"
+  curl -fsS -m 20 "$BASE/api/tx/$fund" > "$SAMPLES_DIR/tx-p2mr-fund.json"
+  curl -fsS -m 20 "$BASE/api/address/$addr" > "$SAMPLES_DIR/address-p2mr.json" || true
+  curl -sSI -m 20 -H 'Origin: https://bitcoin2x-website.vercel.app' "$BASE/api" > "$SAMPLES_DIR/api-cors-headers.txt"
+  ls -l "$SAMPLES_DIR"
+fi
