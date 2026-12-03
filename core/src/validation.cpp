@@ -1133,7 +1133,11 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
     const CTransaction& tx = *ws.m_ptx;
     TxValidationState& state = ws.m_state;
 
-    constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    // BTCX: before P2MR activates, witness v2 spends stay non-standard (DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM).
+    if (!DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_P2MR)) {
+        scriptVerifyFlags &= ~SCRIPT_VERIFY_P2MR;
+    }
 
     // Check input scripts and signatures.
     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -2282,6 +2286,11 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     // Enforce BIP147 NULLDUMMY (activated simultaneously with segwit)
     if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
         flags |= SCRIPT_VERIFY_NULLDUMMY;
+    }
+
+    // BTCX: enforce BIP 360 P2MR and post-quantum leaf scripts
+    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_P2MR)) {
+        flags |= SCRIPT_VERIFY_P2MR;
     }
 
     return flags;

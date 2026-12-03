@@ -438,6 +438,8 @@ private:
             return " signet";
         case ChainType::REGTEST:
             return " regtest";
+        case ChainType::BTCXTEST:
+            return " btcxtest";
         case ChainType::MAIN:
             return "";
         }

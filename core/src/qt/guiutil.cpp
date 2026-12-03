@@ -118,6 +118,9 @@ static std::string DummyAddress(const CChainParams &params)
     case ChainType::TESTNET4:
         addr = "tb1p35yvjel7srp783ztf8v6jdra7dhfzk5jaun8xz2qp6ws7z80n4tqa6qnlg";
         break;
+    case ChainType::BTCXTEST:
+        addr = "tbtcx1zuf9hc089yq6ycmnftv7fqfege90e2chkrqmv0g635vej5gpg2ulsr9f9er";
+        break;
     case ChainType::REGTEST:
         addr = "bcrt1p35yvjel7srp783ztf8v6jdra7dhfzk5jaun8xz2qp6ws7z80n4tqsr2427";
         break;

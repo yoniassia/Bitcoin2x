@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <optional>
 #include <vector>
 
 namespace Consensus {
@@ -32,8 +33,10 @@ enum BuriedDeployment : int16_t {
     // SCRIPT_VERIFY_WITNESS is enforced from genesis, but the check for downloading
     // missing witness data is not. BIP 147 also relies on hardcoded activation height.
     DEPLOYMENT_SEGWIT,
+    // BTCX: BIP 360 Pay-to-Merkle-Root plus post-quantum leaf scripts (SCRIPT_VERIFY_P2MR).
+    DEPLOYMENT_P2MR,
 };
-constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_SEGWIT; }
+constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_P2MR; }
 
 enum DeploymentPos : uint16_t {
     DEPLOYMENT_TESTDUMMY,
@@ -108,6 +111,23 @@ struct Params {
      * Note that segwit v0 script rules are enforced on all blocks except the
      * BIP 16 exception blocks. */
     int SegwitHeight;
+    /** BTCX: block height at which BIP 360 P2MR and post-quantum leaf scripts become active.
+     *  Never active on chains that are not BTCX chains. */
+    int P2MRHeight{std::numeric_limits<int>::max()};
+    /** BTCX: last block height shared with the parent chain (Bitcoin testnet4 for btcxtest).
+     *  std::numeric_limits<int>::max() means the chain is not a fork. When set, the first block
+     *  after the fork must start a difficulty adjustment period and starts at powLimit. */
+    int BTCXForkHeight{std::numeric_limits<int>::max()};
+    /** BTCX: proof-of-work limit of the parent chain, used up to and including BTCXForkHeight
+     *  (powLimit applies after it). Unset on chains that are not forks. */
+    std::optional<uint256> powLimitParent;
+    bool IsBTCXFork() const { return BTCXForkHeight != std::numeric_limits<int>::max(); }
+    /** Proof-of-work limit that applies to a block at the given height. */
+    const uint256& PowLimitAtHeight(int height) const
+    {
+        if (powLimitParent && height <= BTCXForkHeight) return *powLimitParent;
+        return powLimit;
+    }
     /** Don't warn about unknown BIP 9 activations below this height.
      * This prevents us from warning about the CSV, segwit and taproot activations. */
     int MinBIP9WarningHeight;
@@ -153,6 +173,8 @@ struct Params {
             return CSVHeight;
         case DEPLOYMENT_SEGWIT:
             return SegwitHeight;
+        case DEPLOYMENT_P2MR:
+            return P2MRHeight;
         } // no default case, so the compiler can warn about missing cases
         return std::numeric_limits<int>::max();
     }

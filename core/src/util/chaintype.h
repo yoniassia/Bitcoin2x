@@ -15,6 +15,7 @@ enum class ChainType {
     SIGNET,
     REGTEST,
     TESTNET4,
+    BTCXTEST, //!< BTCX testnet: Bitcoin testnet4 history up to the BTCX fork height, then BIP 360 P2MR and post-quantum signatures
 };
 
 std::string ChainTypeToString(ChainType chain);

@@ -92,6 +92,9 @@ void CChainParams::ApplyDeploymentOptions(const DeploymentOptions& opts)
         case Consensus::BuriedDeployment::DEPLOYMENT_CSV:
             consensus.CSVHeight = int{height};
             break;
+        case Consensus::BuriedDeployment::DEPLOYMENT_P2MR:
+            consensus.P2MRHeight = int{height};
+            break;
         }
     }
 
@@ -456,6 +459,58 @@ public:
 };
 
 /**
+ * BTCX testnet: Bitcoin testnet4 history up to and including BTCX_TESTNET_FORK_HEIGHT, then a
+ * separate chain with BIP 360 Pay-to-Merkle-Root and post-quantum signatures (P2MR leaf
+ * version 0xc2) active from the first block after the fork.
+ *
+ * BTCX nodes use their own network magic from genesis, so they never peer with testnet4 nodes.
+ * Seed nodes import the pre-fork blocks from a testnet4 node with contrib/btcx/import-parent-blocks.py.
+ * See doc/btcx/btcxtest.md.
+ */
+class CBTCXTestParams : public CTestNet4Params {
+public:
+    //! Last block shared with testnet4. The block after it must start a difficulty period
+    //! (multiple of 2016). Provisional until launch day; see doc/btcx/btcxtest.md.
+    static constexpr int BTCX_TESTNET_FORK_HEIGHT{2016 * 85 - 1}; // 171359
+
+    explicit CBTCXTestParams(const TestNetOptions& opts) : CTestNet4Params(opts)
+    {
+        m_chain_type = ChainType::BTCXTEST;
+
+        consensus.BTCXForkHeight = BTCX_TESTNET_FORK_HEIGHT;
+        static_assert((BTCX_TESTNET_FORK_HEIGHT + 1) % (14 * 24 * 6) == 0, "the first BTCX block must start a difficulty period");
+        consensus.P2MRHeight = BTCX_TESTNET_FORK_HEIGHT + 1;
+        // Pre-fork blocks keep testnet4's proof-of-work limit (difficulty 1). After the fork the limit
+        // is 256 times lower so that a handful of CPU miners can run the chain; the first BTCX block
+        // starts at that limit and normal retargeting (with BIP94) takes over from there.
+        consensus.powLimitParent = consensus.powLimit;
+        consensus.powLimit = uint256{"000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
+        assert(consensus.BTCXForkHeight + 1 >= 0 && (consensus.BTCXForkHeight + 1) % consensus.DifficultyAdjustmentInterval() == 0);
+
+        ApplyDeploymentOptions(opts.dep_opts);
+
+        // testnet4 values stay valid: they describe blocks below the fork height.
+        // nMinimumChainWork, defaultAssumeValid, m_assumeutxo_data and chainTxData are inherited.
+
+        // Network magic: four bytes that are rarely used upper ASCII and not valid UTF-8.
+        pchMessageStart[0] = 0xf3;
+        pchMessageStart[1] = 0xb7;
+        pchMessageStart[2] = 0x58;
+        pchMessageStart[3] = 0xd2;
+        nDefaultPort = 19777;
+
+        vFixedSeeds.clear();
+        vSeeds.clear();
+        vSeeds.emplace_back("seed.testnet.bitcoin2x.org.");
+        vSeeds.emplace_back("seed2.testnet.bitcoin2x.org.");
+
+        // Base58 prefixes stay the testnet ones; bech32 addresses use their own prefix,
+        // so P2MR addresses look like tbtcx1z...
+        bech32_hrp = "tbtcx";
+    }
+};
+
+/**
  * Signet: test network with an additional consensus parameter (see BIP325).
  */
 class SigNetParams : public CChainParams {
@@ -599,6 +654,7 @@ public:
         consensus.BIP66Height = 1;  // Always active unless overridden
         consensus.CSVHeight = 1;    // Always active unless overridden
         consensus.SegwitHeight = 0; // Always active unless overridden
+        consensus.P2MRHeight = 0; // BTCX: always active unless overridden with -testactivationheight=p2mr@<height>
         consensus.MinBIP9WarningHeight = 0;
         consensus.powLimit = uint256{"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
         consensus.nPowTargetTimespan = 24 * 60 * 60; // one day
@@ -710,6 +766,11 @@ std::unique_ptr<const CChainParams> CChainParams::TestNet4(const TestNetOptions&
     return std::make_unique<const CTestNet4Params>(options);
 }
 
+std::unique_ptr<const CChainParams> CChainParams::BTCXTest(const TestNetOptions& options)
+{
+    return std::make_unique<const CBTCXTestParams>(options);
+}
+
 std::vector<int> CChainParams::GetAvailableSnapshotHeights() const
 {
     std::vector<int> heights;
@@ -726,6 +787,7 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
     const auto mainnet_msg = CChainParams::Main()->MessageStart();
     const auto testnet_msg = CChainParams::TestNet()->MessageStart();
     const auto testnet4_msg = CChainParams::TestNet4()->MessageStart();
+    const auto btcxtest_msg = CChainParams::BTCXTest()->MessageStart();
     const auto regtest_msg = CChainParams::RegTest()->MessageStart();
     const auto signet_msg = CChainParams::SigNet()->MessageStart();
 
@@ -735,6 +797,8 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
         return ChainType::TESTNET;
     } else if (std::ranges::equal(message, testnet4_msg)) {
         return ChainType::TESTNET4;
+    } else if (std::ranges::equal(message, btcxtest_msg)) {
+        return ChainType::BTCXTEST;
     } else if (std::ranges::equal(message, regtest_msg)) {
         return ChainType::REGTEST;
     } else if (std::ranges::equal(message, signet_msg)) {

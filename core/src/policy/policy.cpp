@@ -347,6 +347,31 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
                 return false;
             }
         }
+
+        // BTCX: policy limits for BIP 360 P2MR spends (witness v2, 32-byte program, not P2SH-wrapped):
+        // - no annexes
+        // - leaf version 0xc0 (BIP 342): MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE as for Taproot
+        // - leaf version 0xc2 (post-quantum): stack items up to the consensus MAX_PQ_SCRIPT_ELEMENT_SIZE
+        if (witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE && !p2sh) {
+            std::span stack{tx.vin[i].scriptWitness.stack};
+            if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+                return false;
+            }
+            if (stack.size() < 2) return false; // invalid by consensus rules
+            const auto& control_block = SpanPopBack(stack);
+            SpanPopBack(stack); // Ignore script
+            if (control_block.empty()) return false;
+            const uint8_t leaf_version = control_block[0] & TAPROOT_LEAF_MASK;
+            if (leaf_version == TAPROOT_LEAF_TAPSCRIPT) {
+                for (const auto& item : stack) {
+                    if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;
+                }
+            } else if (leaf_version == P2MR_LEAF_PQ_TAPSCRIPT) {
+                for (const auto& item : stack) {
+                    if (item.size() > MAX_PQ_SCRIPT_ELEMENT_SIZE) return false;
+                }
+            }
+        }
     }
     return true;
 }
