@@ -22,7 +22,7 @@ monthly_price() { # type location -> net EUR per month, or empty
 
 existing=$(hcloud server list -l "$LABEL" -o json)
 echo "Existing BTCX servers:"
-echo "$existing" | jq -r '.[] | "  \(.name)  \(.server_type.name)  \(.datacenter.location.name)  \(.public_net.ipv4.ip)  \(.status)"'
+echo "$existing" | jq -r '.[] | "  \(.name)  \(.server_type.name)  \(.location.name // .datacenter.location.name)  \(.public_net.ipv4.ip)  \(.status)"'
 
 # Price check before anything is created.
 total=0
@@ -31,7 +31,7 @@ for entry in $SERVERS; do
   name=${entry%%:*}
   if echo "$existing" | jq -e --arg n "$name" '.[] | select(.name == $n)' >/dev/null; then
     t=$(echo "$existing" | jq -r --arg n "$name" '.[] | select(.name == $n) | .server_type.name')
-    l=$(echo "$existing" | jq -r --arg n "$name" '.[] | select(.name == $n) | .datacenter.location.name')
+    l=$(echo "$existing" | jq -r --arg n "$name" '.[] | select(.name == $n) | (.location.name // .datacenter.location.name)')
   else
     missing+=("$entry"); t=${SERVER_TYPES%% *}; l=${LOCATIONS%% *}
   fi

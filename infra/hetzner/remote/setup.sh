@@ -115,6 +115,12 @@ ENV
   fi
   # Faucet wallet, loaded at every start once created.
   for _ in $(seq 60); do btcx-cli getblockchaininfo >/dev/null 2>&1 && break; sleep 2; done
+  if ! btcx-cli getblockchaininfo >/dev/null 2>&1; then
+    echo "btcxtest node did not answer RPC:"
+    systemctl status bitcoind@btcxtest --no-pager -n 30 || true
+    tail -n 40 "$DATA/btcxtest/debug.log" 2>/dev/null || true
+    exit 1
+  fi
   if ! btcx-cli listwallets | jq -e 'index("faucet")' >/dev/null; then
     btcx-cli loadwallet faucet >/dev/null 2>&1 || btcx-cli -named createwallet wallet_name=faucet load_on_startup=true >/dev/null
   fi
