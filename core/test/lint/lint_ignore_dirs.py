@@ -10,4 +10,7 @@ SHARED_EXCLUDED_SUBTREES = ["src/leveldb/",
                  "src/minisketch/",
                  "src/ipc/libmultiprocess/",
                  "src/crypto/ctaes/",
+                 # BTCX: vendored post-quantum reference code
+                 "src/pqc/mldsa/",
+                 "src/pqc/slhdsa/",
                 ]

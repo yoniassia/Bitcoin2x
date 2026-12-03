@@ -78,6 +78,8 @@ pub fn get_pathspecs_default_excludes() -> Vec<String> {
         .iter()
         .chain(&[
             "doc/release-notes/release-notes-*", // archived notes
+            "src/pqc/mldsa",                     // BTCX: vendored post-quantum code
+            "src/pqc/slhdsa",                    // BTCX: vendored post-quantum code
         ])
         .map(|s| format!(":(exclude){s}"))
         .collect()

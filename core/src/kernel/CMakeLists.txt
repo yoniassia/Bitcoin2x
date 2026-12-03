@@ -82,6 +82,11 @@ add_library(bitcoinkernel
   $<TARGET_OBJECTS:bitcoin_crypto>
   $<TARGET_OBJECTS:leveldb>
   $<TARGET_OBJECTS:crc32c>
+  # BTCX: post-quantum signature verification used by script/interpreter.cpp
+  $<TARGET_OBJECTS:bitcoin_pqc>
+  $<TARGET_OBJECTS:bitcoin_pqc_mldsa44>
+  $<TARGET_OBJECTS:bitcoin_pqc_mldsa87>
+  $<TARGET_OBJECTS:bitcoin_pqc_ref>
 )
 
 # Compiler warnings that apply only to the kernel and its dependencies.
