@@ -56,6 +56,8 @@ fi
   echo "dbcache=1500"
   echo "maxmempool=300"
   has explorer && echo "txindex=1"
+  # A new chain has no fee estimates yet; without a fallback fee the faucet wallet cannot send.
+  echo "fallbackfee=0.00002"
   # The other BTCX servers may download blocks even while this node is in initial block download.
   for p in ${PEERS:-}; do echo "addnode=$p:19777"; echo "whitelist=download@$p"; done
   # The explorer logs in with its own password; the cookie file stays private to the bitcoin user.
@@ -125,6 +127,7 @@ BTCX_RPC_USER=explorer
 BTCX_RPC_PASSWORD=$rpc_password
 BTCX_FAUCET_WALLET=faucet
 BTCX_FAUCET_LOG=/var/lib/btcx-explorer/faucet-claims.jsonl
+BTCX_FAUCET_FEE_RATE=2
 BTCX_FAUCET_SECRET=$secret
 BTCX_TRUST_PROXY=1
 HOST=127.0.0.1
