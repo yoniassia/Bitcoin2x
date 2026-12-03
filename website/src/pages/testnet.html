@@ -1,0 +1,41 @@
+<!-- {"title":"Testnet","description":"The Bitcoin2x testnet: status, faucet, block explorer and rules for testing post-quantum transactions."} -->
+<section class="page-head wrap narrow">
+  <h1>BTCX testnet</h1>
+  <p>The public network where Bitcoin2x is tested. Coins here are free, have no value, and may be wiped when the network is reset.</p>
+</section>
+
+<section class="wrap narrow">
+  <h2 id="status">Network status</h2>
+  <div class="stats testnet-stats">
+    <div class="stat"><b>—</b><span>Block height</span></div>
+    <div class="stat"><b>—</b><span>Reachable nodes</span></div>
+    <div class="stat"><b>—</b><span>P2MR outputs created</span></div>
+    <div class="stat"><b>—</b><span>Post-quantum spends</span></div>
+  </div>
+  <p class="placeholder">Live statistics will appear here once the BTCX testnet seed nodes are online.</p>
+
+  <h2 id="faucet">Faucet</h2>
+  <div class="card">
+    <p>Request free test coins sent to a P2MR address.</p>
+    <form onsubmit="event.preventDefault();document.getElementById('faucet-msg').textContent='The faucet is not live yet. Check back after the first testnet release.';">
+      <label for="faucet-addr" style="display:block;font-weight:600;margin:12px 0 6px">Your BTCX testnet address</label>
+      <input id="faucet-addr" class="mono" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)" placeholder="P2MR address" autocomplete="off">
+      <button class="btn primary" style="margin-top:12px">Send test coins</button>
+    </form>
+    <p id="faucet-msg" aria-live="polite"></p>
+  </div>
+
+  <h2 id="explorer">Block explorer</h2>
+  <p class="placeholder">A BTCX testnet explorer, showing P2MR outputs, leaf scripts and witness sizes, is planned. It will be linked here when it launches.</p>
+
+  <h2>Related networks</h2>
+  <p>The first working BIP 360 deployment was BTQ Technologies' <b>Bitcoin Quantum Testnet v0.3.0</b>, announced on March 19, 2026. According to the announcement it validated the full transaction lifecycle with ML-DSA signatures, used one-minute blocks, and had over 50 miners and more than 100,000 blocks at the time. It is a separate network from BTCX. <a href="https://crypto.news/btq-deploys-first-working-bip-360-implementation-on-bitcoin-quantum-testnet/">Read the report</a>.</p>
+
+  <h2>Testnet rules of thumb</h2>
+  <ul>
+    <li>Never send real bitcoin to a BTCX address, and never import mainnet keys.</li>
+    <li>Expect resets. Don't build anything that depends on testnet history surviving.</li>
+    <li>Be generous: return faucet coins you don't need.</li>
+    <li>Report anything odd, especially consensus failures, through the <a href="/community/#security">security process</a>.</li>
+  </ul>
+</section>

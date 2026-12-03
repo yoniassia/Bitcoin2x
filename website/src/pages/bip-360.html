@@ -1,0 +1,59 @@
+<!-- {"title":"BIP 360 explained","description":"BIP 360 Pay-to-Merkle-Root (P2MR): a Taproot-like output without the key-path spend, using SegWit version 2 and bc1z addresses."} -->
+<section class="page-head wrap narrow">
+  <h1>BIP 360: Pay-to-Merkle-Root</h1>
+  <p>BIP 360 proposes P2MR, an output type that works like Taproot but drops the key-path spend. It is a draft Bitcoin soft fork and the foundation of Bitcoin2x.</p>
+</section>
+
+<section class="wrap narrow">
+  <div class="note"><strong>Status, December 2026</strong>BIP 360 is a <em>Draft</em> (spec version 0.12.1, July 2026) in the <a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">bitcoin/bips repository</a>. It is not active on Bitcoin. The proposal was previously called P2QRH and then P2TSH; it was renamed P2MR in February 2026.</div>
+
+  <h2>The idea</h2>
+  <p>A Taproot (P2TR) output is a tweaked public key. You can spend it with a signature from that key (the key path) or by revealing one script from a committed tree (the script path). The key path is cheap and private, but it means a public key sits on-chain for as long as the coins are unspent, which is exactly what a long-exposure quantum attack needs.</p>
+  <p>P2MR removes the key path. The output commits directly to the Merkle root of the script tree, so the only way to spend is to reveal a leaf script and a Merkle proof. Until that moment, nothing but a hash is public.</p>
+
+  <h2>The output</h2>
+  <pre><code>scriptPubKey:  OP_2 OP_PUSHBYTES_32 &lt;merkle_root&gt;
+hex:           52 20 &lt;32 bytes&gt;
+address:       bc1z...   (bech32m, witness version 2)
+example:       bc1zzmv50jjgxxhww6ve4g5zpewrkjqhr06fyujpm20tuezdlxmfphcqfc80ve</code></pre>
+  <p>Leaf and branch hashes are the same tagged hashes as BIP 341: <code>TapLeaf</code> over <code>leaf_version || compact_size(len) || script</code>, and <code>TapBranch</code> over the two children sorted lexicographically.</p>
+
+  <h2>Spending</h2>
+  <p>The witness is <code>[stack items…] [leaf script] [control block]</code>, optionally followed by an annex. Validation:</p>
+  <ol>
+    <li>The control block must be <code>1 + 32·m</code> bytes (m from 0 to 128). That is 32 bytes shorter than Taproot's, because there is no internal key.</li>
+    <li>The first byte gives the leaf version (<code>c[0] &amp; 0xfe</code>). Its lowest bit must be 1.</li>
+    <li>Hash the leaf, then walk up the tree with the m sibling hashes. The result must equal the 32-byte witness program.</li>
+    <li>Execute the leaf script under BIP 342 tapscript rules.</li>
+  </ol>
+  <p>Since spec version 0.12.0, a tree of depth zero (m = 0) is anyone-can-spend, so wallets must never create one, and BTCX wallet software is designed to refuse to.</p>
+
+  <h2>Cost compared with Taproot</h2>
+  <table>
+    <tr><th>Spend type</th><th>Witness for a single-key spend</th></tr>
+    <tr><td>P2TR key path</td><td>Signature only (about 64 bytes)</td></tr>
+    <tr><td>P2MR, single leaf <code>&lt;pk&gt; OP_CHECKSIG</code></td><td>Signature + 35-byte leaf script + 1-byte control block (about 101 bytes with Schnorr)</td></tr>
+    <tr><td>P2TR script path</td><td>Same as P2MR plus 32 extra control block bytes</td></tr>
+  </table>
+
+  <h2>What BIP 360 does <em>not</em> do</h2>
+  <p>BIP 360 alone protects against long-exposure attacks only. If the leaf script uses a Schnorr <code>OP_CHECKSIG</code>, the public key is revealed in the mempool at spend time and a fast enough quantum computer could still race the transaction. Post-quantum signatures are needed for that, and the BIP authors say they intend to propose them separately. Bitcoin2x tests that second step now, by putting ML-DSA checks in P2MR leaves.</p>
+
+  <h2>Hybrid leaves</h2>
+  <p>Because a P2MR output is a script tree, one output can carry several spending paths, for example:</p>
+  <pre><code>root
+ ├─ leaf A:  &lt;schnorr_pk&gt; OP_CHECKSIG                 (cheap, use today)
+ └─ leaf B:  &lt;ml_dsa_pk&gt; OP_CHECKSIG_PQ               (post-quantum fallback)</code></pre>
+  <p><code>OP_CHECKSIG_PQ</code> is an illustrative name: the exact opcode and leaf version for post-quantum checks are not yet standardised.</p>
+  <p>A wallet can spend through leaf A while elliptic curves remain safe, and switch to leaf B if they ever stop being safe, all without moving funds to a new address.</p>
+
+  <h2>Try it</h2>
+  <p>The <a href="/developers/#p2mr-tool">P2MR address tool</a> builds the Merkle root, scriptPubKey and address from your own leaf scripts, entirely in your browser. It reproduces every construction test vector published with BIP 360.</p>
+
+  <h2>Sources</h2>
+  <ul>
+    <li><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 specification</a> and its <a href="https://github.com/bitcoin/bips/tree/master/bip-0360">reference implementation and test vectors</a></li>
+    <li><a href="https://delvingbitcoin.org/t/changes-to-bip-360-pay-to-quantum-resistant-hash-p2qrh/1811">Delving Bitcoin discussion of the BIP 360 changes</a></li>
+    <li><a href="https://crypto.news/btq-deploys-first-working-bip-360-implementation-on-bitcoin-quantum-testnet/">crypto.news: BTQ deploys first working BIP 360 implementation</a> (March 19, 2026)</li>
+  </ul>
+</section>

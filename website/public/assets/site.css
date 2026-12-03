@@ -1,0 +1,146 @@
+/*
+Visual design adapted from bitcoin.org (https://github.com/bitcoin-dot-org/Bitcoin.org),
+Copyright (c) 2009-2026 Bitcoin.org, released under the MIT License.
+Bitcoin2x is an independent project and is not affiliated with bitcoin.org.
+*/
+:root {
+  --navy: #13161f;
+  --navy-2: #1c2030;
+  --navy-3: #090c14;
+  --orange: #ff7e00;
+  --orange-2: #ff9500;
+  --btc: #f7931a;
+  --text: #646464;
+  --heading: #13161f;
+  --muted: #9d9d9d;
+  --grey-text: #4d5060;
+  --link: #3490e6;
+  --border: #dfdfdf;
+  --soft: #f8f8f8;
+  --bg: #ffffff;
+  --code-text: #1c1f30;
+  --warn-bg: #fff8ec;
+  --maxw: 1140px;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.7 "Titillium Web", Arial, sans-serif;
+}
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; }
+img, svg { max-width: 100%; }
+code, pre, .mono { font-family: "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, monospace; }
+code { background: var(--soft); color: var(--code-text); padding: 0.1em 0.35em; border-radius: 3px; font-size: 0.88em; word-break: break-word; }
+pre { background: var(--soft); color: var(--code-text); border-left: 4px solid var(--btc); padding: 16px 18px; overflow-x: auto; font-size: 0.88rem; line-height: 1.6; }
+pre code { background: none; padding: 0; }
+h1, h2, h3, h4 { font-weight: 400; line-height: 1.25; }
+h1 { font-size: clamp(2rem, 5vw, 2.9rem); color: var(--heading); margin: 0 0 0.4em; }
+h2 { font-size: clamp(1.45rem, 3vw, 1.65rem); color: var(--orange); margin: 2em 0 0.6em; }
+h3 { font-size: 1.3rem; color: var(--heading); margin: 1.5em 0 0.4em; }
+b, strong { color: var(--grey-text); font-weight: 600; }
+
+.wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 16px; }
+.narrow { max-width: 860px; }
+
+/* independence notice */
+.testnet-banner { background: var(--orange); color: #fff; font-size: 0.9rem; text-align: center; padding: 7px 16px; }
+.testnet-banner a, .testnet-banner strong { color: #fff; }
+.testnet-banner a { text-decoration: underline; }
+
+/* header */
+header.site { background: var(--navy); border-bottom: 1px solid #23273a; position: relative; z-index: 10; }
+header.site .wrap { display: flex; align-items: center; gap: 16px; min-height: 72px; }
+.brand { display: flex; align-items: center; gap: 10px; color: #fff; font-size: 1.45rem; font-weight: 400; }
+.brand:hover { text-decoration: none; }
+.brand svg { width: 34px; height: 34px; flex: none; }
+.brand b { color: var(--btc); font-weight: 600; }
+.brand small { color: #c9ccd6; font-size: 0.72rem; border: 1px solid #3a3f55; padding: 0 7px; border-radius: 99px; letter-spacing: 0.04em; }
+nav.main { margin-left: auto; display: flex; gap: 2px; flex-wrap: wrap; }
+nav.main a { color: #fff; padding: 8px 11px; font-size: 1rem; }
+nav.main a:hover, nav.main a[aria-current="page"] { color: var(--orange-2); text-decoration: none; }
+.menu-btn { display: none; margin-left: auto; background: none; border: 1px solid #3a3f55; color: #fff; border-radius: 4px; padding: 6px 12px; cursor: pointer; font: inherit; }
+@media (max-width: 960px) {
+  .menu-btn { display: block; }
+  nav.main { display: none; position: absolute; top: 72px; left: 0; right: 0; flex-direction: column; background: var(--navy); border-bottom: 1px solid #23273a; padding: 6px 16px 16px; }
+  nav.main.open { display: flex; }
+}
+
+/* hero (dark, centered, like bitcoin.org's home) */
+.hero { background: var(--navy); color: #c9ccd6; text-align: center; padding: 70px 0 84px; position: relative; overflow: hidden; }
+.hero .lattice { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.35; pointer-events: none; }
+.hero .wrap { position: relative; }
+.hero h1 { color: #fff; font-size: clamp(2.1rem, 5.5vw, 3.2rem); }
+.eyebrow { display: inline-block; font-size: 0.85rem; color: var(--orange-2); border: 1px solid rgba(255, 149, 0, 0.45); padding: 2px 12px; border-radius: 99px; margin-bottom: 20px; }
+.lead { font-size: clamp(1.08rem, 2.2vw, 1.3rem); max-width: 780px; margin: 0 auto; }
+.hero .lead { color: #c9ccd6; }
+.btns { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 34px; }
+.btn { display: inline-block; padding: 12px 26px; border-radius: 4px; font-size: 1.05rem; color: #fff; background: transparent; border: 1px solid #fff; cursor: pointer; font-family: inherit; }
+.btn:hover { text-decoration: none; background: rgba(255, 255, 255, 0.08); }
+.btn.primary { background: var(--orange); border-color: var(--orange); color: #fff; }
+.btn.primary:hover { background: var(--orange-2); border-color: var(--orange-2); }
+main .btn:not(.primary) { color: var(--heading); border-color: var(--border); }
+.hero .btn:not(.primary) { color: #fff; border-color: #fff; }
+
+/* page head (dark band like bitcoin.org inner pages) */
+.page-head-band { background: var(--navy); }
+.page-head { padding-top: 46px; padding-bottom: 42px; text-align: center; }
+.page-head h1 { color: #fff; margin-bottom: 0.3em; }
+.page-head p { color: #c9ccd6; font-size: 1.15rem; max-width: 760px; margin: 0 auto; }
+
+/* cards */
+.grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin: 26px 0; }
+.card { background: #fff; border: 1px solid var(--border); border-radius: 4px; padding: 24px; }
+.card h3 { margin-top: 0; color: var(--heading); }
+.card p { margin: 0.4em 0 0; }
+.card .icon { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; background: var(--orange); color: #fff; margin-bottom: 14px; font-size: 1.15rem; font-weight: 600; }
+a.card { color: inherit; transition: box-shadow .15s, border-color .15s; }
+a.card:hover { text-decoration: none; border-color: var(--orange); box-shadow: 0 4px 18px rgba(19, 22, 31, 0.08); }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0; margin: -44px 0 30px; position: relative; background: #fff; border: 1px solid var(--border); border-radius: 4px; box-shadow: 0 6px 24px rgba(19, 22, 31, 0.08); }
+.stat { padding: 20px 22px; border-right: 1px solid var(--border); }
+.stat:last-child { border-right: 0; }
+.stat b { display: block; font-size: 1.45rem; color: var(--orange); font-weight: 600; }
+.stat span { font-size: 0.92rem; }
+section.wrap > .stats:first-child { margin-top: -44px; }
+.testnet-stats { margin-top: 20px !important; box-shadow: none; }
+
+.note { background: var(--warn-bg); border-left: 4px solid var(--btc); padding: 14px 18px; margin: 22px 0; }
+.note strong:first-child { display: block; margin-bottom: 2px; color: var(--heading); }
+.placeholder { border: 1px dashed var(--border); border-radius: 4px; padding: 22px; background: var(--soft); }
+
+table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.96rem; display: block; overflow-x: auto; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { background: var(--soft); color: var(--heading); font-weight: 600; }
+
+.steps { counter-reset: s; list-style: none; padding: 0; }
+.steps > li { counter-increment: s; position: relative; padding: 0 0 18px 56px; }
+.steps > li::before { content: counter(s); position: absolute; left: 0; top: 2px; width: 38px; height: 38px; border-radius: 50%; background: var(--orange); color: #fff; display: grid; place-items: center; font-weight: 600; }
+.steps h3 { margin-top: 0.3em; }
+
+details { border-bottom: 1px solid var(--border); padding: 14px 4px; }
+details summary { cursor: pointer; color: var(--heading); font-size: 1.12rem; }
+details summary::marker { color: var(--orange); }
+details[open] summary { margin-bottom: 8px; }
+
+/* tool */
+.tool label { display: block; color: var(--heading); font-weight: 600; margin: 14px 0 6px; }
+.tool textarea, .tool input, .tool select, .field { width: 100%; font-family: "Source Code Pro", ui-monospace, monospace; font-size: 0.9rem; padding: 10px 12px; border-radius: 4px; border: 1px solid var(--border); background: #fff; color: var(--code-text); }
+.tool .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 640px) { .tool .row { grid-template-columns: 1fr; } .stat { border-right: 0; border-bottom: 1px solid var(--border); } }
+.tool button { margin-top: 18px; }
+.out { margin-top: 18px; }
+.out div { margin: 6px 0; }
+.out code { display: block; padding: 8px 10px; word-break: break-all; }
+.err { color: #d14; }
+
+footer.site { margin-top: 90px; background: var(--navy); padding: 46px 0 34px; color: var(--muted); font-size: 0.93rem; }
+footer.site .cols { display: grid; gap: 26px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+footer.site h4 { color: #fff; margin: 0 0 8px; font-size: 1.05rem; }
+footer.site a { color: var(--muted); display: block; padding: 2px 0; }
+footer.site a:hover { color: var(--orange-2); text-decoration: none; }
+.fine { margin-top: 30px; padding-top: 20px; border-top: 1px solid #23273a; font-size: 0.85rem; }
+.fine a { display: inline !important; color: #c9ccd6 !important; }

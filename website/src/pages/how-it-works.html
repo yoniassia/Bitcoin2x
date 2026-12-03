@@ -1,0 +1,51 @@
+<!-- {"title":"How it works","description":"How Bitcoin2x differs from Bitcoin: P2MR outputs, post-quantum signatures in tapscript, and testnet parameters."} -->
+<section class="page-head wrap narrow">
+  <h1>How Bitcoin2x works</h1>
+  <p>Bitcoin2x keeps Bitcoin's design: proof-of-work, the UTXO model, a 21 million coin supply schedule and Bitcoin Script. It adds one new output type and the signatures needed to spend it safely in a world with quantum computers.</p>
+</section>
+
+<section class="wrap narrow">
+  <h2>The quantum problem in one paragraph</h2>
+  <p>When you spend bitcoin you reveal a public key and a signature. Today's signatures (ECDSA and Schnorr over secp256k1) are secure because deriving the private key from the public key is infeasible for classical computers. Shor's algorithm on a cryptographically relevant quantum computer (CRQC) would make it feasible. Two kinds of attack follow from that:</p>
+  <table>
+    <tr><th>Attack</th><th>What is exposed</th><th>How long the attacker has</th><th>Defence</th></tr>
+    <tr><td><b>Long exposure</b></td><td>Public keys already on-chain: P2PK, reused addresses, every Taproot (P2TR) output</td><td>Months or years</td><td>Don't put public keys on-chain until spend time. BIP 360 P2MR does this for script trees</td></tr>
+    <tr><td><b>Short exposure</b></td><td>The public key revealed in a transaction waiting in the mempool</td><td>Minutes, until the block confirms</td><td>Post-quantum signatures, so a revealed key is useless to a quantum attacker</td></tr>
+  </table>
+  <p>Bitcoin2x addresses both: P2MR outputs remove the long-exposure risk, and post-quantum signature checks inside P2MR leaves remove the short-exposure risk.</p>
+
+  <h2>What changes compared with Bitcoin</h2>
+  <ol class="steps">
+    <li><h3>A new output type: P2MR (SegWit v2)</h3>
+      <p>A P2MR output commits only to the Merkle root of a script tree, <code>OP_2 &lt;32-byte root&gt;</code>. Unlike Taproot there is no internal public key and no key-path spend, so nothing quantum-vulnerable sits on-chain while the coins are unspent. Read the <a href="/bip-360/">BIP 360 explainer</a>.</p></li>
+    <li><h3>Post-quantum signatures in tapscript</h3>
+      <p>BIP 360 deliberately leaves signatures to a later proposal. Bitcoin2x follows the approach shown on the Bitcoin Quantum testnet and adds signature checks for NIST's ML-DSA (FIPS 204) inside P2MR leaf scripts, with SLH-DSA (FIPS 205) as a hash-based fallback. A typical leaf is simply <code>&lt;ML-DSA pubkey&gt; OP_CHECKSIG_PQ</code>, (an illustrative name) where the opcode is introduced through tapscript's <code>OP_SUCCESSx</code> upgrade path.</p></li>
+    <li><h3>Larger signatures, accounted for fairly</h3>
+      <p>Post-quantum signatures are much larger than Schnorr signatures (see the table below). Witness data keeps its SegWit discount and signature operations are counted by cost, so blocks stay verifiable on ordinary hardware.</p></li>
+    <li><h3>Testnet parameters tuned for testing</h3>
+      <p>The BTCX testnet starts as a fork of Bitcoin testnet4 at a fork height set on launch day. It then uses its own network magic, ports (19777 P2P, 19778 RPC) and address prefix (<code>tbtcx</code>) so it can never be confused with Bitcoin's networks.</p></li>
+  </ol>
+
+  <h2>Signature sizes</h2>
+  <table>
+    <tr><th>Scheme</th><th>Standard</th><th>Public key</th><th>Signature</th><th>Security basis</th></tr>
+    <tr><td>Schnorr (secp256k1)</td><td>BIP 340</td><td>32 B</td><td>64 B</td><td>Elliptic curves, not quantum-safe</td></tr>
+    <tr><td>ML-DSA-44</td><td>FIPS 204</td><td>1,312 B</td><td>2,420 B</td><td>Module lattices</td></tr>
+    <tr><td>ML-DSA-65</td><td>FIPS 204</td><td>1,952 B</td><td>3,309 B</td><td>Module lattices</td></tr>
+    <tr><td>ML-DSA-87</td><td>FIPS 204 (CNSA 2.0 choice)</td><td>2,592 B</td><td>4,627 B</td><td>Module lattices</td></tr>
+    <tr><td>SLH-DSA-SHA2-128s</td><td>FIPS 205</td><td>32 B</td><td>7,856 B</td><td>Hash functions only</td></tr>
+  </table>
+  <p>BTCX supports three post-quantum schemes inside P2MR leaves. <b>ML-DSA-87</b> is the default, because it is the level the NSA specifies under CNSA 2.0 (reaffirmed in its December 2, 2026 advisory). <b>ML-DSA-44</b> is available where smaller transactions matter more, and <b>SLH-DSA-SHA2-128s</b> is a hash-based fallback that does not depend on lattice maths at all.</p>
+  <p>Size is the main cost of post-quantum security. It is why BTCX keeps the witness discount and why research into signature aggregation and smaller schemes continues.</p>
+
+  <h2>What stays the same</h2>
+  <ul>
+    <li>SHA-256 proof-of-work and the difficulty adjustment algorithm.</li>
+    <li>The UTXO model, Bitcoin Script and tapscript semantics.</li>
+    <li>Existing output types keep working, so legacy, SegWit and Taproot wallets function unchanged on testnet.</li>
+    <li>Multisig, timelocks and the script-path constructions used by Lightning, BitVM and Ark can be placed in P2MR leaves.</li>
+  </ul>
+
+  <h2>Why a testnet first?</h2>
+  <p>Changes to Bitcoin itself are decided by Bitcoin's users and developers, slowly and carefully, as they should be. A separate network lets wallets, exchanges, miners and researchers run the proposed rules end to end, find the rough edges and publish data, without asking anything of Bitcoin. That is why Bitcoin2x is the first stage of a proposed soft fork: integrators can build and test now, before the Bitcoin community has reached agreement. If BIP 360 or a post-quantum signature BIP is activated on Bitcoin, the code and experience from BTCX should transfer directly.</p>
+</section>
