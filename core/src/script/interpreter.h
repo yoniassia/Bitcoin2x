@@ -147,7 +147,7 @@ enum class script_verify_flag_name : uint8_t {
     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
 
     // BTCX: validate BIP 360 Pay-to-Merkle-Root (witness v2, 32-byte program) spends, including
-    // post-quantum leaf scripts (leaf version 0xc2, see doc/btcx/pq-leaf.md).
+    // post-quantum leaf scripts (leaf version 0xc2, see docs/btcx-pq-leaf.md).
     //
     SCRIPT_VERIFY_P2MR,
 

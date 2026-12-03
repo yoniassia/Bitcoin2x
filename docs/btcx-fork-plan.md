@@ -17,6 +17,7 @@ can integrate and test them before the Bitcoin community agrees on activation.
 | Name and ticker | Bitcoin2x, ticker **BTCX** | "BTX" is already used by Bitcore (live since 2017) |
 | Framing | Stage one of a proposed soft fork, testnet only | Lets the ecosystem integrate before agreement; no new coin |
 | Code base | Bitcoin Core **v32.1** (latest release), imported unmodified, BTCX changes in separate commits | Reviewable against upstream; BTQ Core is on Core 26.0 (Dec 2023) |
+| Size of the change | Only what the soft fork, the btcxtest chain and the new RPCs need; docs and tools live outside `core/`; the full diff is in `patches/` and CI checks it stays current | Easy to review, rebase and propose upstream |
 | Network | Fork of Bitcoin **testnet4** at height 171,359 (provisional, `(H+1) % 2016 == 0`) | "A fork of the existing Bitcoin network, starting with testnet"; keeps all testnet4 coins |
 | Consensus | BIP 360 P2MR v0.12.1 as specified, buried deployment `p2mr` | Follows the draft exactly; never active on Bitcoin mainnet |
 | Post-quantum signatures | New P2MR leaf version 0xc2 = tapscript + `OP_CHECKSIGPQ` / `OP_CHECKSIGPQVERIFY`, algorithm by key size | BIP 360 leaves post-quantum signatures to a later soft fork; a new leaf version is the clean upgrade path |
@@ -25,8 +26,8 @@ can integrate and test them before the Bitcoin community agrees on activation.
 | Key derivation | `SHAKE256("BTCX/pqc/keygen/v1" || algo || seed)` from a 32-byte seed | Deterministic, portable between wallets |
 | Depth-zero trees | Consensus follows BIP 360 (succeed without script); tools always add a second leaf | A depth-zero tree is anyone-can-spend once the leaf is known |
 | Difficulty | First BTCX block resets to a new limit `0x1e00ffff` (256x easier than testnet4) | testnet4 hash rate will not follow; CPUs can mine |
-| Network identity | Magic `f3b758d2`, ports 19777/19778, bech32 prefix `tbtcx`, data dir `~/.btcx` | Never mixes with testnet4 or BTQ peers |
-| Binaries | `btcxd`, `btcx-cli`, ... as links to upstream-named binaries | Upstream test suite keeps working |
+| Network identity | Magic `f3b758d2`, ports 19777/19778, bech32 prefix `tbtcx`, data in `~/.bitcoin/btcxtest/` | Never mixes with testnet4 or BTQ peers |
+| Binaries and names | Bitcoin Core's names (`bitcoind`, `bitcoin-cli`, `bitcoin.conf`, `~/.bitcoin`), no rebranding | Smaller diff against Core; upstream test suite keeps working. Changed on 3 Dec 2026 from `btcxd` links and `~/.btcx` |
 | Regtest | P2MR active from block 0, prefix stays `bcrt` | Upstream tests unchanged |
 | Replay protection | Deferred | Acceptable for a testnet; required before any value-bearing split |
 
@@ -49,7 +50,7 @@ No Electrum, btcd, BDK or mempool.space fork with P2MR support exists yet.
 |---|---|---|
 | Website bitcoin2x.org | `website/` | Vercel project `bitcoin2x-website` (live at https://bitcoin2x-website.vercel.app); Cloudflare Workers config included for the long term |
 | Node and wallet | `core/` | Binaries via GitHub releases (none yet) |
-| Seed nodes | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` | Two small VPSs (2 vCPU, 4 GB RAM, 50 GB disk) running `btcxd -btcxtest` plus a DNS seeder |
+| Seed nodes | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` | Two small VPSs (2 vCPU, 4 GB RAM, 50 GB disk) running `bitcoind -btcxtest` plus a DNS seeder |
 | Explorer and faucet | `explorer/` | Same VPS as a full node with `-txindex`, behind Caddy or nginx; cannot run on Vercel or Cloudflare static hosting |
 | Mining | Any `getblocktemplate` miner | CPU mining is enough at launch |
 

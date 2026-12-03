@@ -24,6 +24,7 @@ explorer and faucet (`explorer/`), and the bitcoin2x.org website (`website/`).
 - [The btcxtest network](#the-btcxtest-network)
 - [Quick start](#quick-start)
 - [Node and wallet (core/)](#node-and-wallet-core)
+- [Changes to Bitcoin Core](#changes-to-bitcoin-core)
 - [Explorer and faucet (explorer/)](#explorer-and-faucet-explorer)
 - [Website (website/)](#website-website)
 - [Testing](#testing)
@@ -77,12 +78,13 @@ real integration data.
 
 | Folder | What | Read more |
 |---|---|---|
-| [`core/`](core/) | BTCX Core: node, wallet and command-line tools. Bitcoin Core v32.1 plus P2MR, the post-quantum leaf and the btcxtest chain. | [`core/README-BTCX.md`](core/README-BTCX.md) |
-| [`core/doc/btcx/`](core/doc/btcx/) | Specifications: [post-quantum leaf](core/doc/btcx/pq-leaf.md), [btcxtest network](core/doc/btcx/btcxtest.md) | |
+| [`core/`](core/) | BTCX node, wallet and command-line tools: Bitcoin Core v32.1 plus P2MR, the post-quantum leaf and the btcxtest chain. | [`docs/btcx-node.md`](docs/btcx-node.md) |
+| [`patches/`](patches/) | The whole difference between `core/` and Bitcoin Core v32.1, as patch files, with a summary of every changed file | [`patches/README.md`](patches/README.md) |
 | [`core/src/pqc/`](core/src/pqc/) | Vendored post-quantum signature code (MIT) and its provenance | [`core/src/pqc/README.md`](core/src/pqc/README.md) |
 | [`explorer/`](explorer/) | Block explorer and testnet faucet (Node.js, zero dependencies) | [`explorer/README.md`](explorer/README.md) |
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build) | [`website/README.md`](website/README.md) |
-| [`docs/`](docs/) | Fork plan and design notes | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
+| [`docs/`](docs/) | Fork plan, node guide and specifications: [post-quantum leaf](docs/btcx-pq-leaf.md), [btcxtest network](docs/btcxtest.md) | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
+| [`contrib/`](contrib/) | `import-parent-blocks.py` (copies testnet4 blocks into a btcxtest node) and `make-core-patch.sh` (writes `patches/`) | |
 | [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
 
 The files at the root from the earlier Node/Express "hello world" (`web.js`, `Procfile`, `static/`,
@@ -99,7 +101,7 @@ The files at the root from the earlier Node/Express "hello world" (`web.js`, `Pr
                                          new network magic)           addresses tbtcx1z...
 ```
 
-BTCX Core is Bitcoin Core with one new consensus deployment, `p2mr`. While it is inactive, the node
+The BTCX node is Bitcoin Core with one new consensus deployment, `p2mr`. While it is inactive, the node
 behaves exactly like Bitcoin Core v32.1. When it is active, two rule sets apply to SegWit version 2
 outputs with a 32-byte program:
 
@@ -162,7 +164,7 @@ committed exactly as in tapscript.
 
 ## Post-quantum signatures
 
-Full specification: [`core/doc/btcx/pq-leaf.md`](core/doc/btcx/pq-leaf.md).
+Full specification: [`docs/btcx-pq-leaf.md`](docs/btcx-pq-leaf.md).
 
 | Algorithm | Standard | Security | Public key | Signature | Verify time* | Validation weight |
 |---|---|---|---|---|---|---|
@@ -191,7 +193,7 @@ Full specification: [`core/doc/btcx/pq-leaf.md`](core/doc/btcx/pq-leaf.md).
 
 ## The btcxtest network
 
-Full description: [`core/doc/btcx/btcxtest.md`](core/doc/btcx/btcxtest.md).
+Full description: [`docs/btcxtest.md`](docs/btcxtest.md).
 
 | | btcxtest |
 |---|---|
@@ -202,7 +204,7 @@ Full description: [`core/doc/btcx/btcxtest.md`](core/doc/btcx/btcxtest.md).
 | Network magic | `f3 b7 58 d2` |
 | Ports | P2P 19777, RPC 19778 |
 | Address prefix | `tbtcx` (P2MR: `tbtcx1z...`); Base58 prefixes as testnet |
-| Data directory | `~/.btcx/btcxtest/` |
+| Data directory | `~/.bitcoin/btcxtest/` (Bitcoin Core's data directory, own subdirectory) |
 | DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` (not running yet) |
 | P2MR and post-quantum leaf | Active from the first BTCX block |
 | Replay protection against testnet4 | Not yet |
@@ -224,8 +226,8 @@ cmake --build build -j$(nproc)
 Make and spend a post-quantum output on regtest:
 
 ```sh
-alias cli="build/bin/btcx-cli -regtest"
-build/bin/btcxd -regtest -daemon -fallbackfee=0.0001
+alias cli="build/bin/bitcoin-cli -regtest"
+build/bin/bitcoind -regtest -daemon -fallbackfee=0.0001
 cli createwallet demo
 cli generatetoaddress 101 $(cli getnewaddress)
 
@@ -244,35 +246,54 @@ cli sendrawtransaction <signed hex>
 ```
 
 On the test network, use `-btcxtest` instead of `-regtest`, and see
-[`core/doc/btcx/btcxtest.md`](core/doc/btcx/btcxtest.md) for importing the shared testnet4 history.
+[`docs/btcxtest.md`](docs/btcxtest.md) for importing the shared testnet4 history.
 
 ## Node and wallet (core/)
 
 `core/` is Bitcoin Core v32.1 (upstream commit `f0de87f0`, imported unmodified in its own commit) plus
-the BTCX changes in separate commits, so every change can be reviewed against upstream.
+the BTCX changes in separate commits, so every change can be reviewed against upstream. The changes
+are kept to what the soft fork, the test network and its RPCs need; see
+[Changes to Bitcoin Core](#changes-to-bitcoin-core).
 
-- **Binaries.** `btcxd`, `btcx-cli`, `btcx-wallet`, `btcx-tx`, `btcx-util`, `btcx-qt` and `btcx`, as
-  links to the upstream-named binaries (kept so the upstream tests run unchanged). Client name
-  "BTCX Core", data directory `~/.btcx`.
+- **Names.** The binaries, configuration file and data directory keep Bitcoin Core's names
+  (`bitcoind`, `bitcoin-cli`, `bitcoin.conf`, `~/.bitcoin`). btcxtest data goes in
+  `~/.bitcoin/btcxtest/`, like `testnet4/`. Run the binaries from the build directory or install them
+  under their own prefix so they never replace a mainnet Bitcoin Core.
 - **New RPCs** (category `btcx`): `pqkeygen`, `createp2mraddress` (builds a P2MR tree from
   post-quantum keys or leaf scripts, and pads a single leaf with an unspendable nonce leaf),
   `signp2mrtransaction` (signs one P2MR input with post-quantum or Schnorr keys).
 - **Output type.** `decodescript`, `getrawtransaction` and `getblock` report P2MR outputs as
   `witness_v2_p2mr`. The wallet can send to P2MR addresses.
-- **Tools.** `contrib/btcx/import-parent-blocks.py` copies testnet4 blocks into a btcxtest node.
+- **Tools.** `contrib/import-parent-blocks.py` copies testnet4 blocks into a btcxtest node.
 
-Build options, test commands and a map of every changed file: [`core/README-BTCX.md`](core/README-BTCX.md).
+Build options and test commands: [`docs/btcx-node.md`](docs/btcx-node.md).
+
+## Changes to Bitcoin Core
+
+The whole difference between `core/` and Bitcoin Core v32.1 is in [`patches/`](patches/), as two
+patch files that apply to an upstream v32.1 checkout with `git apply`:
+
+| Patch | What |
+|---|---|
+| [`0001-btcx-post-quantum-library.patch`](patches/0001-btcx-post-quantum-library.patch) | Adds `src/pqc/`, the post-quantum signature library (63 new files) |
+| [`0002-btcx-bitcoin-core-changes.patch`](patches/0002-btcx-bitcoin-core-changes.patch) | P2MR, the `0xc2` leaf, btcxtest, the RPCs and tests: 48 upstream files changed (+491, -26) and 5 new files |
+
+[`patches/README.md`](patches/README.md) says what changes in every file and why. The changes are
+kept to what the soft fork, the test network and its RPCs need: binary names, `bitcoin.conf`, the
+data directory and the client name stay Bitcoin Core's, and BTCX's documentation and tools live
+outside `core/`. CI runs `contrib/make-core-patch.sh --check`, which fails if the patches are out of
+date or if upstream v32.1 plus the patches is not byte-for-byte identical to `core/`.
 
 ## Explorer and faucet (explorer/)
 
 A small block explorer and testnet faucet in one Node.js process (Node 20+, no npm dependencies) that
-talks to `btcxd` over JSON-RPC. It highlights P2MR outputs and quantum-safe spends (0xc2 leaves),
+talks to a BTCX node over JSON-RPC. It highlights P2MR outputs and quantum-safe spends (0xc2 leaves),
 shows which post-quantum algorithm signed each input, and has a JSON API mirror of every page. The
 faucet has a signed challenge question, per-address, per-IP and hourly limits, and uses a separate
 small wallet.
 
 ```sh
-btcxd -btcxtest -txindex -server -rpcuser=explorer -rpcpassword=... -daemon
+bitcoind -btcxtest -txindex -server -rpcuser=explorer -rpcpassword=... -daemon
 BTCX_RPC_USER=explorer BTCX_RPC_PASSWORD=... BTCX_FAUCET_WALLET=faucet node explorer/server.js
 ```
 
@@ -297,6 +318,7 @@ The numbers below are from a local run on 3 December 2026 (Linux x86_64, GCC 13)
 | BIP 360 construction vectors | `test_bitcoin --run_test=p2mr_tests` | All 7 vectors match (leaf hashes, control blocks, roots, scriptPubKeys, addresses) |
 | Post-quantum code against NIST ACVP | see [`core/src/pqc/README.md`](core/src/pqc/README.md) | Every keyGen, sigGen and sigVer case for ML-DSA-44, ML-DSA-87 and SLH-DSA-SHA2-128s passes; OpenSSL 4 cross-check passes |
 | BTCX end-to-end | `core/build/test/functional/feature_btcx_p2mr.py` | Passes |
+| Patches against upstream | `contrib/make-core-patch.sh --check` | Bitcoin Core v32.1 plus `patches/` is identical to `core/` |
 | Upstream functional suite | `core/build/test/functional/test_runner.py` | 277 pass, 22 skipped (optional parts not built: GUI, ZMQ, IPC, tracing, old releases). 3 fail only because the test container has no IPv6 (`rpc_bind.py --ipv4`, `rpc_bind.py --nonloopback`, `feature_bind_extra.py` read `/proc/net/tcp6`) |
 | Explorer and faucet | `node --test explorer/test/` | 61 of 61 pass (against a mock node) |
 | Website | `cd website && npm test` | 8 of 8 pass (BIP 360 vectors in the browser tool) |
@@ -310,12 +332,12 @@ Measured sizes from `feature_btcx_p2mr.py` (one P2MR input, one output):
 | SLH-DSA-SHA2-128s | 7,929 B | 2,065 vB |
 | Taproot key path, for comparison | 66 B | about 111 vB |
 
-Not yet tested: a live btcxtest network (no seed nodes yet), `contrib/btcx/import-parent-blocks.py`
+Not yet tested: a live btcxtest network (no seed nodes yet), `contrib/import-parent-blocks.py`
 against a real testnet4 node, the explorer against a real node, and the Qt GUI.
 
 ## Integration guide for miners, exchanges and wallets
 
-- **Miners and pools.** Run `btcxd -btcxtest` and point your `getblocktemplate` software at it.
+- **Miners and pools.** Run `bitcoind -btcxtest` and point your `getblocktemplate` software at it.
   Nothing else changes: templates include P2MR transactions like any other. Watch block weight, since
   post-quantum spends are large.
 - **Exchanges and custodians.** Accept deposits to `tbtcx1z...` addresses (bech32m, witness v2). Check
@@ -324,7 +346,7 @@ against a real testnet4 node, the explorer against a real node, and the Qt GUI.
   construction from BIP 360 (the website's in-browser tool and `website/test/p2mr_construction.json`
   are a reference).
 - **Wallets.** Generate post-quantum keys from a 32-byte seed with the derivation in
-  [`pq-leaf.md`](core/doc/btcx/pq-leaf.md) so that the same seed restores the same key in any wallet.
+  [`pq-leaf.md`](docs/btcx-pq-leaf.md) so that the same seed restores the same key in any wallet.
   Keep a Schnorr leaf for cheap spends while that is still safe, and a post-quantum or hybrid leaf as
   the fallback. Store every leaf script and control block, as without them coins cannot be spent.
 - **Explorers and analytics.** Classify `OP_2 <32 bytes>` outputs as P2MR. In spends, the last witness

@@ -1,4 +1,4 @@
-// A tiny JSON-RPC 1.0 server that behaves like btcxd for the RPCs the explorer uses,
+// A tiny JSON-RPC 1.0 server that behaves like a BTCX node for the RPCs the explorer uses,
 // serving the fixture chain. Errors use Bitcoin Core's codes and HTTP statuses.
 
 import http from 'node:http';

@@ -2,7 +2,7 @@
 
 `btcxtest` is stage one of a proposed Bitcoin soft fork. It is a test network
 that shares Bitcoin testnet4's history and then turns on BIP 360 P2MR plus the
-BTCX post-quantum leaf (see [pq-leaf.md](pq-leaf.md)). Miners, wallets,
+BTCX post-quantum leaf (see [btcx-pq-leaf.md](btcx-pq-leaf.md)). Miners, wallets,
 exchanges and custodians can integrate and test quantum-safe outputs on it now,
 before the Bitcoin community has agreed on any soft fork.
 
@@ -24,7 +24,7 @@ Coins on btcxtest have no value, the same as testnet coins.
 | Proof-of-work limit | `0x1e00ffff` after the fork | `0x1d00ffff` |
 | BIP 94 rules (timewarp fix, 20-minute rule) | kept | yes |
 | P2MR + post-quantum leaf | active from height 171,360 | no |
-| Data directory | `~/.btcx/btcxtest/` | `~/.bitcoin/testnet4/` |
+| Data directory | `~/.bitcoin/btcxtest/` | `~/.bitcoin/testnet4/` |
 | DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` | |
 
 The fork height must be one less than a multiple of 2016 so that the first
@@ -49,40 +49,40 @@ where no split and therefore no replay problem exists.
 
 ## Running a node
 
-    btcxd -btcxtest -daemon
-    btcx-cli -btcxtest getblockchaininfo
+    bitcoind -btcxtest -daemon
+    bitcoin-cli -btcxtest getblockchaininfo
 
 BTCX nodes use their own magic from block 0, so they never connect to testnet4
 nodes and cannot download the shared history from them. Until BTCX seed nodes
 serve the history, import it from a synced testnet4 node:
 
     bitcoind -testnet4 -server -rpcuser=t4 -rpcpassword=...
-    btcxd -btcxtest -server -rpcuser=btcx -rpcpassword=...
-    contrib/btcx/import-parent-blocks.py \
+    bitcoind -btcxtest -server -rpcuser=btcx -rpcpassword=...
+    contrib/import-parent-blocks.py \
         --source http://t4:PASS@127.0.0.1:48332 \
         --dest http://btcx:PASS@127.0.0.1:19778
 
-Each block is fully validated by btcxd.
+Each block is fully validated by the BTCX node.
 
 ## Mining
 
-    btcx-cli -btcxtest createwallet miner
-    btcx-cli -btcxtest -rpcwallet=miner getnewaddress
-    btcx-cli -btcxtest generatetoaddress 1 <address>   # CPU mining, small difficulty only
+    bitcoin-cli -btcxtest createwallet miner
+    bitcoin-cli -btcxtest -rpcwallet=miner getnewaddress
+    bitcoin-cli -btcxtest generatetoaddress 1 <address>   # CPU mining, small difficulty only
 
-For real mining, use any `getblocktemplate` pool or miner pointed at btcxd's
+For real mining, use any `getblocktemplate` pool or miner pointed at the BTCX node's
 RPC port. Templates include P2MR spends once they are in the mempool.
 
 ## Using P2MR
 
-    btcx-cli -btcxtest pqkeygen mldsa87
-    btcx-cli -btcxtest createp2mraddress '[{"pubkey":"<pubkey hex>","algorithm":"mldsa87"}]'
+    bitcoin-cli -btcxtest pqkeygen mldsa87
+    bitcoin-cli -btcxtest createp2mraddress '[{"pubkey":"<pubkey hex>","algorithm":"mldsa87"}]'
     # send coins to the tbtcx1z... address, then build a spend with createrawtransaction
-    btcx-cli -btcxtest signp2mrtransaction <hex> 0 <leaf script> <control block> \
+    bitcoin-cli -btcxtest signp2mrtransaction <hex> 0 <leaf script> <control block> \
         '[{"algorithm":"mldsa87","seed":"<seed hex>"}]' '[{"txid":...,"vout":...,"scriptPubKey":...,"amount":...}]'
 
 See `help createp2mraddress` and `help signp2mrtransaction` for all fields, and
-`test/functional/feature_btcx_p2mr.py` for complete examples.
+`core/test/functional/feature_btcx_p2mr.py` for complete examples.
 
 ## Regtest
 

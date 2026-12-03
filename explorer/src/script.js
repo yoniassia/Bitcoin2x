@@ -2,7 +2,7 @@
 // detection of BIP 360 Pay-to-Merkle-Root outputs and spends.
 //
 //  - A P2MR output is SegWit v2 with a 32-byte program: scriptPubKey = OP_2 <32 bytes>
-//    (hex 5220 + 64 hex chars). btcxd reports its type as "witness_v2_p2mr"; upstream
+//    (hex 5220 + 64 hex chars). The BTCX node reports its type as "witness_v2_p2mr"; upstream
 //    Bitcoin Core reports "witness_unknown". The script bytes are checked either way.
 //  - A P2MR spend has no key path. Its witness is [args..., leaf script, control block]
 //    (plus an optional BIP 341 annex starting with 0x50). The control block is the leaf

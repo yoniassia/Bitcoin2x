@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // BTCX block explorer + testnet faucet. Configuration comes from environment variables
-// (see README.md). Run next to a btcxd node started with -server -txindex.
+// (see README.md). Run next to a BTCX node (bitcoind -btcxtest) started with -server -txindex.
 
 import { startServer } from './src/app.js';
 import { loadConfig } from './src/config.js';

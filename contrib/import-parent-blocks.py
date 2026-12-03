@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 The BTCX developers
 # Distributed under the MIT software license, see the accompanying
-# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+# file core/COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Copy Bitcoin testnet4 blocks into a btcxtest node.
 
 btcxtest shares testnet4's history up to the fork height, but it uses its own
-network magic and P2P port, so a fresh btcxd cannot download those blocks from
+network magic and P2P port, so a fresh btcxtest node cannot download those blocks from
 testnet4 peers. This script reads each block from a synced testnet4
-bitcoind over JSON-RPC (getblock <hash> 0) and hands it to btcxd with
-submitblock. Blocks are fully validated by btcxd as usual.
+node over JSON-RPC (getblock <hash> 0) and hands it to the btcxtest node with
+submitblock. Blocks are fully validated by the btcxtest node as usual.
 
 Example:
     bitcoind -testnet4 -server -rpcuser=t4 -rpcpassword=...
-    btcxd -btcxtest -server -rpcuser=btcx -rpcpassword=...
-    contrib/btcx/import-parent-blocks.py \
+    bitcoind -btcxtest -server -rpcuser=btcx -rpcpassword=...
+    contrib/import-parent-blocks.py \
         --source http://t4:PASS@127.0.0.1:48332 \
         --dest http://btcx:PASS@127.0.0.1:19778
 
@@ -61,11 +61,11 @@ class RPC:
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--source", required=True, help="testnet4 bitcoind RPC URL, http://user:pass@host:port")
-    parser.add_argument("--dest", required=True, help="btcxd -btcxtest RPC URL, http://user:pass@host:port")
+    parser.add_argument("--dest", required=True, help="btcxtest node RPC URL, http://user:pass@host:port")
     parser.add_argument("--fork-height", type=int, default=DEFAULT_FORK_HEIGHT,
                         help=f"last shared block height (default {DEFAULT_FORK_HEIGHT})")
     parser.add_argument("--start", type=int, default=None,
-                        help="first height to copy (default: btcxd's current height + 1)")
+                        help="first height to copy (default: the btcxtest node's height + 1)")
     args = parser.parse_args()
 
     src = RPC(args.source)
@@ -83,7 +83,7 @@ def main():
     end = min(args.fork_height, src_info["blocks"])
     start = args.start if args.start is not None else dst_info["blocks"] + 1
     if start > end:
-        print(f"nothing to do: btcxd is at height {dst_info['blocks']}, last shared block is {end}")
+        print(f"nothing to do: the btcxtest node is at height {dst_info['blocks']}, last shared block is {end}")
         return
 
     print(f"copying blocks {start}..{end} from testnet4 to btcxtest")
@@ -93,7 +93,7 @@ def main():
         raw = src.call("getblock", block_hash, 0)
         result = dst.call("submitblock", raw)
         if result not in (None, "duplicate"):
-            sys.exit(f"btcxd rejected block {height} ({block_hash}): {result}")
+            sys.exit(f"btcxtest node rejected block {height} ({block_hash}): {result}")
         if height % 1000 == 0 or height == end:
             rate = (height - start + 1) / max(time.time() - t0, 1e-6)
             print(f"  height {height}  ({rate:.0f} blocks/s)")
@@ -101,7 +101,7 @@ def main():
     tip = dst.call("getbestblockhash")
     expected = src.call("getblockhash", end)
     if end == args.fork_height and tip != expected:
-        print(f"warning: btcxd tip {tip} is not the testnet4 fork block {expected}")
+        print(f"warning: btcxtest tip {tip} is not the testnet4 fork block {expected}")
     print("done")
 
 

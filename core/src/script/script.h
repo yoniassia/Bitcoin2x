@@ -68,7 +68,7 @@ inline constexpr int64_t VALIDATION_WEIGHT_OFFSET{50};
 // Priced as 50 * (verify time / BIP 340 verify time), so that the worst-case block validation
 // time stays what it is for Schnorr. Reference code: Schnorr 33 us, ML-DSA-44 97 us,
 // ML-DSA-87 270 us, SLH-DSA-SHA2-128s 636 us median (with 20% headroom because the cost
-// depends on the message). Provisional; see doc/btcx/pq-leaf.md.
+// depends on the message). Provisional; see docs/btcx-pq-leaf.md.
 inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA44{150};
 inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA87{400};
 inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SLHDSA128S{1200};

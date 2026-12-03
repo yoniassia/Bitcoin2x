@@ -1,4 +1,4 @@
-// Data layer: fetches from btcxd over RPC, builds page models, caches what is safe to cache.
+// Data layer: fetches from the BTCX node over RPC, builds page models, caches what is safe to cache.
 
 import { badRequest, busy, notFound } from './errors.js';
 import { blockHeader, blockStats, toSats, txModel } from './model.js';
@@ -16,7 +16,7 @@ const notFoundOn = (message, ...codes) => (err) => {
   throw err;
 };
 
-// Run fn over items with at most `limit` calls in flight (btcxd has a small RPC work queue).
+// Run fn over items with at most `limit` calls in flight (the node has a small RPC work queue).
 export async function mapLimit(items, limit, fn) {
   const out = new Array(items.length);
   let next = 0;
@@ -204,7 +204,7 @@ export function createChain(rpc, { now = Date.now, homeTtlMs = 5000, addressTtlM
   async function scan(addr) {
     if (scansWaiting >= 3) throw busy('Too many address scans are running. Please try again shortly.');
     scansWaiting++;
-    // btcxd runs one scantxoutset at a time, so queue them here.
+    // The node runs one scantxoutset at a time, so queue them here.
     const run = scanChain.then(() => rpc.call('scantxoutset', ['start', [`addr(${addr})`]], { timeout: 180000 }));
     scanChain = run.catch(() => {});
     try {

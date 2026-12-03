@@ -9,7 +9,7 @@ exchanges can integrate BIP 360 before the Bitcoin community agrees.
 
 - One Node.js process serves the explorer and the faucet.
 - **Zero npm dependencies.** Only Node built-ins (`http`, `https`, `crypto`, `fs`, `url`, `node:test`).
-- It talks to a `btcxd` node over the standard Bitcoin Core JSON-RPC interface.
+- It talks to a BTCX node over the standard Bitcoin Core JSON-RPC interface.
 - Pages are rendered on the server. They send no JavaScript, work on a phone, and follow the
   system light or dark setting.
 - Every page has a JSON mirror under `/api`.
@@ -33,7 +33,7 @@ transactions. Scans run one at a time, and each result is cached for 30 seconds.
 ### Post-quantum highlighting
 
 - **P2MR outputs.** An output whose scriptPubKey is `OP_2 <32 bytes>` (hex `5220…`, 34 bytes)
-  is tagged **quantum-resistant output (BIP 360)**. `btcxd` reports this type as
+  is tagged **quantum-resistant output (BIP 360)**. The BTCX node reports this type as
   `witness_v2_p2mr`. Upstream Bitcoin Core reports it as `witness_unknown`. The explorer
   accepts both (and `p2mr`), and it also checks the script bytes itself.
 - **P2MR spends.** The last witness element is the control block (after removing a BIP 341
@@ -63,19 +63,19 @@ transactions. Scans run one at a time, and each result is cached for 30 seconds.
 ## Requirements
 
 - Node.js 20 or newer (`node --version`).
-- A `btcxd` full node with `-server` and `-txindex`. The binaries are named `btcxd` and
-  `btcx-cli`.
+- A BTCX full node (`bitcoind -btcxtest` built from `core/`) with `-server` and `-txindex`. The
+  binaries keep Bitcoin Core's names, `bitcoind` and `bitcoin-cli`.
 
-## Run it next to btcxd
+## Run it next to a BTCX node
 
 ```sh
 # 1. Start the node. -txindex lets the explorer look up any transaction.
-btcxd -btcxtest -txindex -server -rpcuser=explorer -rpcpassword='<long random password>' -daemon
+bitcoind -btcxtest -txindex -server -rpcuser=explorer -rpcpassword='<long random password>' -daemon
 
 # 2. Start the explorer. From the repository root:
 BTCX_RPC_USER=explorer BTCX_RPC_PASSWORD='<same password>' node explorer/server.js
 # or, without a password, using the node's cookie file:
-BTCX_RPC_COOKIE=~/.btcx/btcxtest/.cookie node explorer/server.js
+BTCX_RPC_COOKIE=~/.bitcoin/btcxtest/.cookie node explorer/server.js
 
 # 3. Open http://127.0.0.1:3000
 ```
@@ -124,8 +124,8 @@ rpcwhitelistdefault=0
 1. **Use a separate wallet with a small balance.** Do not use the miner's wallet or one that
    holds real funds.
    ```sh
-   btcx-cli -btcxtest createwallet faucet
-   btcx-cli -btcxtest -rpcwallet=faucet getnewaddress      # fund this with a small amount
+   bitcoin-cli -btcxtest createwallet faucet
+   bitcoin-cli -btcxtest -rpcwallet=faucet getnewaddress      # fund this with a small amount
    ```
    Top it up from time to time. If it runs dry, users see "The faucet is out of funds right
    now" and nothing breaks.
@@ -158,13 +158,13 @@ then does the faucet call `sendtoaddress` on the faucet wallet.
 - Route parameters are checked before any RPC call. A height must be digits, a hash or txid
   must be 64 hex characters, and an address must be alphanumeric. So nothing can be injected
   into the `addr(...)` descriptor.
-- At most 4 RPC calls run in parallel for one page, because btcxd's RPC work queue is small.
+- At most 4 RPC calls run in parallel for one page, because the node's RPC work queue is small.
 
 ## Deploy on a VPS (systemd and a TLS proxy)
 
 **Hosting note:** the explorer needs a long-running process next to a full node, with a
 private RPC connection to it. Static or serverless hosting such as Vercel or Cloudflare
-Pages cannot run it. Put it on a VPS (or any machine) that also runs `btcxd`. The marketing
+Pages cannot run it. Put it on a VPS (or any machine) that also runs the BTCX node. The marketing
 website can stay on static hosting and link to the explorer on its own subdomain. The
 examples below use `explorer.example.org`; use your own hostname.
 
@@ -188,7 +188,7 @@ HOST=127.0.0.1
 ```ini
 [Unit]
 Description=BTCX block explorer and testnet faucet
-After=network-online.target btcxd.service
+After=network-online.target bitcoind-btcxtest.service
 Wants=network-online.target
 
 [Service]
@@ -279,7 +279,7 @@ node --test explorer/test/        # from the repository root
 cd explorer && npm test           # same thing
 ```
 
-The tests start a mock JSON-RPC server that behaves like btcxd and serves a fixture chain.
+The tests start a mock JSON-RPC server that behaves like a BTCX node and serves a fixture chain.
 In that chain, block 100 creates a P2MR output, and block 101 spends it through a `0xc2`
 leaf: a 2592-byte ML-DSA-87 key, `OP_CHECKSIGPQ`, a 4627-byte signature and a depth-2
 control block. The tests then run the real HTTP server against it. They cover:
@@ -311,5 +311,5 @@ explorer/
   src/html.js        escaping template tag, stylesheet, security headers
   src/views.js       HTML pages
   src/app.js         routing, body limits, error handling
-  test/              node:test suites, mock btcxd RPC server and fixtures
+  test/              node:test suites, mock BTCX node RPC server and fixtures
 ```

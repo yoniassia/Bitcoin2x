@@ -418,7 +418,7 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
 
 /** BTCX: validation weight charged per passing post-quantum signature check, by algorithm.
  *  Calibrated against the reference implementations relative to a Schnorr check, which costs
- *  VALIDATION_WEIGHT_PER_SIGOP_PASSED (50). See doc/btcx/pq-leaf.md. */
+ *  VALIDATION_WEIGHT_PER_SIGOP_PASSED (50). See docs/btcx-pq-leaf.md. */
 static int64_t PQValidationWeight(pqc::Algo algo)
 {
     switch (algo) {

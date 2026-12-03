@@ -127,7 +127,7 @@ static RPCMethod pqkeygen()
         "pqkeygen",
         "Derive a post-quantum key pair from a 32-byte seed (a fresh random seed if none is given).\n"
         "The seed is the private key: anyone who has it can spend coins locked to the public key.\n"
-        "Keys are derived deterministically, see doc/btcx/pq-leaf.md.\n",
+        "Keys are derived deterministically, see docs/btcx-pq-leaf.md.\n",
         {
             {"algorithm", RPCArg::Type::STR, RPCArg::Default{"mldsa87"}, "One of " + AlgoNames()},
             {"seed", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "32-byte seed in hex"},

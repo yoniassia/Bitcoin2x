@@ -44,23 +44,25 @@ tar xzf btcx-&lt;version&gt;-x86_64-linux-gnu.tar.gz
 cd btcx-&lt;version&gt;/bin
 
 # start a testnet node in the background
-./btcxd -btcxtest -daemon
+./bitcoind -btcxtest -daemon
 
 # check that it is syncing
-./btcx-cli -btcxtest getblockchaininfo
+./bitcoin-cli -btcxtest getblockchaininfo
 
-# create a wallet and a post-quantum (P2MR) address
-./btcx-cli -btcxtest createwallet "pq"
-./btcx-cli -btcxtest -rpcwallet=pq createp2mraddress</code></pre>
+# make a post-quantum key (ML-DSA-87) and keep its seed safe
+./bitcoin-cli -btcxtest pqkeygen
+
+# build a P2MR address for that key
+./bitcoin-cli -btcxtest createp2mraddress '[{"pubkey":"&lt;pubkey from pqkeygen&gt;"}]'</code></pre>
+  <p>BTCX keeps Bitcoin Core's binary names (<code>bitcoind</code>, <code>bitcoin-cli</code>, ...) so that its changes to Bitcoin Core stay small. Run them from the BTCX folder, and don't install them over a Bitcoin Core you use for mainnet.</p>
   <p>The node listens on P2P port <b>19777</b> and serves RPC on <b>19778</b>. P2MR addresses on the BTCX testnet start with <code>tbtcx1z</code>.</p>
-  <p class="note"><strong>No release yet.</strong> Binaries will be published on the <a href="https://github.com/yoniassia/Bitcoin2x/releases">GitHub releases page</a>. Until then you can <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/core/README-BTCX.md">build from source</a>. Testnet data lives in <code>~/.btcx/btcxtest</code>. Run <code>btcx-cli help createp2mraddress</code> for the options.</p>
+  <p class="note"><strong>No release yet.</strong> Binaries will be published on the <a href="https://github.com/yoniassia/Bitcoin2x/releases">GitHub releases page</a>. Until then you can <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/docs/btcx-node.md">build from source</a>. Testnet data lives in <code>~/.bitcoin/btcxtest</code>. Run <code>bitcoin-cli -btcxtest help createp2mraddress</code> for the options.</p>
 
   <h3>Configuration file</h3>
-  <pre><code># ~/.btcx/btcx.conf
-btcxtest=1
+  <pre><code># ~/.bitcoin/bitcoin.conf (start the node with -btcxtest)
+[btcxtest]
 server=1
 txindex=1          # needed if you run an explorer
-[btcxtest]
 rpcbind=127.0.0.1
 rpcallowip=127.0.0.1
 rpcport=19778
@@ -69,7 +71,8 @@ port=19777</code></pre>
   <h2 id="miners">For miners</h2>
   <p>BTCX uses SHA-256 proof-of-work, exactly like Bitcoin. On testnet the difficulty is low enough that a CPU can find blocks.</p>
   <pre><code># mine 10 blocks to your post-quantum address (testnet only)
-ADDR=$(./btcx-cli -btcxtest -rpcwallet=pq createp2mraddress)
-./btcx-cli -btcxtest generatetoaddress 10 "$ADDR"</code></pre>
+PUB=$(./bitcoin-cli -btcxtest pqkeygen | jq -r .pubkey)      # keep the seed it prints safe
+ADDR=$(./bitcoin-cli -btcxtest createp2mraddress "[{\"pubkey\":\"$PUB\"}]" | jq -r .address)
+./bitcoin-cli -btcxtest generatetoaddress 10 "$ADDR"</code></pre>
   <p>For pool or ASIC mining, point any Stratum-compatible software at a BTCX node's <code>getblocktemplate</code> interface. Make sure your coinbase pays to a P2MR address, so the rewards are protected from the start.</p>
 </section>

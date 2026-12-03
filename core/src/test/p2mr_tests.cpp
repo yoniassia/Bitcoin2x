@@ -27,7 +27,7 @@
 #include <vector>
 
 // BTCX: BIP 360 Pay-to-Merkle-Root construction vectors and spend rules, plus the
-// post-quantum leaf version 0xc2 (doc/btcx/pq-leaf.md).
+// post-quantum leaf version 0xc2 (docs/btcx-pq-leaf.md).
 //
 // src/test/data/p2mr_construction.json is copied unchanged from
 // bitcoin/bips bip-0360/ref-impl/common/tests/data/ (BSD-3-Clause).

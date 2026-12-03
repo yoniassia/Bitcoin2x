@@ -1,6 +1,6 @@
-# BTCX Core
+# BTCX node (`core/`)
 
-BTCX Core is Bitcoin Core v32.1 with three additions:
+`core/` is Bitcoin Core v32.1 with three additions:
 
 1. **BIP 360 Pay-to-Merkle-Root (P2MR)**, v0.12.1: SegWit version 2 outputs
    that commit only to a script tree Merkle root (`bc1z...` on mainnet,
@@ -9,48 +9,56 @@ BTCX Core is Bitcoin Core v32.1 with three additions:
 2. **Post-quantum signatures in P2MR leaves**: leaf version 0xc2 adds
    `OP_CHECKSIGPQ` / `OP_CHECKSIGPQVERIFY` for ML-DSA-44, ML-DSA-87 (the
    CNSA 2.0 algorithm, used by default) and SLH-DSA-SHA2-128s.
-   Spec: [doc/btcx/pq-leaf.md](doc/btcx/pq-leaf.md).
+   Spec: [btcx-pq-leaf.md](btcx-pq-leaf.md).
 3. **btcxtest**, a public test network forked from Bitcoin testnet4 where both
-   rules are active. Parameters: [doc/btcx/btcxtest.md](doc/btcx/btcxtest.md).
+   rules are active. Parameters: [btcxtest.md](btcxtest.md).
 
 Both consensus changes are a soft fork: a buried deployment named `p2mr`. It is
 active on btcxtest after the fork height and on regtest from block 0. It is
-never active on Bitcoin mainnet, testnet3, testnet4 or signet, where BTCX Core
+never active on Bitcoin mainnet, testnet3, testnet4 or signet, where the node
 behaves like Bitcoin Core v32.1 (witness v2 outputs stay non-standard).
+
+Everything else is upstream Bitcoin Core, and the changes are kept to what the
+soft fork, the test network and its RPCs need. The whole difference from
+upstream is in [`patches/`](../patches/), with a summary of every changed file.
+
+## Names and data directory
+
+BTCX keeps Bitcoin Core's names, so that the diff stays small and the upstream
+test suite runs unchanged: the binaries are
+`bitcoind`, `bitcoin-cli`, `bitcoin-wallet`, `bitcoin-tx`, `bitcoin-util` and
+`bitcoin-qt`, the configuration file is `bitcoin.conf`, and the data directory is
+Bitcoin Core's (`~/.bitcoin` on Linux). btcxtest data goes into its own
+subdirectory, `~/.bitcoin/btcxtest/`, the same way testnet4 uses
+`~/.bitcoin/testnet4/`, and settings for it go in a `[btcxtest]` section.
+
+Run the binaries from the build directory, or install them under their own
+prefix (`cmake --install build --prefix ~/btcx`), so they never replace a
+Bitcoin Core installation you use for mainnet. Pass `-datadir` to keep BTCX
+completely apart.
 
 ## Build
 
-Same dependencies as Bitcoin Core v32.1 ([doc/build-unix.md](doc/build-unix.md),
-[doc/build-osx.md](doc/build-osx.md), [doc/build-windows-msvc.md](doc/build-windows-msvc.md)).
-The post-quantum code is vendored in `src/pqc/` and needs no extra libraries.
+Same dependencies as Bitcoin Core v32.1 ([build-unix.md](../core/doc/build-unix.md),
+[build-osx.md](../core/doc/build-osx.md), [build-windows-msvc.md](../core/doc/build-windows-msvc.md)).
+The post-quantum code is vendored in `core/src/pqc/` and needs no extra libraries.
 
+    cd core
     cmake -B build -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_GUI=OFF
     cmake --build build -j$(nproc)
-
-This builds the upstream-named binaries plus `btcx*` names that point to them:
-
-| BTCX name | Target |
-|---|---|
-| `btcxd` | `bitcoind` |
-| `btcx-cli` | `bitcoin-cli` |
-| `btcx-wallet` | `bitcoin-wallet` |
-| `btcx-tx` | `bitcoin-tx` |
-| `btcx-util` | `bitcoin-util` |
-| `btcx-qt` | `bitcoin-qt` (with `-DBUILD_GUI=ON`) |
-| `btcx` | `bitcoin` |
-
-The upstream names are kept so that the whole upstream test suite runs
-unchanged. The default data directory is `~/.btcx` (`%LOCALAPPDATA%\BTCX` on
-Windows, `~/Library/Application Support/BTCX` on macOS).
+    build/bin/bitcoind -btcxtest -daemon
+    build/bin/bitcoin-cli -btcxtest getblockchaininfo
 
 ## Test
+
+From `core/`:
 
     ctest --test-dir build -j$(nproc)                 # unit tests, including P2MR and pqc tests
     build/test/functional/test_runner.py -j$(nproc)    # functional tests
     build/test/functional/feature_btcx_p2mr.py         # just the BTCX end-to-end test
 
 The same suites run on GitHub Actions for every pull request that touches `core/`
-([`.github/workflows/btcx-ci.yml`](../.github/workflows/btcx-ci.yml)).
+([`btcx-ci.yml`](../.github/workflows/btcx-ci.yml)).
 
 `p2mr_tests` checks the 7 official BIP 360 construction vectors and every P2MR spend rule.
 `pqc_tests` checks the post-quantum code against NIST ACVP vectors.
@@ -75,17 +83,6 @@ are passed to `signp2mrtransaction`); that is the next milestone.
 
 ## Where the changes are
 
-| Area | Files |
-|---|---|
-| P2MR verification, 0xc2 leaves, PQ opcodes | `src/script/interpreter.{h,cpp}`, `src/script/script.{h,cpp}`, `src/script/script_error.{h,cpp}` |
-| Post-quantum primitives (vendored, MIT) | `src/pqc/` |
-| Deployment, chain parameters, fork-height difficulty | `src/consensus/params.h`, `src/deploymentinfo.cpp`, `src/kernel/chainparams.{h,cpp}`, `src/pow.cpp`, `src/validation.cpp` |
-| btcxtest chain type | `src/util/chaintype.{h,cpp}`, `src/chainparams{,base}.cpp`, `src/common/args.cpp` |
-| Policy and output types | `src/policy/policy.{h,cpp}`, `src/script/solver.{h,cpp}`, `src/addresstype.cpp` |
-| RPC and wallet | `src/rpc/btcx.cpp`, `src/rpc/rawtransaction.cpp`, `src/wallet/*` |
-| Tests | `src/test/p2mr_tests.cpp`, `src/test/pqc_tests.cpp`, `src/test/script_tests.cpp`, `test/functional/feature_btcx_p2mr.py` |
-| Tools | `contrib/btcx/import-parent-blocks.py` |
-| CI | `../.github/workflows/btcx-ci.yml` |
-
-Everything else is upstream Bitcoin Core v32.1 (commit `f0de87f0`). Upstream's
-own README is [README.md](README.md).
+[`patches/README.md`](../patches/README.md) lists every file that differs from
+Bitcoin Core v32.1 and why, and [`patches/`](../patches/) holds the diff itself.
+Upstream's own README is [core/README.md](../core/README.md).

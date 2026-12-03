@@ -464,13 +464,13 @@ public:
  * version 0xc2) active from the first block after the fork.
  *
  * BTCX nodes use their own network magic from genesis, so they never peer with testnet4 nodes.
- * Seed nodes import the pre-fork blocks from a testnet4 node with contrib/btcx/import-parent-blocks.py.
- * See doc/btcx/btcxtest.md.
+ * Seed nodes import the pre-fork blocks from a testnet4 node with contrib/import-parent-blocks.py.
+ * See docs/btcxtest.md.
  */
 class CBTCXTestParams : public CTestNet4Params {
 public:
     //! Last block shared with testnet4. The block after it must start a difficulty period
-    //! (multiple of 2016). Provisional until launch day; see doc/btcx/btcxtest.md.
+    //! (multiple of 2016). Provisional until launch day; see docs/btcxtest.md.
     static constexpr int BTCX_TESTNET_FORK_HEIGHT{2016 * 85 - 1}; // 171359
 
     explicit CBTCXTestParams(const TestNetOptions& opts) : CTestNet4Params(opts)

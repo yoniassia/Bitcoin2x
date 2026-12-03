@@ -16,7 +16,7 @@ exchanges and custodians can integrate and test before the Bitcoin community agr
 | `/` | Hero, why a quantum-resistant testnet, 3-stage roadmap (testnet, integration data, soft-fork proposal), the Dec 2, 2026 NSA advisory, research credits |
 | `/how-it-works/` | Long vs short exposure attacks, what changes vs Bitcoin, signature sizes, why a testnet first |
 | `/bip-360/` | P2MR explainer: status, output format, spend validation, cost vs Taproot, hybrid leaves, sources |
-| `/getting-started/` | Users, node operators (`btcxd -btcxtest`), miners, exchanges and custodians |
+| `/getting-started/` | Users, node operators (`bitcoind -btcxtest`), miners, exchanges and custodians |
 | `/download/` | Node and wallet packages (placeholders until the first GitHub release), verification |
 | `/developers/` | Construction, spending, PQ signatures, network parameters, RPC, **in-browser P2MR address tool** |
 | `/testnet/` | Network status, faucet and explorer (placeholders), related networks |
@@ -26,16 +26,16 @@ exchanges and custodians can integrate and test before the Bitcoin community agr
 
 ## Network values shown on the site
 
-Agreed with the node work in `core/` (see `core/README-BTCX.md`). Update the pages if these change.
+Agreed with the node work in `core/` (see `docs/btcx-node.md`). Update the pages if these change.
 
 | | BTCX testnet |
 |---|---|
-| Chain | `-btcxtest` / `btcxtest`, data dir `~/.btcx/btcxtest`, forked from Bitcoin testnet4 |
+| Chain | `-btcxtest` / `btcxtest`, data dir `~/.bitcoin/btcxtest`, forked from Bitcoin testnet4 |
 | Fork height | Provisionally 171,359 (first BTCX block 171,360), final value on launch day |
 | Network magic | `f3 b7 58 d2` |
 | Address prefix | `tbtcx` (P2MR addresses `tbtcx1z…`); regtest keeps `bcrt` |
 | Ports | P2P 19777, RPC 19778 |
-| Binaries | `btcxd`, `btcx-cli`, `btcx-wallet`, `btcx-tx`, `btcx-util`, `btcx-qt` |
+| Binaries | Bitcoin Core's names: `bitcoind`, `bitcoin-cli`, `bitcoin-wallet`, `bitcoin-tx`, `bitcoin-util`, `bitcoin-qt` |
 | New RPCs | `pqkeygen`, `createp2mraddress`, `signp2mrtransaction`; scriptPubKey type `witness_v2_p2mr` |
 | Min. difficulty | 256× easier than testnet4 after the fork (CPU mining) |
 

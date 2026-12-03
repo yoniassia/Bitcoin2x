@@ -48,7 +48,7 @@ export function layout(config, { title, body, q = '', apiPath = null }) {
 </form>
 </div></header>
 <main class="wrap">${body}</main>
-<footer><div class="wrap">Data comes straight from a btcxd node over JSON-RPC.
+<footer><div class="wrap">Data comes straight from a BTCX node over JSON-RPC.
 P2MR is Pay-to-Merkle-Root (BIP 360). Post-quantum keys: ML-DSA (FIPS 204) and SLH-DSA (FIPS 205).${
       apiPath ? html` <a href="${apiPath}">View this page as JSON</a>.` : ''
     }</div></footer>

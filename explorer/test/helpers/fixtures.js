@@ -3,7 +3,7 @@
 //  - block 101: a P2MR script-path spend of that output with a 0xc2 leaf whose script
 //    pushes a 2592-byte ML-DSA-87 key followed by OP_CHECKSIGPQ, a 4627-byte signature and
 //    a depth-2 control block. It also creates a new P2MR output (reported as
-//    "witness_v2_p2mr", the type btcxd uses).
+//    "witness_v2_p2mr", the type the BTCX node uses).
 //  - one mempool tx.
 // All bytes are deterministic pseudo-random data; nothing here is a real key or signature.
 

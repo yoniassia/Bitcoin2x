@@ -1,4 +1,4 @@
-// Minimal Bitcoin Core JSON-RPC client (works with btcxd) using only node:http / node:https.
+// Minimal Bitcoin Core JSON-RPC client (works with the BTCX node) using only node:http / node:https.
 // Auth: rpcuser/rpcpassword, or the node's .cookie file (re-read on every call, so a
 // node restart that rotates the cookie needs no explorer restart).
 
