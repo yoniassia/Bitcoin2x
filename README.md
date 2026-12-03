@@ -69,7 +69,7 @@ real integration data.
 | RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction` | Implemented |
 | Wallet holding post-quantum keys | Not yet; keys are passed to `signp2mrtransaction` |
 | Block explorer and faucet | Implemented, tested against a mock node |
-| Website | Live at https://bitcoin2x-website.vercel.app |
+| Website | Live at https://bitcoin2x.org |
 | Public btcxtest seed nodes | Not running yet |
 | Continuous integration | GitHub Actions builds `core/` and runs all unit and functional tests on every pull request ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)); Gitleaks scans for secrets |
 | Releases | None yet ([GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases)) |
@@ -314,7 +314,7 @@ systemd unit and TLS proxy examples: [`explorer/README.md`](explorer/README.md).
 
 ## Website (website/)
 
-Static bitcoin2x.org site, zero-dependency Node build (npm run build -> website/dist, npm test runs the BIP 360 P2MR vectors). Hosted on Vercel project "bitcoin2x-website" (root directory website/), live at https://bitcoin2x-website.vercel.app and https://bitcoin2x.org once DNS is pointed. GoDaddy DNS: A @ 216.150.1.1, A @ 216.150.16.1, CNAME www -> 98e2b25cc21e2f7a.vercel-dns-016.com. A Cloudflare config (wrangler.jsonc) is included as the long-term option. Full details: website/README.md.
+The public site at https://bitcoin2x.org: a zero-dependency Node build (`npm run build` → `website/dist`; `npm test` runs the BIP 360 P2MR vectors). It includes the live block explorer, the faucet form, and the [Run a node](https://bitcoin2x.org/run-a-node/) page with copy-paste prompts for AI agents. Production deploys from `master`. Details: [`website/README.md`](website/README.md); hosting and DNS: [`website/DEPLOY.md`](website/DEPLOY.md).
 
 ## Testing
 

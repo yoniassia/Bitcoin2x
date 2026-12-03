@@ -58,7 +58,7 @@ expose only port 19777 (BTCX P2P), plus 80 and 443 on the explorer. RPC listens 
 ## DNS
 
 `bitcoin2x.org` uses GoDaddy's nameservers (`ns19.domaincontrol.com`, `ns20.domaincontrol.com`), so
-these records are added at GoDaddy, not at Vercel or Hetzner:
+these records are added at GoDaddy, not at the web host or Hetzner:
 
 | Type | Name | Value | TTL | Server |
 |---|---|---|---|---|
@@ -78,7 +78,7 @@ Steps at GoDaddy:
    TTL 1 Hour. Save.
 5. Add the other two the same way, with Names `seed.testnet` and `seed2.testnet`.
 6. Leave the existing records alone. The `@` A records (216.150.1.1 and 216.150.16.1) and any `www`
-   record serve the website on Vercel.
+   record serve the website.
 
 New records usually work within minutes; GoDaddy says up to 48 hours. To check:
 
