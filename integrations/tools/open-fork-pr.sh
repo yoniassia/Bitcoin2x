@@ -19,6 +19,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 title=$(sed -n '1s/^# //p' "$dir/PR.md")
 work=${WORK:-${TMPDIR:-/tmp}/btcx-integrations}
 
+if ! compgen -G "$dir/patches/*.patch" >/dev/null; then
+  echo "$NAME has no patches in this folder: it is a proposal, not a code PR."
+  echo "Open an issue or discussion on $REPO_URL using $dir/PR.md as the text."
+  exit 0
+fi
+
 if [[ "$REPO_URL" != https://github.com/* ]]; then
   echo "$NAME is not on GitHub ($REPO_URL)."
   echo "Apply the patches with tools/apply.sh, push the branch to your own fork there and"

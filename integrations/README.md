@@ -1,0 +1,71 @@
+# BTCX integrations for open-source wallets and mining pools
+
+Patches and upgrade notes that add the BTCX testnet and BIP 360 P2MR
+(post-quantum) outputs to existing open-source Bitcoin projects, ready to offer
+upstream as pull requests. The wallet-side rules they all follow are in
+[SPEC.md](SPEC.md); every port is tested against the same
+[vectors](vectors/btcx-wallet-vectors.json), and CI
+([btcx-integrations.yml](../.github/workflows/btcx-integrations.yml)) applies
+each patch to its pinned upstream commit and runs its tests.
+
+**Nothing here has been submitted to any upstream project.** Each folder's
+`PR.md` is the draft text; submitting is the maintainer-facing step and is done
+by hand (below).
+
+## Status
+
+* **Tested end to end**: in CI, the integration derives a P2MR address, a real
+  BTCX node funds it, the integration signs the post-quantum spend and the node
+  accepts and mines it (for ckpool: mines a block paying a P2MR address and
+  spends the coinbase).
+* **Patch with unit tests**: applies upstream and passes its own tests plus new
+  BTCX tests, but has not been run against a node.
+* **Proposal**: no code; README explains what would change and PR.md is the
+  text for an issue or discussion.
+
+### Wallets
+
+| Project | Upstream | Folder | Status |
+|---|---|---|---|
+| Bitcoin Core | [bitcoin/bitcoin](https://github.com/bitcoin/bitcoin) | [bitcoin-core](bitcoin-core/) | Native: BTCX's node is a Core fork ([core/](../core/)) |
+| Electrum (+ ElectrumX) | [spesmilo/electrum](https://github.com/spesmilo/electrum), [spesmilo/electrumx](https://github.com/spesmilo/electrumx) | [electrum](electrum/) | Tested end to end (ElectrumX: patch, unit-checked) |
+| Sparrow (drongo) | [sparrowwallet/drongo](https://github.com/sparrowwallet/drongo), [sparrowwallet/sparrow](https://github.com/sparrowwallet/sparrow) | [sparrow](sparrow/) | drongo tested end to end; app patch not built |
+| BDK | [bitcoindevkit/bdk_wallet](https://github.com/bitcoindevkit/bdk_wallet) | [bdk](bdk/) | Crate and example wallet tested end to end; upstream is a proposal |
+| BlueWallet (bitcoinjs-lib) | [BlueWallet/BlueWallet](https://github.com/BlueWallet/BlueWallet), [bitcoinjs/bitcoinjs-lib](https://github.com/bitcoinjs/bitcoinjs-lib) | [bluewallet](bluewallet/) | bitcoinjs-lib patch with unit tests; app is a proposal |
+| Specter (embit) | [cryptoadvance/specter-desktop](https://github.com/cryptoadvance/specter-desktop), [diybitcoinhardware/embit](https://github.com/diybitcoinhardware/embit) | [specter](specter/) | embit patch with unit tests |
+| Wasabi | [WalletWasabi/WalletWasabi](https://github.com/WalletWasabi/WalletWasabi) | [wasabi](wasabi/) | Proposal |
+| Nunchuk | [nunchuk-io/libnunchuk](https://github.com/nunchuk-io/libnunchuk) | [nunchuk](nunchuk/) | Proposal |
+| Blockstream Green | [Blockstream/gdk](https://github.com/Blockstream/gdk) | [blockstream-green](blockstream-green/) | Proposal |
+| Liana | [wizardsardine/liana](https://github.com/wizardsardine/liana) | [liana](liana/) | Proposal (needs a P2MR miniscript descriptor) |
+
+### Mining pools
+
+| Project | Upstream | Folder | Status |
+|---|---|---|---|
+| ckpool | [bitbucket.org/ckolivas/ckpool](https://bitbucket.org/ckolivas/ckpool) | [ckpool](ckpool/) | Tested end to end |
+| public-pool | [benjamin-wilson/public-pool](https://github.com/benjamin-wilson/public-pool) | [public-pool](public-pool/) | Patch with unit tests |
+| DATUM Gateway | [OCEAN-xyz/datum_gateway](https://github.com/OCEAN-xyz/datum_gateway) | [datum](datum/) | Patch with unit tests |
+| Stratum V2 (SRI) | [stratum-mining/stratum](https://github.com/stratum-mining/stratum) | [stratum-v2](stratum-v2/) | Should work by configuration; untested |
+
+## Using a patch
+
+```sh
+integrations/tools/apply.sh integrations/electrum ./work   # clone upstream at the pinned commit, apply patches
+cd work/electrum && python -m pytest tests/test_p2mr.py
+```
+
+Each folder's README has its build and test commands. The end-to-end harness
+is [tools/e2e/run_e2e.py](tools/e2e/run_e2e.py); it needs a BTCX `bitcoind`
+built from [core/](../core/).
+
+## Submitting upstream
+
+[tools/open-fork-pr.sh](tools/open-fork-pr.sh) runs as you with the GitHub
+CLI. By default it forks the project into your account, pushes the
+`btcx-p2mr` branch and opens a PR **inside your fork** for review. With
+`--upstream` it opens a draft PR on the real project, which is public and
+reaches its maintainers, so read the folder's PR.md first. Proposal folders
+print the issue text instead, and ckpool (Bitbucket) prints manual steps.
+
+Most maintainers will not merge testnet-only support for a proposed soft fork,
+so the PRs are written as drafts that ask for review and say so plainly.

@@ -132,7 +132,7 @@ jobs:
         run: PYTHONPATH=../src python run_tests.py
       - name: bitcoinjs-lib
         working-directory: work/bitcoinjs-lib
-        run: npm ci --no-audit --no-fund && npm run build && npx mocha -r ts-node/register test/btcxtest.spec.ts test/address.spec.ts
+        run: npm ci --no-audit --no-fund && npm run build && npm run mocha:ts -- test/btcxtest.spec.ts test/address.spec.ts
 
   e2e:
     name: end to end against a BTCX node
