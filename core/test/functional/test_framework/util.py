@@ -583,16 +583,15 @@ def get_temp_default_datadir(temp_dir: pathlib.Path) -> tuple[dict, pathlib.Path
     """Return os-specific environment variables that can be set to make the
     GetDefaultDataDir() function return a datadir path under the provided
     temp_dir, as well as the complete path it would return."""
-    # BTCX: default data directory names (see GetDefaultDataDir in src/common/args.cpp)
     if platform.system() == "Windows":
         env = dict(APPDATA=str(temp_dir))
-        datadir = temp_dir / "BTCX"
+        datadir = temp_dir / "Bitcoin"
     else:
         env = dict(HOME=str(temp_dir))
         if platform.system() == "Darwin":
-            datadir = temp_dir / "Library/Application Support/BTCX"
+            datadir = temp_dir / "Library/Application Support/Bitcoin"
         else:
-            datadir = temp_dir / ".btcx"
+            datadir = temp_dir / ".bitcoin"
     return env, datadir
 
 
