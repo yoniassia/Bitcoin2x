@@ -66,6 +66,9 @@ protection). Neither can run a full node, so the explorer, faucet and seeds need
    `createp2mraddress`, `signp2mrtransaction`, `feature_btcx_p2mr.py` end to end.
 4. **Upstream regressions (done).** All 376 unit test suites pass; 277 functional tests pass and 3
    need IPv6, which the test container lacks.
+4b. **Continuous integration (done).** GitHub Actions builds `core/` and runs the unit, BTCX and
+   functional tests on every pull request (`.github/workflows/btcx-ci.yml`). Long runs go there
+   rather than to local machines.
 5. **Launch (next).** Fix the fork height, import testnet4 history on two seed nodes, mine the first
    BTCX block, start the explorer and faucet, publish signed binaries.
 6. **Wallet (next).** `mr()` descriptors with post-quantum keys, PSBT fields, Qt support.

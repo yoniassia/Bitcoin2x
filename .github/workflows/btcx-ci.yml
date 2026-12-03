@@ -36,7 +36,7 @@ jobs:
             libevent-dev libboost-dev libsqlite3-dev
 
       - name: Restore compiler cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-core-${{ runner.os }}-${{ github.sha }}
@@ -53,6 +53,15 @@ jobs:
       - name: Build
         working-directory: core
         run: cmake --build build -j "$(nproc)"
+
+      # Saved straight after the build, and even when the run is cancelled or a test fails,
+      # so the next run starts from a warm cache.
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-core-${{ runner.os }}-${{ github.sha }}
 
       - name: Unit tests
         working-directory: core

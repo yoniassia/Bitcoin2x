@@ -70,6 +70,7 @@ real integration data.
 | Block explorer and faucet | Implemented, tested against a mock node |
 | Website | Live at https://bitcoin2x-website.vercel.app |
 | Public btcxtest seed nodes | Not running yet |
+| Continuous integration | GitHub Actions builds `core/` and runs all unit and functional tests on every pull request ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)); Gitleaks scans for secrets |
 | Releases | None yet ([GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases)) |
 
 ## Repository layout
@@ -82,6 +83,7 @@ real integration data.
 | [`explorer/`](explorer/) | Block explorer and testnet faucet (Node.js, zero dependencies) | [`explorer/README.md`](explorer/README.md) |
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build) | [`website/README.md`](website/README.md) |
 | [`docs/`](docs/) | Fork plan and design notes | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
+| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
 
 The files at the root from the earlier Node/Express "hello world" (`web.js`, `Procfile`, `static/`,
 `node_modules/`) are left as they were.
@@ -283,7 +285,11 @@ Static bitcoin2x.org site, zero-dependency Node build (npm run build -> website/
 
 ## Testing
 
-Everything below was run on this branch on 3 December 2026 (Linux x86_64, GCC 13).
+Every pull request that touches `core/` or `explorer/` runs the same suites on GitHub Actions
+([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)): build, `ctest`, `feature_btcx_p2mr.py`, the full
+functional suite and the explorer tests. Results are on the pull request's Checks tab.
+
+The numbers below are from a local run on 3 December 2026 (Linux x86_64, GCC 13).
 
 | Suite | Command | Result |
 |---|---|---|

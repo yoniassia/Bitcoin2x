@@ -49,6 +49,12 @@ Windows, `~/Library/Application Support/BTCX` on macOS).
     build/test/functional/test_runner.py -j$(nproc)    # functional tests
     build/test/functional/feature_btcx_p2mr.py         # just the BTCX end-to-end test
 
+The same suites run on GitHub Actions for every pull request that touches `core/`
+([`.github/workflows/btcx-ci.yml`](../.github/workflows/btcx-ci.yml)).
+
+`p2mr_tests` checks the 7 official BIP 360 construction vectors and every P2MR spend rule.
+`pqc_tests` checks the post-quantum code against NIST ACVP vectors.
+
 `feature_btcx_p2mr.py` covers post-quantum spends with every algorithm, mixed
 Schnorr and post-quantum trees, hybrid leaves, every failure path, the BIP 360
 depth-zero rule, and the soft-fork behaviour: a node without the rules accepts
@@ -77,8 +83,9 @@ are passed to `signp2mrtransaction`); that is the next milestone.
 | btcxtest chain type | `src/util/chaintype.{h,cpp}`, `src/chainparams{,base}.cpp`, `src/common/args.cpp` |
 | Policy and output types | `src/policy/policy.{h,cpp}`, `src/script/solver.{h,cpp}`, `src/addresstype.cpp` |
 | RPC and wallet | `src/rpc/btcx.cpp`, `src/rpc/rawtransaction.cpp`, `src/wallet/*` |
-| Tests | `src/test/script_tests.cpp`, `src/test/pqc_tests.cpp`, `test/functional/feature_btcx_p2mr.py` |
+| Tests | `src/test/p2mr_tests.cpp`, `src/test/pqc_tests.cpp`, `src/test/script_tests.cpp`, `test/functional/feature_btcx_p2mr.py` |
 | Tools | `contrib/btcx/import-parent-blocks.py` |
+| CI | `../.github/workflows/btcx-ci.yml` |
 
 Everything else is upstream Bitcoin Core v32.1 (commit `f0de87f0`). Upstream's
 own README is [README.md](README.md).
