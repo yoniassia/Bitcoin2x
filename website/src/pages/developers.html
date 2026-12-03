@@ -63,6 +63,7 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
     <tr><td>SLH-DSA-SHA2-128s (FIPS 205)</td><td>Conservative hash-based fallback that does not rely on lattices</td><td>Being integrated</td></tr>
     <tr><td>Schnorr (BIP 340)</td><td>Classical leaves and hybrid trees</td><td>Supported, unchanged</td></tr>
   </table>
+  <p>Each post-quantum check is charged a validation weight against the tapscript budget: <b>150</b> for ML-DSA-44, <b>400</b> for ML-DSA-87 and <b>1,200</b> for SLH-DSA (a Schnorr check is 50). Measured one-input transactions are 1,027 vB (ML-DSA-44), 1,899 vB (ML-DSA-87) and 2,065 vB (SLH-DSA-SHA2-128s).</p>
   <p>Exact opcodes, leaf versions and signature-hash rules will be documented here alongside the node release. Until then, treat any opcode name you see on this site as illustrative.</p>
 
   <h2 id="network">Network parameters</h2>
