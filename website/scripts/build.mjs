@@ -6,6 +6,8 @@ const root = new URL("..", import.meta.url).pathname;
 const SRC = join(root, "src/pages");
 const DIST = join(root, "dist");
 const SITE = "https://bitcoin2x.org";
+// BTCX explorer API base URLs, tried in order by /explorer/. Override with BTCX_EXPLORER_API (space-separated).
+const EXPLORER_API = process.env.BTCX_EXPLORER_API || "https://explorer.bitcoin2x.org https://5-222-62-161.sslip.io";
 
 const NAV = [
   ["how-it-works", "How it works"],
@@ -14,6 +16,7 @@ const NAV = [
   ["download", "Download"],
   ["developers", "Developers"],
   ["testnet", "Testnet"],
+  ["explorer", "Explorer"],
   ["community", "Community"],
   ["faq", "FAQ"],
 ];
@@ -56,7 +59,7 @@ ${body}
 <footer class="site"><div class="wrap">
   <div class="cols">
     <div><h4>Bitcoin2x</h4><a href="/how-it-works/">How it works</a><a href="/bip-360/">BIP 360 explained</a><a href="/faq/">FAQ</a></div>
-    <div><h4>Use it</h4><a href="/getting-started/">Get started</a><a href="/download/">Download</a><a href="/testnet/">Testnet, faucet, explorer</a></div>
+    <div><h4>Use it</h4><a href="/getting-started/">Get started</a><a href="/download/">Download</a><a href="/testnet/">Testnet and faucet</a><a href="/explorer/">Block explorer</a></div>
     <div><h4>Build</h4><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 spec</a></div>
     <div><h4>Community</h4><a href="/community/">Get involved</a><a href="/community/#security">Report a vulnerability</a></div>
   </div>
@@ -84,7 +87,7 @@ for (const f of readdirSync(SRC).filter((f) => f.endsWith(".html"))) {
   if (!m) throw new Error(`${f}: missing front-matter comment`);
   const meta = JSON.parse(m[1]);
   const slug = basename(f, ".html");
-  const body = raw.slice(m[0].length).replace(/<section class="page-head[^"]*">[\s\S]*?<\/section>/, (h) => `<div class="page-head-band">${h}</div>`);
+  const body = raw.slice(m[0].length).replaceAll("{{EXPLORER_API}}", EXPLORER_API).replace(/<section class="page-head[^"]*">[\s\S]*?<\/section>/, (h) => `<div class="page-head-band">${h}</div>`);
   const html = layout({ slug, ...meta, body });
   if (slug === "404") { writeFileSync(join(DIST, "404.html"), html); continue; }
   const outDir = slug === "index" ? DIST : join(DIST, slug);
