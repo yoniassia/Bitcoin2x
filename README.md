@@ -65,7 +65,7 @@ real integration data.
 |---|---|
 | BIP 360 P2MR consensus (v0.12.1) | Implemented in `core/`, tested against the BIP 360 test vectors |
 | Post-quantum leaf (0xc2, `OP_CHECKSIGPQ`) | Implemented; ML-DSA-44, ML-DSA-87, SLH-DSA-SHA2-128s pass the NIST ACVP vectors |
-| btcxtest chain parameters | Implemented; fork height provisional (171,359) |
+| btcxtest chain parameters | Implemented; fork height 163,295 (fixed at launch) |
 | RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction` | Implemented |
 | Wallet holding post-quantum keys | Not yet; keys are passed to `signp2mrtransaction` |
 | Block explorer and faucet | Implemented, tested against a mock node |
@@ -84,8 +84,9 @@ real integration data.
 | [`explorer/`](explorer/) | Block explorer and testnet faucet (Node.js, zero dependencies) | [`explorer/README.md`](explorer/README.md) |
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build) | [`website/README.md`](website/README.md) |
 | [`docs/`](docs/) | Fork plan, node guide and specifications: [post-quantum leaf](docs/btcx-pq-leaf.md), [btcxtest network](docs/btcxtest.md) | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
-| [`contrib/`](contrib/) | `import-parent-blocks.py` (copies testnet4 blocks into a btcxtest node) and `make-core-patch.sh` (writes `patches/`) | |
-| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
+| [`contrib/`](contrib/) | `install-node.sh` (one-command node install), `import-parent-blocks.py` (copies testnet4 blocks into a btcxtest node) and `make-core-patch.sh` (writes `patches/`) | [`docs/run-a-node.md`](docs/run-a-node.md) |
+| [`infra/hetzner/`](infra/hetzner/) | Scripts that create and run the live testnet servers on Hetzner Cloud | [`infra/hetzner/README.md`](infra/hetzner/README.md) |
+| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `btcx-testnet.yml` (deploys the testnet servers), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
 
 The files at the root from the earlier Node/Express "hello world" (`web.js`, `Procfile`, `static/`,
 `node_modules/`) are left as they were.
@@ -94,9 +95,9 @@ The files at the root from the earlier Node/Express "hello world" (`web.js`, `Pr
 
 ```
                     Bitcoin testnet4                                   BTCX (btcxtest)
-  genesis ── ... ── block 171,359 ──┬── 171,360 ── ... (testnet4 continues, unchanged)
+  genesis ── ... ── block 163,295 ──┬── 163,296 ── ... (testnet4 continues, unchanged)
                                     │
-                                    └── 171,360 ── 171,361 ── ...   P2MR + post-quantum leaf active
+                                    └── 163,296 ── 163,297 ── ...   P2MR + post-quantum leaf active
                                         (difficulty reset,            magic f3b758d2, port 19777
                                          new network magic)           addresses tbtcx1z...
 ```
@@ -198,11 +199,11 @@ Full description: [`docs/btcxtest.md`](docs/btcxtest.md).
 | | btcxtest |
 |---|---|
 | Flag | `-btcxtest` (or `-chain=btcxtest`) |
-| History | Bitcoin testnet4 up to height 171,359 (provisional, final value on launch day) |
-| First BTCX block | 171,360, mined at the new minimum difficulty |
+| History | Bitcoin testnet4 up to height 163,295 (fixed at launch, 2026-12-03) |
+| First BTCX block | 163,296, mined at the new minimum difficulty |
 | Proof-of-work limit after the fork | `0x1e00ffff`, 256 times easier than testnet4, so CPUs can mine |
 | Network magic | `f3 b7 58 d2` |
-| Ports | P2P 19777, RPC 19778 |
+| Ports | P2P 19777, RPC 19776 |
 | Address prefix | `tbtcx` (P2MR: `tbtcx1z...`); Base58 prefixes as testnet |
 | Data directory | `~/.bitcoin/btcxtest/` (Bitcoin Core's data directory, own subdirectory) |
 | DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` (not running yet) |
@@ -245,8 +246,19 @@ cli signp2mrtransaction <raw hex> 0 <leaf script> <control block> \
 cli sendrawtransaction <signed hex>
 ```
 
-On the test network, use `-btcxtest` instead of `-regtest`, and see
-[`docs/btcxtest.md`](docs/btcxtest.md) for importing the shared testnet4 history.
+On the test network, use `-btcxtest` instead of `-regtest`. A new node downloads the whole history
+from the seed nodes; [`docs/btcxtest.md`](docs/btcxtest.md) describes the network.
+
+## Run a testnet node
+
+The live `btcxtest` network has two seed nodes, a miner, a [block explorer](https://explorer.bitcoin2x.org)
+and a faucet. To add a node on any Ubuntu server (Oracle Cloud Always Free, Hetzner, DigitalOcean,
+Vultr, Linode), run:
+
+    curl -fsSL https://raw.githubusercontent.com/yoniassia/Bitcoin2x/master/contrib/install-node.sh | sudo bash
+
+Step-by-step guide, including Oracle Cloud's firewall settings: [`docs/run-a-node.md`](docs/run-a-node.md).
+How the seed servers themselves are run: [`infra/hetzner/README.md`](infra/hetzner/README.md).
 
 ## Node and wallet (core/)
 

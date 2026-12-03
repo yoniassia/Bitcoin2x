@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy testnet4 history up to the BTCX fork height into the btcxtest node
+After=bitcoind@btcxtest.service bitcoind@testnet4.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/btcx/src/remote/import.sh
+
+# A run cut short (for example by a node restart during a deploy) is retried.
+Restart=on-failure
+RestartSec=120

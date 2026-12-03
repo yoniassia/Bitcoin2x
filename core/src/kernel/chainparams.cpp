@@ -470,8 +470,9 @@ public:
 class CBTCXTestParams : public CTestNet4Params {
 public:
     //! Last block shared with testnet4. The block after it must start a difficulty period
-    //! (multiple of 2016). Provisional until launch day; see docs/btcxtest.md.
-    static constexpr int BTCX_TESTNET_FORK_HEIGHT{2016 * 85 - 1}; // 171359
+    //! (multiple of 2016). Fixed at launch on 2026-12-03 to the last such height below the testnet4
+    //! tip (164,641); see docs/btcxtest.md.
+    static constexpr int BTCX_TESTNET_FORK_HEIGHT{2016 * 81 - 1}; // 163295
 
     explicit CBTCXTestParams(const TestNetOptions& opts) : CTestNet4Params(opts)
     {

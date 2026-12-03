@@ -21,7 +21,7 @@ function nonNegativeInt(name, value, fallback) {
 }
 
 export function loadConfig(env = process.env) {
-  const url = new URL(env.BTCX_RPC_URL || 'http://127.0.0.1:19778');
+  const url = new URL(env.BTCX_RPC_URL || 'http://127.0.0.1:19776');
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     throw new Error('BTCX_RPC_URL must start with http:// or https://');
   }

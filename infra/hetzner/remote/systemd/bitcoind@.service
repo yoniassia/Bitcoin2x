@@ -1,0 +1,20 @@
+[Unit]
+Description=BTCX node (bitcoind -chain=%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bitcoin
+Group=bitcoin
+ExecStart=/opt/btcx/bin/bitcoind -conf=/etc/bitcoin/bitcoin.conf -datadir=/var/lib/bitcoin -chain=%i
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=600
+LimitNOFILE=8192
+UMask=0027
+PrivateTmp=true
+ProtectSystem=full
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

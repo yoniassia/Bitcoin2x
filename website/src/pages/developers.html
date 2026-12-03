@@ -71,14 +71,14 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
     <tr><th>Parameter</th><th>BTCX testnet</th></tr>
     <tr><td>Proof of work</td><td>SHA-256d</td></tr>
     <tr><td>P2MR witness version</td><td>2</td></tr>
-    <tr><td>Chain</td><td>"BTCX testnet", forked from Bitcoin testnet4 at a fork height set on launch day</td></tr>
+    <tr><td>Chain</td><td>"BTCX testnet", forked from Bitcoin testnet4 at height 163,295</td></tr>
     <tr><td>Address prefix (HRP)</td><td><code>tbtcx</code>, so P2MR addresses start with <code>tbtcx1z</code>. Regtest keeps Bitcoin's <code>bcrt</code> so the upstream test suite runs unchanged</td></tr>
     <tr><td>P2P port</td><td>19777</td></tr>
-    <tr><td>RPC port</td><td>19778</td></tr>
+    <tr><td>RPC port</td><td>19776</td></tr>
     <tr><td>Binaries</td><td>Bitcoin Core's names: <code>bitcoind</code>, <code>bitcoin-cli</code>, <code>bitcoin-wallet</code>, <code>bitcoin-tx</code>, <code>bitcoin-util</code>, <code>bitcoin-qt</code></td></tr>
     <tr><td>Chain flag / name</td><td><code>-btcxtest</code> / <code>btcxtest</code> (data dir <code>~/.bitcoin/btcxtest</code>)</td></tr>
     <tr><td>Network magic</td><td><code>f3 b7 58 d2</code></td></tr>
-    <tr><td>Fork height</td><td>Provisionally 171,359: testnet4 blocks up to there are shared and the first BTCX block is 171,360. Final value set on launch day</td></tr>
+    <tr><td>Fork height</td><td>163,295: testnet4 blocks up to there are shared and the first BTCX block is 163,296. Fixed at launch on 3 December 2026</td></tr>
     <tr><td>Minimum difficulty</td><td>256× easier than testnet4 after the fork, so CPU mining works</td></tr>
     <tr><td>P2MR scriptPubKey type</td><td><code>witness_v2_p2mr</code></td></tr>
     <tr><td>Mainnet</td><td>Not launched</td></tr>

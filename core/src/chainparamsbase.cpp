@@ -52,7 +52,7 @@ std::unique_ptr<CBaseChainParams> CreateBaseChainParams(const ChainType chain)
     case ChainType::REGTEST:
         return std::make_unique<CBaseChainParams>("regtest", 18443);
     case ChainType::BTCXTEST:
-        return std::make_unique<CBaseChainParams>("btcxtest", 19778);
+        return std::make_unique<CBaseChainParams>("btcxtest", 19776);
     }
     assert(false);
 }

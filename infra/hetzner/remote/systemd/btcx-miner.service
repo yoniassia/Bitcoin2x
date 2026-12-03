@@ -1,0 +1,13 @@
+[Unit]
+Description=BTCX testnet CPU miner
+After=bitcoind@btcxtest.service
+Requires=bitcoind@btcxtest.service
+
+[Service]
+EnvironmentFile=/etc/btcx/miner.env
+ExecStart=/opt/btcx/src/remote/miner.sh
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
