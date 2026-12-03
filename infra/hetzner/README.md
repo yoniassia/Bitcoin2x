@@ -57,16 +57,41 @@ expose only port 19777 (BTCX P2P), plus 80 and 443 on the explorer. RPC listens 
 
 ## DNS
 
-Point these A records at the servers' IPv4 addresses (printed by `apply` and `status`):
+`bitcoin2x.org` uses GoDaddy's nameservers (`ns19.domaincontrol.com`, `ns20.domaincontrol.com`), so
+these records are added at GoDaddy, not at Vercel or Hetzner:
 
-| Name | Server |
-|---|---|
-| `seed.testnet.bitcoin2x.org` | `btcx-seed1` |
-| `seed2.testnet.bitcoin2x.org` | `btcx-seed2` |
-| `explorer.bitcoin2x.org` | `btcx-seed2` |
+| Type | Name | Value | TTL | Server |
+|---|---|---|---|---|
+| A | `explorer` | `5.222.62.161` | 1 hour | `btcx-seed2` (explorer and faucet) |
+| A | `seed.testnet` | `178.105.98.246` | 1 hour | `btcx-seed1` |
+| A | `seed2.testnet` | `5.222.62.161` | 1 hour | `btcx-seed2` |
 
-Until `explorer.bitcoin2x.org` resolves, the explorer is reachable at
-`https://<explorer IPv4 with dashes>.sslip.io`, for which Caddy also gets a certificate.
+The IPv4 addresses are printed by the `apply` and `status` tasks; they stay the same unless a server
+is deleted and created again.
+
+Steps at GoDaddy:
+
+1. Sign in at [dcc.godaddy.com](https://dcc.godaddy.com) and open **My Products**, then **Domains**.
+2. Next to `bitcoin2x.org`, choose **DNS** (or open the domain and choose **Manage DNS**).
+3. Under **DNS Records**, choose **Add New Record**.
+4. Type `A`, Name `explorer` (only the part before `.bitcoin2x.org`), Value `5.222.62.161`,
+   TTL 1 Hour. Save.
+5. Add the other two the same way, with Names `seed.testnet` and `seed2.testnet`.
+6. Leave the existing records alone. The `@` A records (216.150.1.1 and 216.150.16.1) and any `www`
+   record serve the website on Vercel.
+
+New records usually work within minutes; GoDaddy says up to 48 hours. To check:
+
+    nslookup explorer.bitcoin2x.org          # should print 5.222.62.161
+    curl -sI https://explorer.bitcoin2x.org/api
+
+When `explorer.bitcoin2x.org` first resolves, Caddy on `btcx-seed2` gets its HTTPS certificate on the
+first request, which takes a few seconds. Until then the explorer is reachable at
+`https://5-222-62-161.sslip.io` (the explorer IPv4 with dashes), for which Caddy also has a
+certificate. The website's explorer page tries `explorer.bitcoin2x.org` first and falls back to it.
+
+The two `seed` names are DNS seeds in the node's chain parameters, so new nodes find the network
+through them; until they resolve, nodes connect through the IP addresses in `docs/btcxtest.md`.
 
 ## Removing the network
 

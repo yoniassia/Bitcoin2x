@@ -90,6 +90,15 @@ list prices for the plans named, and change over time.
 
 On any of them a 1 GB plan also works with `BTCX_PRUNE=2000`; the script adds swap for the build.
 
+## Vercel, Cloudflare and other serverless platforms
+
+A node can't run on Vercel or Cloudflare (Workers, Pages, or Containers). A node is a long-running
+process that keeps a 35 GB database on disk and accepts inbound TCP connections on port 19777.
+Serverless functions stop after seconds or minutes, have no lasting disk, and only answer HTTP.
+Cloudflare Containers also lose their disk when they stop and don't take raw inbound TCP. These
+platforms suit the website and an explorer front end, which is how `bitcoin2x.org` runs on Vercel,
+but the node itself needs a virtual server such as the ones above.
+
 ## Updating and removing
 
 Update to the latest code: run the install command again. Remove everything:

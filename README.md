@@ -84,8 +84,9 @@ real integration data.
 | [`explorer/`](explorer/) | Block explorer and testnet faucet (Node.js, zero dependencies) | [`explorer/README.md`](explorer/README.md) |
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build) | [`website/README.md`](website/README.md) |
 | [`docs/`](docs/) | Fork plan, node guide and specifications: [post-quantum leaf](docs/btcx-pq-leaf.md), [btcxtest network](docs/btcxtest.md) | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
-| [`contrib/`](contrib/) | `import-parent-blocks.py` (copies testnet4 blocks into a btcxtest node) and `make-core-patch.sh` (writes `patches/`) | |
-| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
+| [`contrib/`](contrib/) | `install-node.sh` (one-command node install), `import-parent-blocks.py` (copies testnet4 blocks into a btcxtest node) and `make-core-patch.sh` (writes `patches/`) | [`docs/run-a-node.md`](docs/run-a-node.md) |
+| [`infra/hetzner/`](infra/hetzner/) | Scripts that create and run the live testnet servers on Hetzner Cloud | [`infra/hetzner/README.md`](infra/hetzner/README.md) |
+| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `btcx-testnet.yml` (deploys the testnet servers), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
 
 The files at the root from the earlier Node/Express "hello world" (`web.js`, `Procfile`, `static/`,
 `node_modules/`) are left as they were.
@@ -245,8 +246,19 @@ cli signp2mrtransaction <raw hex> 0 <leaf script> <control block> \
 cli sendrawtransaction <signed hex>
 ```
 
-On the test network, use `-btcxtest` instead of `-regtest`, and see
-[`docs/btcxtest.md`](docs/btcxtest.md) for importing the shared testnet4 history.
+On the test network, use `-btcxtest` instead of `-regtest`. A new node downloads the whole history
+from the seed nodes; [`docs/btcxtest.md`](docs/btcxtest.md) describes the network.
+
+## Run a testnet node
+
+The live `btcxtest` network has two seed nodes, a miner, a [block explorer](https://explorer.bitcoin2x.org)
+and a faucet. To add a node on any Ubuntu server (Oracle Cloud Always Free, Hetzner, DigitalOcean,
+Vultr, Linode), run:
+
+    curl -fsSL https://raw.githubusercontent.com/yoniassia/Bitcoin2x/master/contrib/install-node.sh | sudo bash
+
+Step-by-step guide, including Oracle Cloud's firewall settings: [`docs/run-a-node.md`](docs/run-a-node.md).
+How the seed servers themselves are run: [`infra/hetzner/README.md`](infra/hetzner/README.md).
 
 ## Node and wallet (core/)
 
