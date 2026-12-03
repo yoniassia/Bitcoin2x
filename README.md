@@ -1,4 +1,4 @@
-# Bitcoin2x (BTX)
+# Bitcoin2x (BTCX)
 
 Bitcoin2x is an experimental, open-source fork of Bitcoin for testing quantum-resistant outputs on a
 public testnet:
@@ -10,7 +10,7 @@ public testnet:
 
 Testnet only (a fork of Bitcoin testnet4; mainnet is not launched). Test coins have no value.
 
-| | BTX testnet |
+| | BTCX testnet |
 |---|---|
 | Address prefix | `tbtx` (P2MR: `tbtx1z…`), regtest `btxrt` |
 | Ports | P2P 19777, RPC 19778 |
@@ -23,7 +23,7 @@ Testnet only (a fork of Bitcoin testnet4; mainnet is not launched). Test coins h
 | Folder | What |
 |---|---|
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build). See its README. |
-| [`core/`](core/) | BTX node and wallet: Bitcoin Core v32.1 plus BIP 360 P2MR and post-quantum signature changes. Build guide: `core/README-BTX.md`. |
+| [`core/`](core/) | BTCX node and wallet: Bitcoin Core v32.1 plus BIP 360 P2MR and post-quantum signature changes. Build guide: `core/README-BTCX.md`. |
 | [`docs/`](docs/) | Fork plan and design notes. |
 
 The files at the root from the earlier Node/Express "hello world" (`web.js`, `Procfile`, `static/`)

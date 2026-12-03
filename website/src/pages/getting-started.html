@@ -2,6 +2,15 @@
 <section class="page-head wrap narrow">
   <h1>Get started with Bitcoin2x</h1>
   <p>Everything on Bitcoin2x today happens on testnet. Pick what you want to do and follow the steps.</p>
+
+  <h2 id="exchanges">For exchanges and custodians</h2>
+  <p>The point of the BTCX testnet is to let you integrate before the Bitcoin community decides on activation, so you are ready on day one if it does.</p>
+  <ul>
+    <li><b>Deposits:</b> generate P2MR deposit addresses (<code>tbtx1z…</code> on testnet) and recognise witness version 2 outputs in your indexer.</li>
+    <li><b>Withdrawals:</b> accept P2MR destination addresses. Bech32m with witness version 2 is already valid under BIP 350, so many libraries only need a validation rule relaxed.</li>
+    <li><b>Fees:</b> post-quantum spends carry multi-kilobyte witnesses. Re-check your fee estimation and UTXO consolidation logic with real BTCX transactions.</li>
+    <li><b>Custody and HSMs:</b> test ML-DSA-87 key generation, backup and signing in your signing infrastructure. CNSA 2.0 hardware already targets ML-DSA-87.</li>
+  </ul>
 </section>
 
 <section class="wrap narrow">
@@ -9,19 +18,20 @@
     <a class="card" href="#users"><div class="icon">U</div><h3>Try it as a user</h3><p>Install a wallet, get test coins, make a P2MR transaction.</p></a>
     <a class="card" href="#node"><div class="icon">N</div><h3>Run a node</h3><p>Validate every block and help the testnet stay healthy.</p></a>
     <a class="card" href="#miners"><div class="icon">M</div><h3>Mine test blocks</h3><p>SHA-256 proof-of-work, CPU mining is enough on testnet.</p></a>
+    <a class="card" href="#exchanges"><div class="icon">E</div><h3>Integrate an exchange</h3><p>Deposits, withdrawals and custody with P2MR addresses.</p></a>
     <a class="card" href="/developers/"><div class="icon">D</div><h3>Build software</h3><p>Specs, RPC, test vectors and libraries.</p></a>
   </div>
 
   <h2 id="users">For users</h2>
   <ol class="steps">
-    <li><b>Install a BTX wallet.</b> Choose one on the <a href="/download/#wallets">download page</a>. The desktop node includes a full wallet.</li>
+    <li><b>Install a BTCX wallet.</b> Choose one on the <a href="/download/#wallets">download page</a>. The desktop node includes a full wallet.</li>
     <li><b>Create a post-quantum wallet.</b> Choose the P2MR + ML-DSA address type. Write down your recovery phrase. Test coins are worthless, but treat the habit seriously.</li>
     <li><b>Get test coins.</b> Paste your new address into the <a href="/testnet/#faucet">testnet faucet</a>.</li>
     <li><b>Send a transaction.</b> Send some coins to a friend's P2MR address, or back to the faucet, and watch it confirm in the <a href="/testnet/#explorer">explorer</a>. Notice how large the witness is compared with a Taproot spend.</li>
   </ol>
 
   <h2 id="node">Running a node</h2>
-  <p>A BTX node is a modified Bitcoin Core. If you have run <code>bitcoind</code> before, nothing here will surprise you.</p>
+  <p>A BTCX node is a modified Bitcoin Core. If you have run <code>bitcoind</code> before, nothing here will surprise you.</p>
   <table>
     <tr><th>Resource</th><th>Testnet recommendation</th></tr>
     <tr><td>CPU</td><td>2 cores or more (post-quantum signature checks cost more CPU than Schnorr)</td></tr>
@@ -42,8 +52,8 @@ cd btx-&lt;version&gt;/bin
 # create a wallet and a post-quantum address
 ./btx-cli -testnet createwallet "pq"
 ./btx-cli -testnet -rpcwallet=pq getnewaddress "" p2mr</code></pre>
-  <p>The node listens on P2P port <b>19777</b> and serves RPC on <b>19778</b>. P2MR addresses on the BTX testnet start with <code>tbtx1z</code>.</p>
-  <p class="note"><strong>No release yet.</strong> Binaries will be published on the <a href="https://github.com/yoniassia/Bitcoin2x/releases">GitHub releases page</a>. Until then you can <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/core/README-BTX.md">build from source</a>. The <code>p2mr</code> address type label and data directory are provisional.</p>
+  <p>The node listens on P2P port <b>19777</b> and serves RPC on <b>19778</b>. P2MR addresses on the BTCX testnet start with <code>tbtx1z</code>.</p>
+  <p class="note"><strong>No release yet.</strong> Binaries will be published on the <a href="https://github.com/yoniassia/Bitcoin2x/releases">GitHub releases page</a>. Until then you can <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/core/README-BTCX.md">build from source</a>. The <code>p2mr</code> address type label and data directory are provisional.</p>
 
   <h3>Configuration file</h3>
   <pre><code># ~/.btx/btx.conf
@@ -57,9 +67,9 @@ rpcport=19778
 port=19777</code></pre>
 
   <h2 id="miners">For miners</h2>
-  <p>BTX uses SHA-256 proof-of-work, exactly like Bitcoin. On testnet the difficulty is low enough that a CPU can find blocks.</p>
+  <p>BTCX uses SHA-256 proof-of-work, exactly like Bitcoin. On testnet the difficulty is low enough that a CPU can find blocks.</p>
   <pre><code># mine 10 blocks to your post-quantum address (testnet only)
 ADDR=$(./btx-cli -testnet -rpcwallet=pq getnewaddress "" p2mr)
 ./btx-cli -testnet generatetoaddress 10 "$ADDR"</code></pre>
-  <p>For pool or ASIC mining, point any Stratum-compatible software at a BTX node's <code>getblocktemplate</code> interface. Make sure your coinbase pays to a P2MR address, so the rewards are protected from the start.</p>
+  <p>For pool or ASIC mining, point any Stratum-compatible software at a BTCX node's <code>getblocktemplate</code> interface. Make sure your coinbase pays to a P2MR address, so the rewards are protected from the start.</p>
 </section>

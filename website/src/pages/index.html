@@ -1,4 +1,4 @@
-<!-- {"title":"Home","description":"Bitcoin2x (BTX) is an experimental Bitcoin fork that tests BIP 360 Pay-to-Merkle-Root outputs and post-quantum signatures on a public testnet."} -->
+<!-- {"title":"Home","description":"Bitcoin2x (BTCX) is an experimental Bitcoin fork that tests BIP 360 Pay-to-Merkle-Root outputs and post-quantum signatures on a public testnet."} -->
 <section class="hero">
   <svg class="lattice" viewBox="0 0 1200 500" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <defs><pattern id="lat" width="60" height="52" patternUnits="userSpaceOnUse"><path d="M0 26 L30 0 L60 26 L30 52 Z" fill="none" stroke="currentColor" stroke-width="0.6" opacity="0.25"/><circle cx="30" cy="0" r="1.6" fill="currentColor" opacity="0.4"/></pattern>
@@ -6,9 +6,9 @@
     <rect width="1200" height="500" fill="url(#lat)" mask="url(#m)" style="color:var(--accent)"/>
   </svg>
   <div class="wrap">
-    <span class="eyebrow">Public testnet · BIP 360 · ML-DSA</span>
+    <span class="eyebrow">Stage one of a proposed Bitcoin soft fork · Public testnet</span>
     <h1>Bitcoin, ready for the quantum era.</h1>
-    <p class="lead">Bitcoin2x (BTX) is an open-source fork of Bitcoin that puts quantum-resistant outputs into practice. It runs BIP 360 Pay-to-Merkle-Root (P2MR) outputs and lattice-based post-quantum signatures on a public testnet, so developers, miners and wallet makers can test the upgrade path before it is ever needed on mainnet.</p>
+    <p class="lead">Bitcoin2x (BTCX) is the first stage of a proposed quantum-resistant soft fork for Bitcoin. It runs BIP 360 Pay-to-Merkle-Root (P2MR) outputs and NIST post-quantum signatures on a public testnet today, so wallets, miners and exchanges can integrate and test the upgrade now, before the Bitcoin community reaches agreement on activating it.</p>
     <div class="btns">
       <a class="btn primary" href="/getting-started/">Get started</a>
       <a class="btn" href="/bip-360/">Read about BIP 360</a>
@@ -29,6 +29,15 @@
   <p>Bitcoin's signatures rely on elliptic-curve cryptography (secp256k1). A large enough quantum computer running Shor's algorithm could recover a private key from a public key. Millions of coins sit in outputs whose public keys are already visible on-chain, including every Taproot key-path output. Industry estimates put that figure at over six million BTC.</p>
   <p>Nobody knows when, or if, such a machine will exist. Upgrading a decentralised network takes years, though, so the tooling has to be built and tested long before it is urgent. Bitcoin2x is a place to do that work in the open.</p>
 
+  <h2 id="roadmap">From testnet to soft fork</h2>
+  <p>Bitcoin2x is designed as a staged path, not a rival coin. Each stage is open to anyone and none of them asks anything of Bitcoin itself.</p>
+  <ol class="steps">
+    <li><h3>Stage 1: BTCX testnet (now)</h3><p>A public testnet with BIP 360 P2MR outputs and ML-DSA-87, ML-DSA-44 and SLH-DSA signatures. Wallets, exchanges, custodians, pools and hardware makers integrate against real nodes and real blocks.</p></li>
+    <li><h3>Stage 2: integration and data</h3><p>Publish what integrators learn: transaction sizes, fees, validation cost, wallet UX and migration from Taproot. Feed it back into BIP 360 and the post-quantum signature proposals.</p></li>
+    <li><h3>Stage 3: soft-fork proposal for Bitcoin</h3><p>With working code, tested integrations and public data, the rules can be proposed to the Bitcoin community as a soft fork. Activation on Bitcoin is only ever decided by Bitcoin's users, node operators and miners.</p></li>
+  </ol>
+  <p>Because BIP 360 is a soft fork, software built for BTCX today should carry over to Bitcoin largely unchanged if and when the community activates it.</p>
+
   <h2 id="why-now">Why now: the December 2026 NSA advisory</h2>
   <p>On December 2, 2026 the US National Security Agency <a href="https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/">advised owners and vendors of national security systems to "immediately accelerate" their move to post-quantum cryptography</a>. The NSA said frontier AI companies had disclosed recent discoveries affecting the security of some cryptographic systems in use today, and that this, together with progress in quantum computing, is a significant threat. A joint statement from CISA, the NSA and the Office of the National Cyber Director added that these AI advances do not present an immediate and widespread threat.</p>
   <p>What it means, and what it doesn't:</p>
@@ -37,13 +46,13 @@
     <li>The NSA's own CNSA 2.0 suite still specifies lattice algorithms: <b>ML-DSA-87</b> for signatures and ML-KEM-1024 for key exchange, plus LMS/XMSS hash-based signatures for firmware. New national security system purchases must support CNSA 2.0 from January 1, 2027.</li>
     <li>Bitcoin was not mentioned. Cryptographers disagree on whether the advisory hints at new weaknesses in 256-bit elliptic curves like Bitcoin's secp256k1; the agencies have not said.</li>
   </ul>
-  <p>For Bitcoin2x the lesson is agility. P2MR script trees let one output carry several signature types, so if one scheme weakens, coins can move through another leaf. BTX is testing ML-DSA alongside a hash-based fallback for exactly this reason.</p>
+  <p>For Bitcoin2x the lesson is agility. P2MR script trees let one output carry several signature types, so if one scheme weakens, coins can move through another leaf. BTCX is testing ML-DSA alongside a hash-based fallback for exactly this reason.</p>
 
   <div class="grid">
     <a class="card" href="/how-it-works/"><div class="icon">1</div><h3>How it works</h3><p>What changes compared with Bitcoin, and what stays exactly the same.</p></a>
     <a class="card" href="/bip-360/"><div class="icon">2</div><h3>BIP 360 explained</h3><p>Pay-to-Merkle-Root outputs: Taproot's script trees without the quantum-exposed key path.</p></a>
-    <a class="card" href="/download/"><div class="icon">3</div><h3>Node and wallet</h3><p>Run a BTX testnet node, mine test blocks and make post-quantum transactions.</p></a>
-    <a class="card" href="/developers/"><div class="icon">4</div><h3>Build on BTX</h3><p>Specs, test vectors, RPC notes and an in-browser P2MR address builder.</p></a>
+    <a class="card" href="/download/"><div class="icon">3</div><h3>Node and wallet</h3><p>Run a BTCX testnet node, mine test blocks and make post-quantum transactions.</p></a>
+    <a class="card" href="/developers/"><div class="icon">4</div><h3>Build on BTCX</h3><p>Specs, test vectors, RPC notes and an in-browser P2MR address builder.</p></a>
   </div>
 
   <h2>Built on public research</h2>
@@ -52,8 +61,8 @@
     <li><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360, Pay-to-Merkle-Root</a> by Hunter Beast, Ethan Heilman and Isabel Foxen Duke, a draft soft-fork proposal for Bitcoin.</li>
     <li>NIST's post-quantum signature standards: ML-DSA (FIPS 204, formerly CRYSTALS-Dilithium) and SLH-DSA (FIPS 205, formerly SPHINCS+).</li>
     <li>The first working BIP 360 deployment, on BTQ Technologies' Bitcoin Quantum Testnet v0.3.0 <a href="https://crypto.news/btq-deploys-first-working-bip-360-implementation-on-bitcoin-quantum-testnet/">announced in March 2026</a>, which showed the full lifecycle (address creation, funding, signing, mempool, confirmation) working with ML-DSA signatures.</li>
-    <li>Bitcoin Core, the reference implementation that every BTX node is derived from.</li>
+    <li>Bitcoin Core, the reference implementation that every BTCX node is derived from.</li>
   </ul>
 
-  <div class="note"><strong>This is experimental software.</strong> BTX testnet coins have no monetary value and the network may be reset. Never send real bitcoin to a BTX address, and never reuse mainnet keys on testnet.</div>
+  <div class="note"><strong>This is experimental software.</strong> BTCX testnet coins have no monetary value and the network may be reset. Never send real bitcoin to a BTCX address, and never reuse mainnet keys on testnet.</div>
 </section>

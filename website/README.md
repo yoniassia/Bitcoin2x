@@ -1,6 +1,6 @@
 # bitcoin2x.org website
 
-Static website for Bitcoin2x (BTX), an experimental post-quantum Bitcoin testnet built on
+Static website for Bitcoin2x (BTCX), an experimental post-quantum Bitcoin testnet built on
 [BIP 360 Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)
 and NIST post-quantum signatures (ML-DSA, SLH-DSA).
 

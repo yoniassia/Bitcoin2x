@@ -6,8 +6,9 @@
 <section class="wrap narrow">
   <h2>The basics</h2>
   <details open><summary>What is Bitcoin2x?</summary><p>An experimental, open-source fork of Bitcoin that tests quantum-resistant outputs (BIP 360 P2MR) and post-quantum signatures on a public testnet.</p></details>
-  <details><summary>Is BTX a new coin I can buy?</summary><p>No. Bitcoin2x runs on testnet only, and testnet coins have no value. Anyone selling "BTX" as Bitcoin2x is not connected to this project. Other projects use the BTX ticker too, so check where you are.</p></details>
-  <details><summary>Does Bitcoin2x replace or compete with Bitcoin?</summary><p>No. It is a test network for ideas that could one day be proposed for Bitcoin. Bitcoin's own upgrade decisions belong to Bitcoin's users and developers.</p></details>
+  <details><summary>Is BTCX a new coin I can buy?</summary><p>No. Bitcoin2x runs on testnet only, and testnet coins have no value. Anyone selling "BTCX" as Bitcoin2x is not connected to this project. Only trust downloads linked from bitcoin2x.org.</p></details>
+  <details id="independent"><summary>Is this Bitcoin, or bitcoin.org?</summary><p>No. Bitcoin2x is an independent project and BTCX is a separate test network. This site borrows bitcoin.org's open-source (MIT) design, but it is not bitcoin.org and is not endorsed by it. Never send real bitcoin to a BTCX address.</p></details>
+  <details><summary>Does Bitcoin2x replace or compete with Bitcoin?</summary><p>No. It is the first stage of a proposed Bitcoin soft fork: a testnet where wallets, miners and exchanges can integrate BIP 360 and post-quantum signatures before the Bitcoin community reaches agreement. Whether anything is activated on Bitcoin is decided only by Bitcoin's users, node operators and miners.</p></details>
   <details><summary>Is this related to the 2017 "SegWit2x" fork?</summary><p>No. SegWit2x was a 2017 proposal to double Bitcoin's block size, and it was called off. Bitcoin2x shares only the name and has nothing to do with block size.</p></details>
   <details><summary>Is it affiliated with BTQ Technologies or the BIP 360 authors?</summary><p>No. Bitcoin2x builds on their public work and credits it, but it is an independent project.</p></details>
 
@@ -23,7 +24,7 @@
   <details><summary>Is P2MR fully quantum-safe?</summary><p>On its own, it protects against long-exposure attacks. Protecting the moment of spending also needs post-quantum signatures inside the leaf script, which is what Bitcoin2x adds on testnet.</p></details>
   <details><summary>Why are transactions bigger?</summary><p>An ML-DSA-44 signature is 2,420 bytes, against 64 bytes for Schnorr. Even with the witness discount, post-quantum spends cost more block space. See <a href="/how-it-works/">How it works</a>.</p></details>
   <details><summary>Do Lightning and multisig still work?</summary><p>Yes, in principle. They use script-path constructions (multisig, timelocks, hash locks) that can be placed in P2MR leaves. Wallets and protocols need updating to use them.</p></details>
-  <details><summary>What address prefix does P2MR use?</summary><p>On Bitcoin-format networks it is witness version 2, so addresses start with <code>bc1z</code> (mainnet) or <code>tb1z</code> (testnet). On the BTX testnet they start with <code>tbtx1z</code>, and on BTX regtest with <code>btxrt1z</code>.</p></details>
+  <details><summary>What address prefix does P2MR use?</summary><p>On Bitcoin-format networks it is witness version 2, so addresses start with <code>bc1z</code> (mainnet) or <code>tb1z</code> (testnet). On the BTCX testnet they start with <code>tbtx1z</code>, and on BTCX regtest with <code>btxrt1z</code>.</p></details>
 
   <h2>Using the testnet</h2>
   <details><summary>Where do I download the node?</summary><p>Releases are being prepared. The <a href="/download/">download page</a> will list signed builds.</p></details>

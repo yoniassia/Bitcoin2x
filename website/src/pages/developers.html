@@ -1,7 +1,7 @@
 <!-- {"title":"Developers","description":"Developer documentation for Bitcoin2x: P2MR construction, post-quantum signatures, RPC, test vectors and an in-browser P2MR address tool."} -->
 <section class="page-head wrap narrow">
   <h1>Developer documentation</h1>
-  <p>What you need to build wallets, explorers, Lightning-style contracts and tooling on BTX. If you know Taproot, you already know most of it.</p>
+  <p>What you need to build wallets, explorers, Lightning-style contracts and tooling on BTCX. If you know Taproot, you already know most of it.</p>
 </section>
 
 <section class="wrap narrow">
@@ -27,7 +27,7 @@
       <div class="row">
         <div><label for="ver">Leaf version</label><input id="ver" value="c0"></div>
         <div><label for="hrp">Address prefix (HRP)</label>
-          <select id="hrp"><option value="tbtx">tbtx (BTX testnet)</option><option value="btxrt">btxrt (BTX regtest)</option><option value="bc">bc (Bitcoin mainnet format)</option><option value="tb">tb (Bitcoin testnet / signet format)</option><option value="bcrt">bcrt (regtest)</option></select></div>
+          <select id="hrp"><option value="tbtx">tbtx (BTCX testnet)</option><option value="btxrt">btxrt (BTCX regtest)</option><option value="bc">bc (Bitcoin mainnet format)</option><option value="tb">tb (Bitcoin testnet / signet format)</option><option value="bcrt">bcrt (regtest)</option></select></div>
       </div>
       <button class="btn primary" type="submit">Build P2MR output</button>
     </form>
@@ -54,9 +54,9 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
   <p>Signature hashing follows BIP 341/342 "common signature message" rules, so existing tapscript signing code needs only small changes. The control block is 1 + 32m bytes instead of 33 + 32m.</p>
 
   <h2 id="pq">Post-quantum signatures</h2>
-  <p>BTX adds post-quantum signature verification for use inside P2MR leaves:</p>
+  <p>BTCX adds post-quantum signature verification for use inside P2MR leaves:</p>
   <table>
-    <tr><th>Scheme</th><th>Use</th><th>Status on BTX testnet</th></tr>
+    <tr><th>Scheme</th><th>Use</th><th>Status on BTCX testnet</th></tr>
     <tr><td>ML-DSA-87 (FIPS 204)</td><td>Default post-quantum signature; the level NSA CNSA 2.0 specifies</td><td>Being integrated</td></tr>
     <tr><td>ML-DSA-44 (FIPS 204)</td><td>Smaller, cheaper lattice signature</td><td>Being integrated</td></tr>
     <tr><td>LMS / XMSS (SP 800-208)</td><td>Stateful hash-based signatures, which CNSA 2.0 uses for firmware signing. Hard to use safely in wallets because state must never repeat</td><td>Research only</td></tr>
@@ -67,10 +67,10 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
 
   <h2 id="network">Network parameters</h2>
   <table>
-    <tr><th>Parameter</th><th>BTX testnet</th></tr>
+    <tr><th>Parameter</th><th>BTCX testnet</th></tr>
     <tr><td>Proof of work</td><td>SHA-256d</td></tr>
     <tr><td>P2MR witness version</td><td>2</td></tr>
-    <tr><td>Chain</td><td>"BTX testnet", forked from Bitcoin testnet4 at a fork height set on launch day</td></tr>
+    <tr><td>Chain</td><td>"BTCX testnet", forked from Bitcoin testnet4 at a fork height set on launch day</td></tr>
     <tr><td>Address prefix (HRP)</td><td><code>tbtx</code>, so P2MR addresses start with <code>tbtx1z</code>. Regtest: <code>btxrt</code></td></tr>
     <tr><td>P2P port</td><td>19777</td></tr>
     <tr><td>RPC port</td><td>19778</td></tr>
@@ -92,7 +92,7 @@ createrawtransaction / signrawtransactionwithwallet  # sign P2MR inputs</code></
     <li><a href="https://github.com/jbride/libbitcoinpqc-bindings">libbitcoinpqc bindings</a> (Rust and JavaScript examples moved out of the BIP repository).</li>
     <li><a href="https://docs.rs/crate/bitcoinpqc/">bitcoinpqc</a> Rust crate for Bitcoin-oriented post-quantum signatures.</li>
     <li><a href="https://csrc.nist.gov/pubs/fips/204/final">NIST FIPS 204 (ML-DSA)</a> and <a href="https://csrc.nist.gov/pubs/fips/205/final">FIPS 205 (SLH-DSA)</a>.</li>
-    <li><a href="https://github.com/yoniassia/Bitcoin2x/blob/master/core/README-BTX.md">Building the BTX node from source</a> (core/README-BTX.md).</li>
+    <li><a href="https://github.com/yoniassia/Bitcoin2x/blob/master/core/README-BTCX.md">Building the BTCX node from source</a> (core/README-BTCX.md).</li>
     <li>The <a href="/assets/p2mr.js">source of the P2MR tool on this page</a>, MIT-licensed and tested against the BIP 360 vectors.</li>
   </ul>
 </section>
