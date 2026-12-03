@@ -1,0 +1,7 @@
+[Unit]
+Description=Copy testnet4 history up to the BTCX fork height into the btcxtest node
+After=bitcoind@btcxtest.service bitcoind@testnet4.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/btcx/src/remote/import.sh

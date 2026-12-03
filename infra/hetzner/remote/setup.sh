@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+# Install or update a BTCX testnet server. Run as root from /opt/btcx/src/remote after the deploy
+# workflow has copied the repository files and binaries to /opt/btcx/src. Safe to run again.
+#
+# Usage: setup.sh <roles>     roles: comma-separated, from seed,import,miner,explorer
+# Environment: PEERS         space-separated IPv4 addresses of the other BTCX nodes
+#              MINER_ADDRESS address the miner pays to (miner role)
+#              EXPLORER_HOSTS hostnames Caddy serves the explorer on (explorer role)
+#              NODE_VERSION  Node.js version for the explorer
+set -euo pipefail
+ROLES=",${1:?usage: setup.sh <roles>},"
+has() { [[ $ROLES == *",$1,"* ]]; }
+SRC=/opt/btcx/src
+DATA=/var/lib/bitcoin
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -q
+apt-get install -y -q --no-install-recommends libevent-2.1-7t64 libevent-pthreads-2.1-7t64 \
+  libevent-extra-2.1-7t64 libsqlite3-0 python3 jq bc rsync ca-certificates curl xz-utils
+
+id bitcoin >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin bitcoin
+install -d -o bitcoin -g bitcoin -m 750 "$DATA"
+install -d -m 755 /opt/btcx/bin /etc/bitcoin /etc/btcx
+
+# Binaries: replace them only when they changed, then restart the nodes that use them.
+changed=0
+for b in bitcoind bitcoin-cli; do
+  if ! cmp -s "$SRC/bin/$b" "/opt/btcx/bin/$b"; then
+    install -m 755 "$SRC/bin/$b" "/opt/btcx/bin/$b.new" && mv "/opt/btcx/bin/$b.new" "/opt/btcx/bin/$b"
+    changed=1
+  fi
+done
+install -m 755 "$SRC/remote/btcx-cli" /usr/local/bin/btcx-cli
+install -m 755 "$SRC/remote/t4-cli" /usr/local/bin/t4-cli
+
+# Node configuration
+{
+  echo "# Written by infra/hetzner/remote/setup.sh. Local changes are overwritten on the next deploy."
+  echo "[btcxtest]"
+  echo "server=1"
+  echo "listen=1"
+  echo "rpcbind=127.0.0.1"
+  echo "rpcallowip=127.0.0.1"
+  echo "rpccookieperms=group"
+  echo "dbcache=1500"
+  echo "maxmempool=300"
+  has explorer && echo "txindex=1"
+  for p in ${PEERS:-}; do echo "addnode=$p:19777"; done
+  if has import; then
+    echo
+    echo "[testnet4]"
+    echo "server=1"
+    echo "listen=0"
+    echo "rpcbind=127.0.0.1"
+    echo "rpcallowip=127.0.0.1"
+    echo "rpccookieperms=group"
+    echo "dbcache=1500"
+    echo "disablewallet=1"
+  fi
+} > /etc/bitcoin/bitcoin.conf.new
+if ! cmp -s /etc/bitcoin/bitcoin.conf.new /etc/bitcoin/bitcoin.conf; then changed=1; fi
+mv /etc/bitcoin/bitcoin.conf.new /etc/bitcoin/bitcoin.conf
+chmod 644 /etc/bitcoin/bitcoin.conf
+
+install -m 644 "$SRC/remote/systemd/bitcoind@.service" /etc/systemd/system/
+install -m 644 "$SRC/remote/systemd/btcx-import.service" "$SRC/remote/systemd/btcx-import.timer" \
+  "$SRC/remote/systemd/btcx-miner.service" "$SRC/remote/systemd/btcx-explorer.service" /etc/systemd/system/
+systemctl daemon-reload
+
+systemctl enable bitcoind@btcxtest
+if (( changed )); then systemctl restart bitcoind@btcxtest; else systemctl start bitcoind@btcxtest; fi
+
+if has import && [[ ! -e $DATA/.import-done ]]; then
+  systemctl enable bitcoind@testnet4
+  if (( changed )); then systemctl restart bitcoind@testnet4; else systemctl start bitcoind@testnet4; fi
+  systemctl enable --now btcx-import.timer
+fi
+
+if has miner; then
+  if [[ -n ${MINER_ADDRESS:-} ]]; then
+    echo "MINER_ADDRESS=$MINER_ADDRESS" > /etc/btcx/miner.env
+    systemctl enable btcx-miner
+    systemctl restart btcx-miner
+  else
+    echo "miner role but no MINER_ADDRESS yet; miner not started"
+  fi
+fi
+
+if has explorer; then
+  apt-get install -y -q --no-install-recommends caddy
+  if [[ "$(/opt/node/bin/node --version 2>/dev/null)" != "v$NODE_VERSION" ]]; then
+    tarball="node-v$NODE_VERSION-linux-x64.tar.xz"
+    curl -fsSLO --output-dir /tmp "https://nodejs.org/dist/v$NODE_VERSION/$tarball"
+    curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" | grep " $tarball\$" > /tmp/node.sha256
+    (cd /tmp && sha256sum -c node.sha256)
+    rm -rf /opt/node && mkdir -p /opt/node && tar -xJf "/tmp/$tarball" -C /opt/node --strip-components=1
+  fi
+  id btcx-explorer >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin -G bitcoin btcx-explorer
+  install -d -o btcx-explorer -g btcx-explorer -m 750 /var/lib/btcx-explorer
+  rsync -a --delete "$SRC/explorer/" /opt/btcx/explorer/
+  if [[ ! -e /etc/btcx/explorer.env ]]; then
+    umask 077
+    cat > /etc/btcx/explorer.env <<ENV
+BTCX_RPC_URL=http://127.0.0.1:19778
+BTCX_RPC_COOKIE=$DATA/btcxtest/.cookie
+BTCX_FAUCET_WALLET=faucet
+BTCX_FAUCET_LOG=/var/lib/btcx-explorer/faucet-claims.jsonl
+BTCX_FAUCET_SECRET=$(openssl rand -hex 32)
+BTCX_TRUST_PROXY=1
+HOST=127.0.0.1
+PORT=3000
+ENV
+    chown root:btcx-explorer /etc/btcx/explorer.env; chmod 640 /etc/btcx/explorer.env
+    umask 022
+  fi
+  # Faucet wallet, loaded at every start once created.
+  for _ in $(seq 60); do btcx-cli getblockchaininfo >/dev/null 2>&1 && break; sleep 2; done
+  if ! btcx-cli listwallets | jq -e 'index("faucet")' >/dev/null; then
+    btcx-cli loadwallet faucet >/dev/null 2>&1 || btcx-cli -named createwallet wallet_name=faucet load_on_startup=true >/dev/null
+  fi
+  {
+    echo "# Written by infra/hetzner/remote/setup.sh"
+    echo "${EXPLORER_HOSTS// /, } {"
+    echo "  encode gzip"
+    echo "  reverse_proxy 127.0.0.1:3000"
+    echo "}"
+  } > /etc/caddy/Caddyfile
+  systemctl enable btcx-explorer
+  systemctl restart btcx-explorer
+  systemctl reload caddy || systemctl restart caddy
+fi
+echo "setup done: roles ${ROLES//,/ }"
