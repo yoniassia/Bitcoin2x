@@ -1,13 +1,14 @@
 name: BTCX CI
 
-# Builds BTCX Core (core/) and runs its unit and functional tests, and the explorer tests.
+# Builds the BTCX node (core/) and runs its unit and functional tests, checks that patches/ is the
+# exact difference between core/ and Bitcoin Core v32.1, and runs the explorer tests.
 # Only runs when those parts change; the website is built and checked by Vercel.
 on:
   push:
     branches: [master]
-    paths: ['core/**', 'explorer/**', '.github/workflows/btcx-ci.yml']
+    paths: ['core/**', 'patches/**', 'contrib/**', 'explorer/**', '.gitattributes', '.github/workflows/btcx-ci.yml']
   pull_request:
-    paths: ['core/**', 'explorer/**', '.github/workflows/btcx-ci.yml']
+    paths: ['core/**', 'patches/**', 'contrib/**', 'explorer/**', '.gitattributes', '.github/workflows/btcx-ci.yml']
   workflow_dispatch:
 
 permissions:
@@ -74,6 +75,15 @@ jobs:
       - name: Functional tests
         working-directory: core
         run: build/test/functional/test_runner.py -j "$(nproc)" --quiet --combinedlogslen=4000 --tmpdirprefix "${{ runner.temp }}"
+
+  core-patch:
+    name: core patch against Bitcoin Core v32.1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check patches/ against upstream
+        run: contrib/make-core-patch.sh --check
 
   explorer:
     name: explorer tests
