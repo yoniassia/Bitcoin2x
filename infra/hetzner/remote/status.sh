@@ -23,6 +23,5 @@ if systemctl is-enabled btcx-explorer >/dev/null 2>&1; then
   echo "explorer: $(curl -sS -m 5 http://127.0.0.1:3000/healthz 2>&1 | head -c 200)"
   echo "explorer api: $(curl -sS -m 10 http://127.0.0.1:3000/api 2>&1 | head -c 300)"
   journalctl -u btcx-explorer --no-pager -n 8 -o cat | sed 's/^/  explorer log: /'
-  sudo -u btcx-explorer test -r /var/lib/bitcoin/btcxtest/.cookie && echo "  cookie readable by explorer" || echo "  cookie NOT readable by explorer"
   btcx-cli -rpcwallet=faucet getbalances 2>/dev/null | jq -r '"faucet: trusted \(.mine.trusted), immature \(.mine.immature)"'
 fi

@@ -33,6 +33,17 @@ done
 install -m 755 "$SRC/remote/btcx-cli" /usr/local/bin/btcx-cli
 install -m 755 "$SRC/remote/t4-cli" /usr/local/bin/t4-cli
 
+# RPC login for the explorer, kept across deploys.
+if has explorer; then
+  if [[ ! -s /etc/btcx/explorer-rpc ]]; then
+    (umask 077; printf 'salt=%s\npassword=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > /etc/btcx/explorer-rpc)
+  fi
+  rpc_salt=$(sed -n 's/^salt=//p' /etc/btcx/explorer-rpc)
+  rpc_password=$(sed -n 's/^password=//p' /etc/btcx/explorer-rpc)
+  rpc_hmac=$(printf '%s' "$rpc_password" | openssl dgst -sha256 -hmac "$rpc_salt" -r | cut -d' ' -f1)
+  EXPLORER_RPCAUTH="explorer:${rpc_salt}\$${rpc_hmac}"
+fi
+
 # Node configuration
 {
   echo "# Written by infra/hetzner/remote/setup.sh. Local changes are overwritten on the next deploy."
@@ -45,7 +56,10 @@ install -m 755 "$SRC/remote/t4-cli" /usr/local/bin/t4-cli
   echo "dbcache=1500"
   echo "maxmempool=300"
   has explorer && echo "txindex=1"
-  for p in ${PEERS:-}; do echo "addnode=$p:19777"; done
+  # The other BTCX servers may download blocks even while this node is in initial block download.
+  for p in ${PEERS:-}; do echo "addnode=$p:19777"; echo "whitelist=download@$p"; done
+  # The explorer logs in with its own password; the cookie file stays private to the bitcoin user.
+  if has explorer; then echo "rpcauth=$EXPLORER_RPCAUTH"; fi
   if has import; then
     echo
     echo "[testnet4]"
@@ -105,7 +119,8 @@ if has explorer; then
     umask 077
     cat > /etc/btcx/explorer.env <<ENV
 BTCX_RPC_URL=http://127.0.0.1:19776
-BTCX_RPC_COOKIE=$DATA/btcxtest/.cookie
+BTCX_RPC_USER=explorer
+BTCX_RPC_PASSWORD=$rpc_password
 BTCX_FAUCET_WALLET=faucet
 BTCX_FAUCET_LOG=/var/lib/btcx-explorer/faucet-claims.jsonl
 BTCX_FAUCET_SECRET=$secret

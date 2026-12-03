@@ -168,7 +168,7 @@ jobs:
             if [[ ,$roles, == *,explorer,* ]]; then
               for url in "https://${ip//./-}.sslip.io/api" https://explorer.bitcoin2x.org/api; do
                 echo "public $url: $(curl -sS -m 20 -D - -o /tmp/api.json "$url" 2>&1 | grep -i -E '^HTTP|access-control|curl:' | tr -d '\r' | tr '\n' ' ' || true)"
-                head -c 300 /tmp/api.json 2>/dev/null; echo; rm -f /tmp/api.json
+                head -c 300 /tmp/api.json 2>/dev/null || true; echo; rm -f /tmp/api.json
               done
             fi
           done < "$RUNNER_TEMP/inventory"
