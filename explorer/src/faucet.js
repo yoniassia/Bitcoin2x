@@ -281,7 +281,8 @@ export function createFaucet({ config, rpc, store, challenger, now = Date.now })
       txid = await rpc.call('sendtoaddress', params, { wallet: cfg.wallet });
     } catch (err) {
       store.release(r);
-      if (isRpcCode(err, RPC_WALLET_INSUFFICIENT_FUNDS)) throw fail(503, 'The faucet is out of funds right now.');
+      // Core reports every transaction-building failure (also fee estimation) with this code.
+      if (isRpcCode(err, RPC_WALLET_INSUFFICIENT_FUNDS) && /insufficient funds/i.test(err.message)) throw fail(503, 'The faucet is out of funds right now.');
       throw err; // logged by the HTTP layer, shown as a generic error
     }
     balanceCache.at = 0;

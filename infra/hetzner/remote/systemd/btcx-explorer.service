@@ -1,0 +1,18 @@
+[Unit]
+Description=BTCX explorer and faucet
+After=bitcoind@btcxtest.service
+
+[Service]
+User=btcx-explorer
+Group=btcx-explorer
+EnvironmentFile=/etc/btcx/explorer.env
+ExecStart=/opt/node/bin/node /opt/btcx/explorer/server.js
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/btcx-explorer
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

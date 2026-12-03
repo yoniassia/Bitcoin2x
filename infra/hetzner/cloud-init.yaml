@@ -1,0 +1,11 @@
+#cloud-config
+# First-boot settings for BTCX testnet servers. Everything else is installed by remote/setup.sh
+# over SSH, so a server can be re-provisioned by running the deploy workflow again.
+ssh_pwauth: false
+disable_root: false
+package_update: true
+packages: [rsync, jq, bc]
+runcmd:
+  - sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
+  - sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin prohibit-password/' /etc/ssh/sshd_config
+  - systemctl reload ssh
