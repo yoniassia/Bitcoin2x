@@ -69,7 +69,7 @@ ${body}
 <footer class="site"><div class="wrap">
   <div class="cols">
     <div><h4>Bitcoin2x</h4><a href="/how-it-works/">How it works</a><a href="/bip-360/">BIP 360 explained</a><a href="/faq/">FAQ</a></div>
-    <div><h4>Use it</h4><a href="/getting-started/">Get started</a><a href="/run-a-node/">Run a node</a><a href="/download/">Download</a><a href="/testnet/">Testnet and faucet</a><a href="/explorer/">Block explorer</a></div>
+    <div><h4>Use it</h4><a href="/getting-started/">Get started</a><a href="/run-a-node/">Run a node</a><a href="/download/">Download</a><a href="/testnet/">Testnet and faucet</a><a href="/ecosystem/">Wallets and pools</a><a href="/explorer/">Block explorer</a></div>
     <div><h4>Build</h4><a href="${GITHUB}">GitHub repository</a><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 spec</a></div>
     <div><h4>Community</h4><a href="/community/">Get involved</a><a href="${GITHUB}">GitHub</a><a href="/community/#security">Report a vulnerability</a></div>
   </div>
@@ -143,6 +143,7 @@ function llmsTxt() {
 - [Faucet](${SITE}/testnet/#faucet)
 
 ## Docs
+- [Wallet and pool integrations](${SITE}/ecosystem/): patches for open-source wallets and pools, wallet profile at https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md
 - [How it works](${SITE}/how-it-works/)
 - [BIP 360 explained](${SITE}/bip-360/)
 - [Developers](${SITE}/developers/)

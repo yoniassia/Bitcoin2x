@@ -177,3 +177,8 @@ details.prompt summary { font-size: 1.08rem; }
 nav.main a.gh { display: inline-flex; align-items: center; gap: 6px; }
 @media (min-width: 1081px) { nav.main a.gh .gh-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
 nav.main a.gh svg { flex: none; }
+/* Ecosystem page: integration status labels */
+.eco-status { display: inline-block; font-size: 0.8rem; font-weight: 600; padding: 2px 8px; border-radius: 3px; margin: 0 0 6px !important; background: #eef0f4; color: var(--heading); }
+.eco-e2e, .eco-native { background: #e3f4e8; color: #17633a; }
+.eco-unit { background: #fff1dc; color: #8a4b00; }
+.eco-config { background: #eef0f4; color: #3b4252; }
