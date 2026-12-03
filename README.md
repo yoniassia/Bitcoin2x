@@ -8,14 +8,23 @@ public testnet:
 - **Post-quantum signatures** (NIST ML-DSA, with SLH-DSA under evaluation) inside P2MR leaf scripts,
   so the moment of spending is protected too.
 
-Testnet only. Test coins have no value.
+Testnet only (a fork of Bitcoin testnet4; mainnet is not launched). Test coins have no value.
+
+| | BTX testnet |
+|---|---|
+| Address prefix | `tbtx` (P2MR: `tbtx1z…`), regtest `btxrt` |
+| Ports | P2P 19777, RPC 19778 |
+| Binaries | `btxd`, `btx-cli`, `btx-wallet`, `btx-tx`, `btx-qt` |
+| PQ signatures | ML-DSA-87 (default), ML-DSA-44, SLH-DSA-SHA2-128s |
+| Releases | [GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases) (none yet) |
 
 ## Repository layout
 
 | Folder | What |
 |---|---|
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build). See its README. |
-| node / wallet | Bitcoin Core–derived BTX node and wallet (being set up separately). |
+| [`core/`](core/) | BTX node and wallet: Bitcoin Core v32.1 plus BIP 360 P2MR and post-quantum signature changes. Build guide: `core/README-BTX.md`. |
+| [`docs/`](docs/) | Fork plan and design notes. |
 
 The files at the root from the earlier Node/Express "hello world" (`web.js`, `Procfile`, `static/`)
 are left as they were.

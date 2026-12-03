@@ -42,7 +42,8 @@ cd btx-&lt;version&gt;/bin
 # create a wallet and a post-quantum address
 ./btx-cli -testnet createwallet "pq"
 ./btx-cli -testnet -rpcwallet=pq getnewaddress "" p2mr</code></pre>
-  <p class="note"><strong>Command names are provisional.</strong> Binary names, flags and the <code>p2mr</code> address type label will be confirmed when the first BTX release is published. Download links are coming soon.</p>
+  <p>The node listens on P2P port <b>19777</b> and serves RPC on <b>19778</b>. P2MR addresses on the BTX testnet start with <code>tbtx1z</code>.</p>
+  <p class="note"><strong>No release yet.</strong> Binaries will be published on the <a href="https://github.com/yoniassia/Bitcoin2x/releases">GitHub releases page</a>. Until then you can <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/core/README-BTX.md">build from source</a>. The <code>p2mr</code> address type label and data directory are provisional.</p>
 
   <h3>Configuration file</h3>
   <pre><code># ~/.btx/btx.conf
@@ -51,7 +52,9 @@ server=1
 txindex=1          # needed if you run an explorer
 [test]
 rpcbind=127.0.0.1
-rpcallowip=127.0.0.1</code></pre>
+rpcallowip=127.0.0.1
+rpcport=19778
+port=19777</code></pre>
 
   <h2 id="miners">For miners</h2>
   <p>BTX uses SHA-256 proof-of-work, exactly like Bitcoin. On testnet the difficulty is low enough that a CPU can find blocks.</p>

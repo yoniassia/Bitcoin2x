@@ -23,7 +23,7 @@
   <details><summary>Is P2MR fully quantum-safe?</summary><p>On its own, it protects against long-exposure attacks. Protecting the moment of spending also needs post-quantum signatures inside the leaf script, which is what Bitcoin2x adds on testnet.</p></details>
   <details><summary>Why are transactions bigger?</summary><p>An ML-DSA-44 signature is 2,420 bytes, against 64 bytes for Schnorr. Even with the witness discount, post-quantum spends cost more block space. See <a href="/how-it-works/">How it works</a>.</p></details>
   <details><summary>Do Lightning and multisig still work?</summary><p>Yes, in principle. They use script-path constructions (multisig, timelocks, hash locks) that can be placed in P2MR leaves. Wallets and protocols need updating to use them.</p></details>
-  <details><summary>What address prefix does P2MR use?</summary><p>On Bitcoin-format networks it is witness version 2, so addresses start with <code>bc1z</code> (mainnet) or <code>tb1z</code> (testnet). The BTX testnet's own prefix will be announced with the node release.</p></details>
+  <details><summary>What address prefix does P2MR use?</summary><p>On Bitcoin-format networks it is witness version 2, so addresses start with <code>bc1z</code> (mainnet) or <code>tb1z</code> (testnet). On the BTX testnet they start with <code>tbtx1z</code>, and on BTX regtest with <code>btxrt1z</code>.</p></details>
 
   <h2>Using the testnet</h2>
   <details><summary>Where do I download the node?</summary><p>Releases are being prepared. The <a href="/download/">download page</a> will list signed builds.</p></details>

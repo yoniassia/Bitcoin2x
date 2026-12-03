@@ -17,7 +17,7 @@
   </ul>
 
   <h2 id="p2mr-tool">P2MR address tool</h2>
-  <p>Enter one leaf script for a single-leaf tree, or two leaf scripts to build a two-leaf tree. Everything runs locally in your browser using Web Crypto. The defaults are the <code>p2mr_two_leaf_same_version</code> test vector from BIP 360.</p>
+  <p>Enter one leaf script for a single-leaf tree, or two leaf scripts to build a two-leaf tree. Everything runs locally in your browser using Web Crypto. The leaf defaults are the <code>p2mr_two_leaf_same_version</code> test vector from BIP 360; choose the <code>bc</code> prefix to compare the address with the BIP.</p>
   <div class="card tool">
     <form id="p2mr-form">
       <div class="row">
@@ -27,13 +27,13 @@
       <div class="row">
         <div><label for="ver">Leaf version</label><input id="ver" value="c0"></div>
         <div><label for="hrp">Address prefix (HRP)</label>
-          <select id="hrp"><option value="bc">bc (Bitcoin mainnet format)</option><option value="tb">tb (Bitcoin testnet / signet format)</option><option value="bcrt">bcrt (regtest)</option></select></div>
+          <select id="hrp"><option value="tbtx">tbtx (BTX testnet)</option><option value="btxrt">btxrt (BTX regtest)</option><option value="bc">bc (Bitcoin mainnet format)</option><option value="tb">tb (Bitcoin testnet / signet format)</option><option value="bcrt">bcrt (regtest)</option></select></div>
       </div>
       <button class="btn primary" type="submit">Build P2MR output</button>
     </form>
     <div class="out" id="p2mr-out" aria-live="polite"></div>
   </div>
-  <p>Expected root for the defaults: <code>ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc</code>. The BTX testnet address prefix will be published with the first node release.</p>
+  <p>Expected root for the defaults: <code>ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc</code>.</p>
 
   <h2 id="construct">Constructing a P2MR output</h2>
   <pre><code>leaf_hash   = tagged_hash("TapLeaf", leaf_version || compact_size(len(script)) || script)
@@ -57,9 +57,10 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
   <p>BTX adds post-quantum signature verification for use inside P2MR leaves:</p>
   <table>
     <tr><th>Scheme</th><th>Use</th><th>Status on BTX testnet</th></tr>
-    <tr><td>ML-DSA-44 / ML-DSA-87 (FIPS 204)</td><td>Primary post-quantum signature. Default parameter set to be decided; ML-DSA-87 matches NSA CNSA 2.0</td><td>Being integrated</td></tr>
+    <tr><td>ML-DSA-87 (FIPS 204)</td><td>Default post-quantum signature; the level NSA CNSA 2.0 specifies</td><td>Being integrated</td></tr>
+    <tr><td>ML-DSA-44 (FIPS 204)</td><td>Smaller, cheaper lattice signature</td><td>Being integrated</td></tr>
     <tr><td>LMS / XMSS (SP 800-208)</td><td>Stateful hash-based signatures, which CNSA 2.0 uses for firmware signing. Hard to use safely in wallets because state must never repeat</td><td>Research only</td></tr>
-    <tr><td>SLH-DSA (FIPS 205)</td><td>Conservative hash-based fallback</td><td>Under evaluation</td></tr>
+    <tr><td>SLH-DSA-SHA2-128s (FIPS 205)</td><td>Conservative hash-based fallback that does not rely on lattices</td><td>Being integrated</td></tr>
     <tr><td>Schnorr (BIP 340)</td><td>Classical leaves and hybrid trees</td><td>Supported, unchanged</td></tr>
   </table>
   <p>Exact opcodes, leaf versions and signature-hash rules will be documented here alongside the node release. Until then, treat any opcode name you see on this site as illustrative.</p>
@@ -69,10 +70,13 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
     <tr><th>Parameter</th><th>BTX testnet</th></tr>
     <tr><td>Proof of work</td><td>SHA-256d</td></tr>
     <tr><td>P2MR witness version</td><td>2</td></tr>
-    <tr><td>Address prefix (HRP)</td><td>To be announced</td></tr>
-    <tr><td>P2P / RPC ports</td><td>To be announced (distinct from Bitcoin's)</td></tr>
-    <tr><td>Network magic, genesis block</td><td>To be announced</td></tr>
-    <tr><td>Target block interval</td><td>To be announced</td></tr>
+    <tr><td>Chain</td><td>"BTX testnet", forked from Bitcoin testnet4 at a fork height set on launch day</td></tr>
+    <tr><td>Address prefix (HRP)</td><td><code>tbtx</code>, so P2MR addresses start with <code>tbtx1z</code>. Regtest: <code>btxrt</code></td></tr>
+    <tr><td>P2P port</td><td>19777</td></tr>
+    <tr><td>RPC port</td><td>19778</td></tr>
+    <tr><td>Binaries</td><td><code>btxd</code>, <code>btx-cli</code>, <code>btx-wallet</code>, <code>btx-tx</code>, <code>btx-qt</code></td></tr>
+    <tr><td>Network magic, fork height</td><td>Announced on launch day</td></tr>
+    <tr><td>Mainnet</td><td>Not launched</td></tr>
   </table>
 
   <h2 id="rpc">RPC</h2>
@@ -88,6 +92,7 @@ createrawtransaction / signrawtransactionwithwallet  # sign P2MR inputs</code></
     <li><a href="https://github.com/jbride/libbitcoinpqc-bindings">libbitcoinpqc bindings</a> (Rust and JavaScript examples moved out of the BIP repository).</li>
     <li><a href="https://docs.rs/crate/bitcoinpqc/">bitcoinpqc</a> Rust crate for Bitcoin-oriented post-quantum signatures.</li>
     <li><a href="https://csrc.nist.gov/pubs/fips/204/final">NIST FIPS 204 (ML-DSA)</a> and <a href="https://csrc.nist.gov/pubs/fips/205/final">FIPS 205 (SLH-DSA)</a>.</li>
+    <li><a href="https://github.com/yoniassia/Bitcoin2x/blob/master/core/README-BTX.md">Building the BTX node from source</a> (core/README-BTX.md).</li>
     <li>The <a href="/assets/p2mr.js">source of the P2MR tool on this page</a>, MIT-licensed and tested against the BIP 360 vectors.</li>
   </ul>
 </section>
