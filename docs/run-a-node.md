@@ -96,7 +96,7 @@ A node can't run on Vercel or Cloudflare (Workers, Pages, or Containers). A node
 process that keeps a 35 GB database on disk and accepts inbound TCP connections on port 19777.
 Serverless functions stop after seconds or minutes, have no lasting disk, and only answer HTTP.
 Cloudflare Containers also lose their disk when they stop and don't take raw inbound TCP. These
-platforms suit the website and an explorer front end, which is how `bitcoin2x.org` runs on Vercel,
+platforms suit the website and an explorer front end, which is how `bitcoin2x.org` is served,
 but the node itself needs a virtual server such as the ones above.
 
 ## Updating and removing
