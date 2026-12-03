@@ -88,6 +88,8 @@ if has import && [[ ! -e $DATA/.import-done ]]; then
   systemctl enable bitcoind@testnet4
   if (( changed )); then systemctl restart bitcoind@testnet4; else systemctl start bitcoind@testnet4; fi
   systemctl enable --now btcx-import.timer
+  systemctl reset-failed btcx-import.service 2>/dev/null || true
+  systemctl start --no-block btcx-import.service
 fi
 
 if has miner; then
