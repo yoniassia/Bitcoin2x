@@ -7,7 +7,7 @@
 const { chromium } = require("playwright");
 
 const BASE = (process.env.BASE_URL || "http://localhost:8765").replace(/\/$/, "");
-const PAGES = ["/", "/how-it-works/", "/bip-360/", "/getting-started/", "/download/", "/developers/", "/testnet/", "/community/", "/faq/", "/explorer/?api=http://127.0.0.1:9"];
+const PAGES = ["/", "/how-it-works/", "/bip-360/", "/getting-started/", "/download/", "/developers/", "/testnet/", "/community/", "/faq/", "/explorer/?api=http://127.0.0.1:9", "/testnet/?api=http://127.0.0.1:9"];
 const EXPLORER = process.env.EXPLORER_URL;
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } };
 const EXPECTED_ROOT = "ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc";
@@ -44,7 +44,26 @@ async function liveExplorer(ctx, name) {
   if (overflow > 0) problems.push(`horizontal overflow ${overflow}px`);
   if (errors.length) problems.push(`console: ${errors.join("; ")}`);
   if (name === "phone") await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/explorer-${name}.png` : "/dev/null", fullPage: true }).catch(() => {});
-  console.log(`${problems.length ? "FAIL" : "ok  "} ${name} /explorer/ (live API)${problems.length ? "  " + problems.join(", ") : ""}`);
+  // Faucet on /testnet/: solve the challenge, claim, and follow the tx link into the explorer.
+  await page.goto(`${BASE}/testnet/?api=${encodeURIComponent(EXPLORER)}`, { waitUntil: "networkidle" });
+  const question = await page.waitForFunction(() => { const f = document.getElementById("faucet-form"); return !f.hidden && document.getElementById("faucet-q").innerText; }, null, { timeout: 10000 }).then((h) => h.jsonValue()).catch(() => null);
+  const m = question && /What is (\d+) ([+\-×]) (\d+)\?/.exec(question);
+  if (!m) problems.push("faucet form not shown");
+  else {
+    const a = +m[1], b = +m[3];
+    const sum = m[2] === "+" ? a + b : m[2] === "-" ? a - b : a * b;
+    await page.fill("#faucet-addr", name === "phone" ? "tbtcx1zxkyrkhau4e4jsa9xg53em0yxauvgj5dgtywp0haa5vjldfuuh7cs6l2vug" : "tbtcx1zyndqlyvkusyqgwrjpf0ry3e25cat2cjkk40ayjdp6ghh9sdaz8psrxcg5u");
+    await page.fill("#faucet-answer", String(sum));
+    await page.click("#faucet-form button");
+    // The second viewport reuses the same IP, so it must hit the faucet's per-IP limit.
+    const want = name === "desktop" ? "Sent .* Transaction:" : "already received coins";
+    await page.waitForFunction((re) => new RegExp(re).test(document.getElementById("faucet-msg").innerText), want, { timeout: 10000 }).catch(async () => problems.push("faucet claim failed: " + (await page.innerText("#faucet-msg"))));
+    await page.fill("#faucet-addr", "bc1qnotbtcx");
+    await page.fill("#faucet-answer", "1");
+    await page.click("#faucet-form button");
+    if (!/should start with tbtcx1/.test(await page.innerText("#faucet-msg"))) problems.push("faucet accepted a non-BTCX address");
+  }
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${name} /explorer/ + faucet (live API)${problems.length ? "  " + problems.join(", ") : ""}`);
   await page.close();
   return problems.length ? 1 : 0;
 }
@@ -57,7 +76,7 @@ async function liveExplorer(ctx, name) {
     for (const path of PAGES) {
       const page = await ctx.newPage();
       const errors = [];
-      page.on("console", (m) => m.type() === "error" && !/127\.0\.0\.1:9\/|ERR_CONNECTION_REFUSED/.test(m.text() + (m.location().url || "")) && errors.push(m.text()));
+      page.on("console", (m) => m.type() === "error" && !/127\.0\.0\.1:9\/|ERR_CONNECTION_REFUSED|ERR_TUNNEL_CONNECTION_FAILED|ERR_NAME_NOT_RESOLVED/.test(m.text() + (m.location().url || "")) && errors.push(m.text()));
       page.on("pageerror", (e) => errors.push(e.message));
       const res = await page.goto(BASE + path, { waitUntil: "networkidle" });
       await page.waitForTimeout(200);
@@ -68,6 +87,9 @@ async function liveExplorer(ctx, name) {
       if (errors.length) problems.push(`console: ${errors.join("; ")}`);
       if (path.startsWith("/explorer/")) {
         await page.waitForFunction(() => /coming online/.test(document.getElementById("x-status").innerText), null, { timeout: 15000 }).catch(() => problems.push("explorer offline state not shown"));
+      }
+      if (path.startsWith("/testnet/")) {
+        await page.waitForFunction(() => /coming online/.test(document.getElementById("faucet-info").innerText), null, { timeout: 15000 }).catch(() => problems.push("faucet offline state not shown"));
       }
       if (path === "/developers/") {
         const out = await page.evaluate(() => document.getElementById("p2mr-out")?.innerText || "");

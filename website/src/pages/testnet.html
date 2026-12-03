@@ -15,15 +15,18 @@
   <p class="placeholder">Live statistics will appear here once the BTCX testnet seed nodes are online.</p>
 
   <h2 id="faucet">Faucet</h2>
-  <div class="card">
-    <p>Request free test coins sent to a P2MR address.</p>
-    <form onsubmit="event.preventDefault();document.getElementById('faucet-msg').textContent='The faucet is not live yet. Check back after the first testnet release.';">
-      <label for="faucet-addr" style="display:block;font-weight:600;margin:12px 0 6px">Your BTCX testnet address</label>
-      <input id="faucet-addr" class="mono" style="width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)" placeholder="P2MR address" autocomplete="off">
-      <button class="btn primary" style="margin-top:12px">Send test coins</button>
+  <div class="card tool" id="faucet-box" data-api="{{EXPLORER_API}}">
+    <p id="faucet-info">Request free test coins, sent to your BTCX testnet address. Connecting to the faucet…</p>
+    <form id="faucet-form" hidden>
+      <label for="faucet-addr">Your BTCX testnet address</label>
+      <input id="faucet-addr" name="address" class="field" placeholder="tbtcx1z… (P2MR) or any tbtcx1… address" autocomplete="off" spellcheck="false" maxlength="100" required>
+      <label for="faucet-answer" id="faucet-q">Anti-spam check</label>
+      <input id="faucet-answer" name="answer" class="field" inputmode="numeric" autocomplete="off" required>
+      <button class="btn primary" type="submit">Send test coins</button>
     </form>
     <p id="faucet-msg" aria-live="polite"></p>
   </div>
+<script src="/assets/faucet.js" defer></script>
 
   <h2 id="explorer">Block explorer</h2>
   <p>The <a href="/explorer/">BTCX block explorer</a> shows live blocks and transactions, with P2MR outputs, post-quantum leaf scripts, signature algorithms and witness sizes highlighted. You can also look up the unspent outputs of any <code>tbtcx1…</code> address.</p>
