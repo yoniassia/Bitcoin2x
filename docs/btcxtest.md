@@ -50,6 +50,9 @@ where no split and therefore no replay problem exists.
 
 ## Running a node
 
+To set up a server (Oracle Cloud Always Free, Hetzner, DigitalOcean, Vultr, Linode) with one
+command, see [run-a-node.md](run-a-node.md). By hand:
+
     bitcoind -btcxtest -daemon
     bitcoin-cli -btcxtest getblockchaininfo
 
