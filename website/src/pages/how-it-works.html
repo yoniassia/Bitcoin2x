@@ -1,4 +1,4 @@
-<!-- {"title":"How it works","description":"How Bitcoin2x differs from Bitcoin: P2MR outputs, post-quantum signatures in tapscript, and testnet parameters."} -->
+<!-- {"title":"How it works","description":"How Bitcoin2x differs from Bitcoin: P2MR outputs, post-quantum signatures, testnet parameters, and how a lifeboat mainnet would split from Bitcoin with replay protection."} -->
 <section class="page-head wrap narrow">
   <h1>How Bitcoin2x works</h1>
   <p>Bitcoin2x keeps Bitcoin's design: proof-of-work, the UTXO model, a 21 million coin supply schedule and Bitcoin Script. It adds one new output type and the signatures needed to spend it safely in a world with quantum computers.</p>
@@ -26,7 +26,7 @@
       <p>The BTCX testnet starts as a fork of Bitcoin testnet4 at height 163,295. It then uses its own network magic, ports (19777 P2P, 19776 RPC) and address prefix (<code>tbtcx</code>) so it can never be confused with Bitcoin's networks.</p></li>
   </ol>
 
-  <h2>Signature sizes</h2>
+  <h2 id="sizes">Signature sizes</h2>
   <table>
     <tr><th>Scheme</th><th>Standard</th><th>Public key</th><th>Signature</th><th>1-input BTCX tx</th><th>Security basis</th></tr>
     <tr><td>Schnorr (secp256k1)</td><td>BIP 340</td><td>32 B</td><td>64 B</td><td>~111 vB (Taproot key path, 1-in 1-out)</td><td>Elliptic curves, not quantum-safe</td></tr>
@@ -47,6 +47,17 @@
     <li>Multisig, timelocks and the script-path constructions used by Lightning, BitVM and Ark can be placed in P2MR leaves.</li>
   </ul>
 
+  <h2 id="split">How a lifeboat chain would split from Bitcoin</h2>
+  <p>Everything above describes the BTCX testnet, which exists today. The <a href="/lifeboat/">lifeboat mainnet</a> is dormant. If it is ever <a href="/trigger/">triggered</a>, it splits from Bitcoin as a <b>hard fork</b>:</p>
+  <ol class="steps">
+    <li><h3>Same chain until the fork height</h3><p>Lifeboat nodes run Bitcoin's rules unchanged and follow the real Bitcoin chain. Every block and every balance up to the fork height is Bitcoin's own.</p></li>
+    <li><h3>A marker block that Bitcoin rejects</h3><p>The first lifeboat block deliberately breaks a Bitcoin rule (for example with a coinbase marker). Bitcoin nodes reject it, so the two chains can never re-merge, and lifeboat nodes disconnect from Bitcoin-chain peers.</p></li>
+    <li><h3>New rules from the next block</h3><p>P2MR outputs with post-quantum signatures only, new network magic, port, seeds and address prefix, a one-time difficulty reset and then per-block ASERT. Legacy coins are frozen until unlocked by a quantum-safe proof (see the <a href="/migration/#legacy">legacy-coin policy</a>).</p></li>
+  </ol>
+
+  <h2 id="replay">Replay protection</h2>
+  <p>After a split, the same coins exist on both chains. Without protection, a transaction signed for one chain could be copied ("replayed") onto the other and move your coins there too. The lifeboat adds a fork ID to the signature hash, so a signature made for one chain is invalid on the other. Legacy signatures are refused on the lifeboat anyway, but the fork ID still matters for P2MR spends if Bitcoin later adopts the same P2MR rules.</p>
+
   <h2>Why a testnet first?</h2>
-  <p>Changes to Bitcoin itself are decided by Bitcoin's users and developers, slowly and carefully, as they should be. A separate network lets wallets, exchanges, miners and researchers run the proposed rules end to end, find the rough edges and publish data, without asking anything of Bitcoin. That is why Bitcoin2x is the first stage of a proposed soft fork: integrators can build and test now, before the Bitcoin community has reached agreement. If BIP 360 or a post-quantum signature BIP is activated on Bitcoin, the code and experience from BTCX should transfer directly.</p>
+  <p>Changes to Bitcoin itself are decided by Bitcoin's users and developers, slowly and carefully, as they should be. A separate network lets wallets, exchanges, miners and researchers run the proposed rules end to end, find the rough edges and publish data, without asking anything of Bitcoin. That is track 1 of the <a href="/plan/">Bitcoin2x plan</a>: integrators can build and test now, before the Bitcoin community has reached agreement. If BIP 360 or a post-quantum signature BIP is activated on Bitcoin, the code and experience from BTCX should transfer directly.</p>
 </section>

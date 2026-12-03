@@ -1,0 +1,43 @@
+name: Tester sign-up
+description: Sign up to help test the BTCX testnet (nodes, wallets, mining, exchanges). This issue is public.
+title: "Tester: "
+labels: ["tester"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping test Bitcoin2x. **This issue is public**, so only share contact details you're happy to have public.
+        No one from the project will ever ask for your keys, seed phrase or money.
+  - type: input
+    id: name
+    attributes:
+      label: Name or handle
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: How to reach you
+      description: GitHub, Nostr, X, Telegram or email
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: You are a
+      options:
+        - Node operator
+        - Wallet developer
+        - Miner or pool operator
+        - Exchange or custodian
+        - Researcher or reviewer
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: What you'll test
+      description: For example a pruned node on Oracle Cloud, P2MR send and receive in a wallet library, or a pool with ML-DSA spends in blocks.
+    validations:
+      required: true

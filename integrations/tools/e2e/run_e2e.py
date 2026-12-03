@@ -292,23 +292,34 @@ def check_ckpool(node, ckpool_bin):
                 time.sleep(0.5)
         if sock is None:
             raise RuntimeError("ckpool did not open its stratum port")
-        f = sock.makefile("rw")
-        f.write(json.dumps({"id": 1, "method": "mining.subscribe", "params": ["btcx-e2e/1"]}) + "\n")
-        f.write(json.dumps({"id": 2, "method": "mining.authorize", "params": ["btcx-e2e", "x"]}) + "\n")
-        f.flush()
+        sock.sendall((json.dumps({"id": 1, "method": "mining.subscribe", "params": ["btcx-e2e/1"]}) + "\n" +
+                      json.dumps({"id": 2, "method": "mining.authorize", "params": ["btcx-e2e", "x"]}) + "\n").encode())
         en1 = en2size = job = None
+        buf = b""
         deadline = time.time() + 60
+        sock.settimeout(2)
         while job is None and time.time() < deadline:
-            line = f.readline()
-            if not line:
+            try:
+                chunk = sock.recv(65536)
+            except (socket.timeout, TimeoutError):
+                if proc.poll() is not None:
+                    break
+                continue
+            if not chunk:
                 break
-            m = json.loads(line)
-            if m.get("id") == 1 and m.get("result"):
-                en1, en2size = m["result"][1], m["result"][2]
-            elif m.get("method") == "mining.notify":
-                job = m["params"]
+            buf += chunk
+            while b"\n" in buf and job is None:
+                line, buf = buf.split(b"\n", 1)
+                if not line.strip():
+                    continue
+                m = json.loads(line)
+                if m.get("id") == 1 and m.get("result"):
+                    en1, en2size = m["result"][1], m["result"][2]
+                elif m.get("method") == "mining.notify":
+                    job = m["params"]
         if job is None or en1 is None:
-            raise RuntimeError("no stratum job from ckpool")
+            logs = open(os.path.join(work, "stdout.log")).read()[-4000:]
+            raise RuntimeError(f"no stratum job from ckpool within 60 s (subscribed: {en1 is not None}); ckpool log:\n{logs}")
         _, prevhash, coinb1, coinb2, branches, version, nbits, ntime = job[:8]
         coinbase = bytes.fromhex(coinb1 + en1 + "00" * en2size + coinb2)
         cb = parse_legacy_coinbase(coinbase)

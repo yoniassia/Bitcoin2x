@@ -1,0 +1,63 @@
+<!-- {"title":"Help test","description":"Join the BTCX testnet: run a node, connect a wallet, mine, or integrate as an exchange. Sign up as a tester."} -->
+<section class="page-head wrap narrow">
+  <h1>Help test Bitcoin2x</h1>
+  <p>The fastest way to get Bitcoin ready for quantum computers is for real software to run the new rules. Run a node, connect a wallet, point a miner at the testnet, or integrate as an exchange, and tell us what breaks.</p>
+</section>
+
+<section class="wrap narrow">
+  <h2>Pick what you can do</h2>
+  <div class="grid">
+    <a class="card" href="/run-a-node/"><h3>Run a node</h3><p>One command on any Ubuntu server, or paste a prompt and let your AI agent build it on your cloud account. About 15 minutes of your time.</p></a>
+    <a class="card" href="/getting-started/#users"><h3>Connect a wallet</h3><p>Create a <code>tbtcx1z…</code> P2MR address, get coins from the faucet and send a post-quantum spend. Wallet developers: add P2MR to your library.</p></a>
+    <a class="card" href="/getting-started/#miners"><h3>Mine</h3><p>SHA-256 at testnet difficulty, low enough for a CPU. Pools can test larger post-quantum blocks and templates.</p></a>
+    <a class="card" href="/getting-started/#exchanges"><h3>Integrate</h3><p>Exchanges and custodians: test deposits and withdrawals to P2MR, fee estimation with large witnesses, and address validation.</p></a>
+    <a class="card" href="/ecosystem/"><h3>Patch a wallet or pool</h3><p>Electrum, Sparrow, BDK, ckpool and ten more projects have BTCX patches or plans. Try one, test it, or help get it upstream.</p></a>
+  </div>
+
+  <h2 id="signup">Sign up as a tester</h2>
+  <p>Tell us who you are and what you'll test, so we can send you updates, fork-drill dates and help when you get stuck.</p>
+  <form class="card form" id="tester-form">
+    <label for="t-name">Name or handle</label>
+    <input id="t-name" name="name" maxlength="80" required autocomplete="nickname">
+    <label for="t-contact">How to reach you</label>
+    <input id="t-contact" name="contact" maxlength="120" required placeholder="GitHub, Nostr, X, Telegram or email">
+    <label for="t-role">You are a</label>
+    <select id="t-role" name="role" required>
+      <option value="">Choose one</option>
+      <option>Node operator</option>
+      <option>Wallet developer</option>
+      <option>Miner or pool operator</option>
+      <option>Exchange or custodian</option>
+      <option>Researcher or reviewer</option>
+      <option>Other</option>
+    </select>
+    <label for="t-what">What you'll test</label>
+    <textarea id="t-what" name="testing" rows="4" maxlength="1500" required placeholder="For example: a pruned node on Oracle Cloud; P2MR send and receive in our wallet library; a pool with ML-DSA spends in blocks"></textarea>
+    <div class="checks"><label><input type="checkbox" id="t-public" required> I understand this sign-up is posted publicly as a GitHub issue.</label></div>
+    <button class="btn primary" type="submit">Continue on GitHub</button>
+    <p class="x-small">This opens a pre-filled issue on <a href="https://github.com/yoniassia/Bitcoin2x/issues">GitHub</a> (you need a free account). Only share contact details you're happy to have public. We will never ask for keys, seed phrases or money.</p>
+  </form>
+
+  <h2>What happens next</h2>
+  <ul>
+    <li>A maintainer replies on your issue, usually within a few days.</li>
+    <li>We add you to the testers list for fork drills and network resets.</li>
+    <li>Report bugs as <a href="https://github.com/yoniassia/Bitcoin2x/issues">GitHub issues</a>. Anything that could split the network or forge a signature goes through the <a href="/community/#security">security process</a> instead.</li>
+  </ul>
+</section>
+<script>
+(function () {
+  var f = document.getElementById("tester-form");
+  f.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var v = function (id) { return document.getElementById(id).value.trim(); };
+    var p = new URLSearchParams({
+      template: "tester-signup.yml",
+      title: "Tester: " + v("t-name") + " (" + v("t-role") + ")",
+      labels: "tester",
+      name: v("t-name"), contact: v("t-contact"), role: v("t-role"), testing: v("t-what")
+    });
+    window.open("https://github.com/yoniassia/Bitcoin2x/issues/new?" + p.toString(), "_blank", "noopener");
+  });
+})();
+</script>

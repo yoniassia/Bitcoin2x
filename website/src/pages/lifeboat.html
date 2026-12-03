@@ -1,0 +1,43 @@
+<!-- {"title":"Lifeboat mainnet","description":"The dormant Bitcoin2x lifeboat mainnet: shadow mode, dormant post-quantum rules, the proposed mainnet spec and fork drills."} -->
+<section class="page-head wrap narrow">
+  <h1>Lifeboat mainnet</h1>
+  <p>A mainnet that is built and tested now, follows Bitcoin unchanged, and launches only if a public trigger shows Bitcoin's keys being broken. If Bitcoin upgrades in time, it never launches.</p>
+</section>
+
+<section class="wrap narrow">
+  <div class="note"><strong>Status: not running.</strong> The lifeboat mainnet is a design and a spec today. Shadow-mode nodes and fork drills are next on the <a href="/plan/">roadmap</a>; their progress is tracked on the <a href="/status/">status page</a>. There is no BTCX mainnet coin and nothing to buy.</div>
+
+  <h2 id="shadow">Shadow mode</h2>
+  <p>Lifeboat nodes are Bitcoin Core with Bitcoin's consensus rules unchanged. They follow the real Bitcoin chain, keep a full archive of blocks, and publish signed UTXO-set hashes at regular heights. Anyone can check those hashes against their own Bitcoin node (<code>gettxoutsetinfo</code>), so the ledger a lifeboat would inherit is public and verifiable long before it is needed.</p>
+
+  <h2 id="dormant">Dormant rules</h2>
+  <p>The post-quantum rule set ships in the same binary and is switched off. It is gated by a fork height that is empty by default and is set only from a signed trigger release (or by an operator's own flag). Software never activates from a remote signal alone.</p>
+
+  <h2 id="spec">Proposed mainnet spec</h2>
+  <p>Published now, while dormant, so it can be reviewed in the open. A full spec with test vectors will live in <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/docs/lifeboat-mainnet-spec.md"><code>docs/lifeboat-mainnet-spec.md</code></a>.</p>
+  <table>
+    <tr><th>Area</th><th>Proposal</th></tr>
+    <tr><td>Code base</td><td>A Bitcoin Core fork with consensus identical to Bitcoin's before the fork height</td></tr>
+    <tr><td>Activation</td><td><code>-forkheight</code>, set from a signed trigger release; off by default</td></tr>
+    <tr><td>Fork-block marker</td><td>The first lifeboat block must break a Bitcoin rule (for example a coinbase marker), so the two chains can never re-merge</td></tr>
+    <tr><td>Replay protection</td><td>A fork ID in the signature hash. This matters if Bitcoin later adopts the same P2MR rules</td></tr>
+    <tr><td>Network</td><td>New magic bytes, port, DNS seeds and address prefix; disconnect Bitcoin-chain peers after the fork</td></tr>
+    <tr><td>Difficulty</td><td>A one-time reset at the fork, then per-block ASERT adjustment</td></tr>
+    <tr><td>Outputs and signatures</td><td>P2MR only; ML-DSA-44 as the default leaf and SLH-DSA as the fallback leaf</td></tr>
+    <tr><td>Block size</td><td>Re-sized for post-quantum signatures: about 2.4 KB (ML-DSA-44) to 7.9 KB (SLH-DSA-SHA2-128s) per signature, against 64 bytes for Schnorr</td></tr>
+    <tr><td>Legacy coins</td><td>Frozen; unlock by seed proof or commit-delay-reveal. See the <a href="/migration/#legacy">legacy-coin policy</a></td></tr>
+  </table>
+  <p class="x-small">The BTCX testnet currently defaults to ML-DSA-87 (the NSA CNSA 2.0 level) and also offers ML-DSA-44 and SLH-DSA. Which default the mainnet uses will be set from testnet measurements; the proposal above is ML-DSA-44 for smaller transactions.</p>
+
+  <h2 id="drills">Fork drills</h2>
+  <p>A lifeboat is only useful if launching it works the first time. The testnet will regularly rehearse the switch end to end, and each drill's results will be published on the <a href="/status/">status page</a> and in the <a href="/decisions/">decision log</a>:</p>
+  <ol class="steps">
+    <li><h3>Pick a height</h3><p>Apply the published <a href="/trigger/#fork-block">fork-block method</a> to a staged "attack" on testnet.</p></li>
+    <li><h3>Roll back</h3><p>Roll back past the "stolen" blocks to the chosen height, and check that every drill node reaches the same UTXO-set hash.</p></li>
+    <li><h3>Activate</h3><p>Start nodes with the fork height set; confirm the marker block, replay protection, peer separation and legacy freeze.</p></li>
+    <li><h3>Mine and unlock</h3><p>Mine through the difficulty reset and test each unlock path: seed proof and commit-delay-reveal.</p></li>
+  </ol>
+
+  <h2>Help build it</h2>
+  <p>We need node operators to run shadow-mode nodes, reviewers for the spec, and miners and exchanges willing to pledge support in case it is ever needed. <a href="/join/">Sign up to help test</a>.</p>
+</section>

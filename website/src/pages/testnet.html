@@ -1,18 +1,19 @@
 <!-- {"title":"Testnet","description":"The Bitcoin2x testnet: status, faucet, block explorer and rules for testing post-quantum transactions."} -->
 <section class="page-head wrap narrow">
   <h1>BTCX testnet</h1>
-  <p>The public network where Bitcoin2x is tested. Coins here are free, have no value, and may be wiped when the network is reset.</p>
+  <p>Track 1 of <a href="/plan/">the plan</a>: the public network where BIP 360 and post-quantum signatures are tested, and where lifeboat fork drills will run. Coins here are free, have no value, and may be wiped when the network is reset.</p>
 </section>
 
 <section class="wrap narrow">
   <h2 id="status">Network status</h2>
-  <div class="stats testnet-stats">
-    <div class="stat"><b>—</b><span>Block height</span></div>
-    <div class="stat"><b>—</b><span>Reachable nodes</span></div>
-    <div class="stat"><b>—</b><span>P2MR outputs created</span></div>
-    <div class="stat"><b>—</b><span>Post-quantum spends</span></div>
+  <div class="stats testnet-stats" id="status-live" data-api="{{EXPLORER_API}}">
+    <div class="stat"><b id="s-height" class="s-val">—</b><span>Block height</span></div>
+    <div class="stat"><b id="s-last" class="s-val">—</b><span>Last block</span></div>
+    <div class="stat"><b id="s-peers" class="s-val">—</b><span>Explorer node peers</span></div>
+    <div class="stat"><b id="s-chain" class="s-val">btcxtest</b><span>Chain</span></div>
   </div>
-  <p class="placeholder">Live statistics will appear here once the BTCX testnet seed nodes are online.</p>
+  <p class="x-small" id="s-note" aria-live="polite">Connecting to the BTCX explorer…</p>
+  <p>The plan's full status is on the <a href="/status/">status page</a>. Want to help? <a href="/run-a-node/">Run a node</a> or <a href="/join/">sign up as a tester</a>.</p>
 
   <h2 id="faucet">Faucet</h2>
   <div class="card tool" id="faucet-box" data-api="{{EXPLORER_API}}">
@@ -27,6 +28,7 @@
     <p id="faucet-msg" aria-live="polite"></p>
   </div>
 <script src="/assets/faucet.js" defer></script>
+<script src="/assets/status.js" defer></script>
 
   <h2 id="explorer">Block explorer</h2>
   <p>The <a href="/explorer/">BTCX block explorer</a> shows live blocks and transactions, with P2MR outputs, post-quantum leaf scripts, signature algorithms and witness sizes highlighted. You can also look up the unspent outputs of any <code>tbtcx1…</code> address.</p>
