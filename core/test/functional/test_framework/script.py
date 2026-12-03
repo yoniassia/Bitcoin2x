@@ -256,6 +256,10 @@ OP_NOP10 = CScriptOp(0xb9)
 # BIP 342 opcodes (Tapscript)
 OP_CHECKSIGADD = CScriptOp(0xba)
 
+# BTCX post-quantum opcodes (only defined in P2MR leaf version 0xc2)
+OP_CHECKSIGPQ = CScriptOp(0xbb)
+OP_CHECKSIGPQVERIFY = CScriptOp(0xbc)
+
 OP_INVALIDOPCODE = CScriptOp(0xff)
 
 OPCODE_NAMES.update({
@@ -371,6 +375,8 @@ OPCODE_NAMES.update({
     OP_NOP9: 'OP_NOP9',
     OP_NOP10: 'OP_NOP10',
     OP_CHECKSIGADD: 'OP_CHECKSIGADD',
+    OP_CHECKSIGPQ: 'OP_CHECKSIGPQ',
+    OP_CHECKSIGPQVERIFY: 'OP_CHECKSIGPQVERIFY',
     OP_INVALIDOPCODE: 'OP_INVALIDOPCODE',
 })
 
