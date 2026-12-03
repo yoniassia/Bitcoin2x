@@ -1,16 +1,15 @@
 # BTCX testnet on Hetzner Cloud
 
-Scripts that create and run the live `btcxtest` network: three Ubuntu 24.04 servers on Hetzner
+Scripts that create and run the live `btcxtest` network: two Ubuntu 24.04 servers on Hetzner
 Cloud, managed from GitHub Actions (`.github/workflows/btcx-testnet.yml`).
 
 | Server | Roles | What runs there |
 |---|---|---|
 | `btcx-seed1` | seed, import, miner | BTCX node; a testnet4 node until the shared history is copied; CPU miner |
-| `btcx-seed2` | seed | BTCX node |
-| `btcx-explorer` | seed, explorer | BTCX node with `-txindex`, explorer and faucet, Caddy for HTTPS |
+| `btcx-seed2` | seed, explorer | BTCX node with `-txindex`, explorer and faucet, Caddy for HTTPS |
 
 Server types, locations, names and the cost limit are in [`testnet.conf`](testnet.conf).
-At Hetzner's prices from June 2026, three CX33 servers cost about EUR 27 a month before VAT,
+At Hetzner's prices from June 2026, two CX33 servers cost about EUR 18 a month before VAT,
 including their IPv4 addresses.
 
 ## Setup
@@ -42,7 +41,7 @@ server into Hetzner's rescue system with the new key and adds the key to the ser
    [`contrib/import-parent-blocks.py`](../../contrib/import-parent-blocks.py), checks that the fork
    block hashes match, then stops the testnet4 node and deletes its data.
 3. `btcx-miner` mines the first BTCX block and then one block every 8 to 12 minutes, paid to the
-   faucet wallet on `btcx-explorer`. Coinbase coins mature after 100 blocks.
+   faucet wallet on `btcx-seed2`. Coinbase coins mature after 100 blocks.
 4. The other nodes download the history from `btcx-seed1` over the BTCX P2P network.
 
 ## On a server
@@ -64,14 +63,14 @@ Point these A records at the servers' IPv4 addresses (printed by `apply` and `st
 |---|---|
 | `seed.testnet.bitcoin2x.org` | `btcx-seed1` |
 | `seed2.testnet.bitcoin2x.org` | `btcx-seed2` |
-| `explorer.bitcoin2x.org` | `btcx-explorer` |
+| `explorer.bitcoin2x.org` | `btcx-seed2` |
 
 Until `explorer.bitcoin2x.org` resolves, the explorer is reachable at
 `https://<explorer IPv4 with dashes>.sslip.io`, for which Caddy also gets a certificate.
 
 ## Removing the network
 
-    hcloud server delete btcx-seed1 btcx-seed2 btcx-explorer
+    hcloud server delete btcx-seed1 btcx-seed2
     hcloud firewall delete btcx-node btcx-web
 
 Or delete the whole Hetzner project.

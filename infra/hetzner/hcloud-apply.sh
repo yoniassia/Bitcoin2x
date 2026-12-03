@@ -81,6 +81,15 @@ for entry in "${missing[@]}"; do
   (( created )) || { echo "::error::could not create $name with any of: $SERVER_TYPES in $LOCATIONS"; exit 1; }
 done
 
+# Keep each server's roles label and firewalls in step with testnet.conf.
+for entry in $SERVERS; do
+  name=${entry%%:*}; roles=${entry#*:}
+  hcloud server add-label --overwrite "$name" "roles=${roles//,/.}"
+  if [[ ,$roles, == *,explorer,* ]]; then  # fails harmlessly when already applied
+    hcloud firewall apply-to-resource btcx-web --type server --server "$name" 2>&1 | grep -v already || true
+  fi
+done
+
 : > "$INVENTORY"
 servers=$(hcloud server list -l "$LABEL" -o json)
 for entry in $SERVERS; do
