@@ -22,7 +22,7 @@ const COMMON = (cloud, vm, firewall, extra = []) => [
   `   ${INSTALL_CMD}`,
   `   The first build takes 20 to 60 minutes. Add BTCX_PRUNE=2000 before "bash" (sudo BTCX_PRUNE=2000 bash) on servers with less than 60 GB of disk (the full chain is about 35 GB; pruned it needs about 15 GB).`,
   ...extra,
-  `4. Verify. "btcx-cli getblockchaininfo" must show chain "btcxtest" and "blocks" rising towards the tip at ${EXPLORER_API} (field chain.height). "btcx-cli getconnectioncount" must be 1 or more, and "btcx-cli getpeerinfo" should list ${SEEDS.map(([, ip]) => ip + ":19777").join(" or ")}. From outside, "nc -vz <public IP> 19777" must connect.`,
+  `4. Verify. "btcx-cli getblockchaininfo" must show chain "btcxtest" and "blocks" rising towards the tip at ${EXPLORER_API} (field chain.height). "btcx-cli getconnectioncount" must be 2 or more, and "btcx-cli getpeerinfo" should list ${SEEDS.map(([, ip]) => ip + ":19777").join(" or ")}. From outside, "nc -vz <public IP> 19777" must connect.`,
   `5. Report back: the public IP, the SSH command, block height versus the explorer tip, peer count, whether port 19777 is reachable, and the monthly cost.`,
 ];
 

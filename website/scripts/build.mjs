@@ -108,7 +108,7 @@ for that cloud below. Ask the user before creating anything that costs money.
   Options before \`bash\`: \`BTCX_PRUNE=<MB>\` (550 or more), \`BTCX_TXINDEX=1\`, \`BTCX_OPEN_PORT=0\`, \`BTCX_REF=<branch or tag>\`.
 - Service: \`bitcoind@btcxtest\` (systemd). Config: /etc/bitcoin/bitcoin.conf (own settings below the \`# --- local settings ---\` line). Data: /var/lib/bitcoin. CLI wrapper: \`btcx-cli\`.
 - Seed nodes: ${SEEDS.map(([h, ip]) => `${h} (${ip})`).join(", ")}, port 19777.
-- Verify: \`btcx-cli getblockchaininfo\` shows \`"chain": "btcxtest"\` and \`blocks\` reaching the tip from ${EXPLORER_API.split(" (")[0]} (field \`chain.height\`; fallback https://5-222-62-161.sslip.io/api); \`btcx-cli getconnectioncount\` is 2 or more; \`nc -vz <public IP> 19777\` connects from outside.
+- Verify: \`btcx-cli getblockchaininfo\` shows \`"chain": "btcxtest"\` and \`blocks\` reaching the tip from https://explorer.bitcoin2x.org/api (field \`chain.height\`; fallback https://5-222-62-161.sslip.io/api); \`btcx-cli getconnectioncount\` is 2 or more; \`nc -vz <public IP> 19777\` connects from outside.
 - Oracle Cloud: its Ubuntu images block ports with iptables; the install script inserts an ACCEPT rule for 19777 before the REJECT rule. Also add an ingress rule in the subnet's security list.
 - Serverless platforms (Vercel, Cloudflare Workers/Containers) cannot run a node: it needs an always-on process, a persistent 35 GB disk and inbound TCP.
 
@@ -139,7 +139,7 @@ function llmsTxt() {
 ## Network
 - Chain \`btcxtest\`, P2P port 19777, RPC 19776 (local only), address prefix \`tbtcx\` (P2MR addresses \`tbtcx1z…\`)
 - [Network parameters](${SITE}/developers/#network)
-- [Block explorer](${SITE}/explorer/), JSON API at ${EXPLORER_API.split(" (")[0]} (CORS enabled)
+- [Block explorer](${SITE}/explorer/), JSON API at https://explorer.bitcoin2x.org/api (CORS enabled; fallback https://5-222-62-161.sslip.io/api)
 - [Faucet](${SITE}/testnet/#faucet)
 
 ## Docs
