@@ -1,0 +1,31 @@
+<!-- {"title":"Block explorer","description":"Live BTCX testnet blocks and transactions, with BIP 360 P2MR outputs and post-quantum spends highlighted."} -->
+<section class="page-head wrap narrow">
+  <h1>BTCX block explorer</h1>
+  <p>Live blocks and transactions from the BTCX testnet. Quantum-resistant P2MR outputs and post-quantum spends are highlighted.</p>
+</section>
+
+<section class="wrap" id="explorer" data-api="{{EXPLORER_API}}">
+  <form class="x-search" id="x-search" role="search">
+    <label for="x-q" class="sr-only">Search</label>
+    <input id="x-q" class="field" name="q" placeholder="Block height, block hash, transaction id or tbtcx1… address" autocomplete="off" spellcheck="false" maxlength="128">
+    <button class="btn primary" type="submit">Search</button>
+  </form>
+
+  <div id="x-status" class="x-status" aria-live="polite">
+    <p class="placeholder">Connecting to the BTCX explorer…</p>
+  </div>
+
+  <div id="x-view" aria-live="polite"></div>
+
+  <noscript><p class="placeholder">This page needs JavaScript. The explorer also works without it at its own address, listed below.</p></noscript>
+
+  <h2>About this explorer</h2>
+  <ul>
+    <li>Data comes from a BTCX full node through the <a href="https://github.com/yoniassia/Bitcoin2x/tree/master/explorer">open-source BTCX explorer</a>. Every view here has a JSON mirror under <code>/api</code> on the explorer server, with CORS enabled, so you can use it from your own tools.</li>
+    <li><b>Quantum-resistant output (BIP 360)</b> marks a P2MR output: SegWit v2, scriptPubKey <code>OP_2 &lt;32-byte Merkle root&gt;</code>, address <code>tbtcx1z…</code>.</li>
+    <li><b>Quantum-safe spend</b> marks an input that spends P2MR through a post-quantum leaf (leaf version <code>0xc2</code>), with the algorithm read from the key size: ML-DSA-44, ML-DSA-87 or SLH-DSA-SHA2-128s.</li>
+    <li>The node has no address index, so an address lookup shows its unspent outputs only.</li>
+    <li>BTCX started as a copy of Bitcoin testnet4. Blocks before the fork height are testnet4 history; BTCX rules apply from the first BTCX block on. See the <a href="/developers/#network">network parameters</a>.</li>
+  </ul>
+</section>
+<script src="/assets/explorer.js" defer></script>

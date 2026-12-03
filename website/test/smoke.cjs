@@ -1,12 +1,53 @@
 // Browser smoke test: every page loads, no console errors, no horizontal overflow
 // at desktop and phone widths, and the P2MR tool renders its default vector.
-// Usage: npm run build && npx serve dist -l 8765 &  BASE_URL=http://localhost:8765 node test/smoke.cjs
+// The explorer page is checked offline (unreachable API shows "coming online"), and against a
+// live explorer API when EXPLORER_URL is set, e.g. the repo's explorer on a mock node:
+//   node test/dev-explorer.mjs   (prints its URL)
+// Usage: npm run build && npx serve dist -l 8765 &  BASE_URL=http://localhost:8765 [EXPLORER_URL=…] node test/smoke.cjs
 const { chromium } = require("playwright");
 
 const BASE = (process.env.BASE_URL || "http://localhost:8765").replace(/\/$/, "");
-const PAGES = ["/", "/how-it-works/", "/bip-360/", "/getting-started/", "/download/", "/developers/", "/testnet/", "/community/", "/faq/"];
+const PAGES = ["/", "/how-it-works/", "/bip-360/", "/getting-started/", "/download/", "/developers/", "/testnet/", "/community/", "/faq/", "/explorer/?api=http://127.0.0.1:9"];
+const EXPLORER = process.env.EXPLORER_URL;
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } };
 const EXPECTED_ROOT = "ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc";
+
+async function liveExplorer(ctx, name) {
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const problems = [];
+  const text = () => page.evaluate(() => document.getElementById("explorer").innerText);
+  const until = (re, what) => page.waitForFunction((src) => new RegExp(src).test(document.getElementById("explorer").innerText), re.source, { timeout: 10000 }).catch(() => problems.push(what));
+  await page.goto(`${BASE}/explorer/?api=${encodeURIComponent(EXPLORER)}`, { waitUntil: "networkidle" });
+  await until(/Latest blocks[\s\S]*Post-quantum/, "latest blocks not shown");
+  const firstBlock = await page.$$eval(".x-table tbody tr", (r) => r.length);
+  if (firstBlock < 1) problems.push("no block rows");
+  await page.click(".x-table tbody tr:first-child td:first-child a");
+  await until(/Block \d+[\s\S]*Transactions/, "block view not shown");
+  const pqTx = await page.$$eval(".x-table tbody tr", (rows) => { const r = rows.find((x) => /PQ spend/.test(x.innerText)); return r && r.querySelector("a").getAttribute("href"); });
+  if (!pqTx) problems.push("no PQ tx in tip block");
+  else {
+    await page.click(`a[href="${pqTx}"]`);
+    await until(/Quantum-safe spend \(ML-DSA-87\)[\s\S]*quantum-resistant output/, "tx view without PQ details");
+    const addr = await page.$eval('#x-view a[href^="#/address/tbtcx1z"]', (a) => a.getAttribute("href")).catch(() => null);
+    if (!addr) problems.push("no P2MR address link");
+    else { await page.click(`a[href="${addr}"]`); await until(/Unspent balance/, "address view not shown"); }
+  }
+  await page.fill("#x-q", "100");
+  await page.click("#x-search button");
+  await until(/Block 100\b/, "search did not open block 100");
+  await page.fill("#x-q", "nothing-here");
+  await page.click("#x-search button");
+  await until(/No block, transaction or address matches/, "search miss not reported");
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (overflow > 0) problems.push(`horizontal overflow ${overflow}px`);
+  if (errors.length) problems.push(`console: ${errors.join("; ")}`);
+  if (name === "phone") await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/explorer-${name}.png` : "/dev/null", fullPage: true }).catch(() => {});
+  console.log(`${problems.length ? "FAIL" : "ok  "} ${name} /explorer/ (live API)${problems.length ? "  " + problems.join(", ") : ""}`);
+  await page.close();
+  return problems.length ? 1 : 0;
+}
 
 (async () => {
   const browser = await chromium.launch();
@@ -16,7 +57,7 @@ const EXPECTED_ROOT = "ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87
     for (const path of PAGES) {
       const page = await ctx.newPage();
       const errors = [];
-      page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+      page.on("console", (m) => m.type() === "error" && !/127\.0\.0\.1:9\/|ERR_CONNECTION_REFUSED/.test(m.text() + (m.location().url || "")) && errors.push(m.text()));
       page.on("pageerror", (e) => errors.push(e.message));
       const res = await page.goto(BASE + path, { waitUntil: "networkidle" });
       await page.waitForTimeout(200);
@@ -25,6 +66,9 @@ const EXPECTED_ROOT = "ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87
       if (!res || res.status() !== 200) problems.push(`HTTP ${res && res.status()}`);
       if (overflow > 0) problems.push(`horizontal overflow ${overflow}px`);
       if (errors.length) problems.push(`console: ${errors.join("; ")}`);
+      if (path.startsWith("/explorer/")) {
+        await page.waitForFunction(() => /coming online/.test(document.getElementById("x-status").innerText), null, { timeout: 15000 }).catch(() => problems.push("explorer offline state not shown"));
+      }
       if (path === "/developers/") {
         const out = await page.evaluate(() => document.getElementById("p2mr-out")?.innerText || "");
         if (!out.includes(EXPECTED_ROOT)) problems.push("P2MR tool did not render the expected Merkle root");
@@ -33,6 +77,7 @@ const EXPECTED_ROOT = "ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87
       failures += problems.length ? 1 : 0;
       await page.close();
     }
+    if (EXPLORER) failures += await liveExplorer(ctx, name);
     await ctx.close();
   }
   await browser.close();
