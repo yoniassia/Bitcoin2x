@@ -19,7 +19,7 @@ exchanges and custodians can integrate and test before the Bitcoin community agr
 | `/getting-started/` | Users, node operators (`bitcoind -btcxtest`), miners, exchanges and custodians |
 | `/download/` | Node and wallet packages (placeholders until the first GitHub release), verification |
 | `/developers/` | Construction, spending, PQ signatures, network parameters, RPC, **in-browser P2MR address tool** |
-| `/testnet/` | Network status, faucet (placeholder), link to the explorer, related networks |
+| `/testnet/` | Network status, **working faucet form** (calls the explorer's `/api/faucet`), link to the explorer, related networks |
 | `/explorer/` | **Live block explorer**: chain status, latest blocks, block, transaction and address views, search. Reads the JSON API of the repo's `explorer/` server; shows "coming online" until it answers |
 | `/community/` | Ways to help, channels, security disclosure, code of conduct |
 | `/faq/` | Basics (incl. "not Bitcoin, not bitcoin.org"), quantum computing, P2MR, using the testnet |
@@ -71,6 +71,7 @@ BASE_URL=http://localhost:3000 EXPLORER_URL=http://127.0.0.1:3901 node test/smok
 | `scripts/build.mjs` | Shared layout: banner, header, nav, footer, SEO tags, sitemap, robots, 404. |
 | `public/assets/site.css` | Styles (adapted from bitcoin.org, MIT, see below). |
 | `public/assets/explorer.js` | The `/explorer/` page: calls `<explorer>/api…`, routes in the URL hash (`#/block/<id>`, `#/tx/<txid>`, `#/address/<addr>`), inserts API values as text only. |
+| `public/assets/faucet.js` | The `/testnet/` faucet form: gets status and a challenge from `<explorer>/api/faucet`, claims with a form-encoded POST (no CORS preflight), links the txid to `/explorer/`. |
 | `public/assets/p2mr.js` | P2MR tagged hashes, Merkle root, scriptPubKey and bech32m address (browser + Node). |
 | `test/p2mr.test.mjs`, `test/p2mr_construction.json` | Unit tests; vectors copied from `bitcoin/bips` `bip-0360/ref-impl/common/tests/data/`. |
 | `test/smoke.cjs` | Browser smoke test (needs Playwright). With `EXPLORER_URL` set it also clicks through the explorer page against a live API. |
@@ -139,5 +140,5 @@ When the node changes a value in the table above (names, ports, prefix, fork hei
 
 ## Still placeholders
 
-Download links (until a GitHub release exists), faucet, live network stats on `/testnet/`, community channels
+Download links (until a GitHub release exists), live network stats on `/testnet/`, community channels
 and the security contact address. Search the pages for "Coming soon" and "To be announced".
