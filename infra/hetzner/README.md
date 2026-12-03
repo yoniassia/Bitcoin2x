@@ -40,7 +40,7 @@ server into Hetzner's rescue system with the new key and adds the key to the ser
 2. `btcx-import.timer` copies testnet4 blocks up to the fork height into the BTCX node with
    [`contrib/import-parent-blocks.py`](../../contrib/import-parent-blocks.py), checks that the fork
    block hashes match, then stops the testnet4 node and deletes its data.
-3. `btcx-miner` mines the first BTCX block and then one block every 8 to 12 minutes, paid to the
+3. `btcx-miner` mines the first 110 BTCX blocks back to back, so the faucet has mature coins, and then one block every 8 to 12 minutes, paid to the
    faucet wallet on `btcx-seed2`. Coinbase coins mature after 100 blocks.
 4. The other nodes download the history from `btcx-seed1` over the BTCX P2P network.
 

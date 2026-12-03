@@ -35,6 +35,13 @@ addr=$(echo "$tree" | jq -r .address)
 echo "   address: $addr"
 
 echo "2. Faucet claim through $BASE/api/faucet"
+# Coinbase coins are spendable after 100 confirmations; wait up to 40 minutes for the first ones.
+for _ in $(seq 80); do
+  status=$(curl -fsS -m 20 "$BASE/api/faucet" || echo '{}')
+  [[ $(echo "$status" | jq -r '(.balance // 0) > 1') == true ]] && break
+  echo "   waiting for a spendable faucet balance (now $(echo "$status" | jq -r '.balance // "unknown"'))"
+  sleep 30
+done
 status=$(curl -fsS -m 20 "$BASE/api/faucet")
 echo "   faucet: $(echo "$status" | jq -c 'del(.challenge)')"
 question=$(echo "$status" | jq -r .challenge.question)
