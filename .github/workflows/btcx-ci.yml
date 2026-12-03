@@ -1,0 +1,79 @@
+name: BTCX CI
+
+# Builds BTCX Core (core/) and runs its unit and functional tests, and the explorer tests.
+# Only runs when those parts change; the website is built and checked by Vercel.
+on:
+  push:
+    branches: [master]
+    paths: ['core/**', 'explorer/**', '.github/workflows/btcx-ci.yml']
+  pull_request:
+    paths: ['core/**', 'explorer/**', '.github/workflows/btcx-ci.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btcx-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: core build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 700M
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkgconf python3 ccache \
+            libevent-dev libboost-dev libsqlite3-dev
+
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-core-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-core-${{ runner.os }}-
+
+      - name: Configure
+        working-directory: core
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_GUI=OFF
+          -DBUILD_BENCH=OFF -DBUILD_FUZZ_BINARY=OFF
+
+      - name: Build
+        working-directory: core
+        run: cmake --build build -j "$(nproc)"
+
+      - name: Unit tests
+        working-directory: core
+        run: ctest --test-dir build -j "$(nproc)" --output-on-failure
+
+      - name: BTCX end-to-end test
+        working-directory: core
+        run: build/test/functional/feature_btcx_p2mr.py
+
+      - name: Functional tests
+        working-directory: core
+        run: build/test/functional/test_runner.py -j "$(nproc)" --quiet --combinedlogslen=4000 --tmpdirprefix "${{ runner.temp }}"
+
+  explorer:
+    name: explorer tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Explorer and faucet tests
+        run: node --test explorer/test/
