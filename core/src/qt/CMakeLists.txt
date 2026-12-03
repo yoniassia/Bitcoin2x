@@ -271,6 +271,13 @@ target_link_libraries(bitcoin-qt
 
 import_plugins(bitcoin-qt)
 install_binary_component(bitcoin-qt HAS_MANPAGE)
+if(NOT WIN32)
+  # BTCX: user-facing name, see src/CMakeLists.txt.
+  add_custom_command(TARGET bitcoin-qt POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_FILE_NAME:bitcoin-qt> $<TARGET_FILE_DIR:bitcoin-qt>/btcx-qt
+    VERBATIM
+  )
+endif()
 
 if(ENABLE_IPC)
   add_executable(bitcoin-gui WIN32

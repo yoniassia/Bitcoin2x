@@ -260,6 +260,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   rpc/external_signer.cpp
   rpc/fees.cpp
   rpc/mempool.cpp
+  rpc/btcx.cpp
   rpc/mining.cpp
   rpc/net.cpp
   rpc/node.cpp
@@ -442,3 +443,19 @@ endif()
 if(BUILD_FUZZ_BINARY)
   add_subdirectory(test/fuzz)
 endif()
+
+# BTCX: user-facing binary names (btcxd, btcx-cli, ...). The upstream target names are kept
+# so that the upstream test suite and the `bitcoin` wrapper keep working unchanged; each
+# BTCX name is a symlink next to the upstream binary in the build tree and on install.
+foreach(btcx_alias IN ITEMS bitcoind:btcxd bitcoin-cli:btcx-cli bitcoin-tx:btcx-tx bitcoin-wallet:btcx-wallet bitcoin-util:btcx-util bitcoin:btcx)
+  string(REPLACE ":" ";" btcx_alias "${btcx_alias}")
+  list(GET btcx_alias 0 btcx_target)
+  list(GET btcx_alias 1 btcx_name)
+  if(TARGET ${btcx_target} AND NOT WIN32)
+    add_custom_command(TARGET ${btcx_target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_FILE_NAME:${btcx_target}> $<TARGET_FILE_DIR:${btcx_target}>/${btcx_name}
+      VERBATIM
+    )
+    install(CODE "execute_process(COMMAND \${CMAKE_COMMAND} -E create_symlink ${btcx_target} \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${btcx_name})")
+  endif()
+endforeach()
