@@ -6,7 +6,7 @@
 
 <section class="wrap narrow">
   <h2>Summary</h2>
-  <p>Bitcoin2x runs two tracks side by side. <b>Track 1</b> is a public testnet that helps Bitcoin adopt quantum-resistant outputs and signatures through its own soft fork. <b>Track 2</b> is a dormant "lifeboat" mainnet that follows Bitcoin exactly and carries Bitcoin's full ledger forward only if Bitcoin fails to migrate before quantum attacks start. If Bitcoin upgrades in time, the lifeboat is never launched, and that counts as success.</p>
+  <p>Bitcoin2x runs two tracks side by side. <b>Track 1</b> is a public testnet that helps Bitcoin adopt quantum-resistant outputs and signatures through its own soft fork. <b>Track 2</b> is a proposed, dormant "lifeboat" mainnet (a draft, not implemented yet) that would follow Bitcoin exactly and carry Bitcoin's full ledger forward only if Bitcoin fails to migrate before quantum attacks start. If Bitcoin upgrades in time, the lifeboat is never launched, and that counts as success.</p>
   <p>These are options <a href="/migration/#options">A and C</a> of the five migration paths we compared. Every decision is dated in the <a href="/decisions/">decision log</a>.</p>
 
   <div class="roadmap" role="img" aria-label="Roadmap: Track 1 testnet runs now and feeds Bitcoin's soft fork. Track 2 runs shadow mode and fork drills. A trigger gate separates lifeboat activation. If Bitcoin's soft fork lands first, the lifeboat stays dormant.">
@@ -38,12 +38,12 @@
 
   <h2 id="track-2">Track 2: keep a lifeboat ready (option C)</h2>
   <ol class="steps">
-    <li><h3>Shadow mode</h3><p>Mainnet nodes run Bitcoin's rules unchanged, follow the real Bitcoin chain, keep a full archive, and publish signed UTXO-set hashes at regular heights.</p></li>
-    <li><h3>Dormant rules</h3><p>The post-quantum rule set ships in the same binary, switched off. It is gated by a fork height that is set only when the trigger fires.</p></li>
-    <li><h3>Fork drills</h3><p>The testnet regularly runs the switch end to end: pick a height, roll back past "stolen" blocks, activate the rules, mine. Results are published on the <a href="/status/">status page</a>.</p></li>
+    <li><h3>Shadow mode</h3><p>Mainnet nodes would run Bitcoin's rules unchanged, follow the real Bitcoin chain, keep a full archive, and publish signed UTXO-set hashes at regular heights.</p></li>
+    <li><h3>Dormant rules</h3><p>The post-quantum rule set would ship in the same binary, switched off. It would be gated by a fork height that is set only when the trigger fires.</p></li>
+    <li><h3>Fork drills</h3><p>The testnet would regularly run the switch end to end: pick a height, roll back past "stolen" blocks, activate the rules, mine. Results would be published on the <a href="/status/">status page</a>.</p></li>
     <li><h3>Activation</h3><p>On a trigger, nodes switch at the published fork height. Balances up to that block carry over under the <a href="/migration/#legacy">legacy-coin policy</a>.</p></li>
   </ol>
-  <p>Details: <a href="/lifeboat/">Lifeboat mainnet</a> (spec and drills) and <a href="/trigger/">Trigger rules</a> (who decides, and how the fork block is chosen).</p>
+  <p>None of track 2 is implemented yet; it is a draft proposal for review. Details: <a href="/lifeboat/">Lifeboat mainnet</a> (spec and drills) and <a href="/trigger/">Trigger rules</a> (who decides, and how the fork block is chosen).</p>
 
   <h2 id="why-c">Why a dormant lifeboat and not a fork now</h2>
   <p>A fork today (option B) would compete with BTC and split value before there is any need. A dormant fork costs nothing until it is needed and keeps more honest history, because it can carry the ledger right up to the last good block before an attack.</p>

@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 # Install a BTCX testnet (btcxtest) node on any Ubuntu 22.04 or 24.04 server, x86-64 or ARM64.
-# It builds bitcoind and bitcoin-cli from this repository, runs the node as a systemd service and
-# connects it to the public seed nodes. Safe to run again: it updates the build and keeps the data.
+# It downloads the release binaries (bitcoind, bitcoin-cli, bitcoin-util) from GitHub releases,
+# checks them against the release's SHA256SUMS, runs the node as a systemd service and connects it
+# to the public seed nodes. Safe to run again: it updates the binaries and keeps the data.
 #
 #   curl -fsSL https://raw.githubusercontent.com/yoniassia/Bitcoin2x/master/contrib/install-node.sh | sudo bash
 #
 # Environment (all optional):
-#   BTCX_REF    git branch or tag to build (default master)
-#   BTCX_PRUNE  prune the block files to this many MB (minimum 550). Unset keeps the full chain
-#               (about 35 GB), which lets the node serve history to new peers.
+#   BTCX_RELEASE  release tag to install, for example btcx-v0.2.0 (default: the latest release)
+#   BTCX_BUILD    1 builds from source instead of downloading a release (20 to 60 minutes)
+#   BTCX_REF      git branch or tag to build with BTCX_BUILD=1 (default master)
+#   BTCX_PRUNE  prune the block files to this many MB (minimum 550). Unset keeps the full chain.
 #   BTCX_OPEN_PORT  1 (default) opens P2P port 19777 in ufw and in Oracle's iptables rules; 0 skips it
 #   BTCX_TXINDEX    1 keeps a transaction index (for explorers); default 0
 set -euo pipefail
 
+GITHUB_REPO=yoniassia/Bitcoin2x
 REF=${BTCX_REF:-master}
-REPO=https://github.com/yoniassia/Bitcoin2x.git
 SRC=/opt/btcx/repo
 BIN=/opt/btcx/bin
+SHARE=/opt/btcx/share
 DATA=/var/lib/bitcoin
 P2P_PORT=19777
 SEEDS="178.105.98.246 5.222.62.161"   # btcx-seed1 (Nuremberg), btcx-seed2 (Helsinki)
@@ -29,49 +32,80 @@ log() { printf '\n==> %s\n' "$*"; }
 
 mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 cpus=$(nproc)
+NEW=$(mktemp -d)
+trap 'rm -rf "$NEW"' EXIT
 
-log "Packages"
-apt-get update -q
-apt-get install -y -q --no-install-recommends build-essential cmake pkgconf python3 git ca-certificates \
-  libevent-dev libboost-dev libsqlite3-dev jq
-
-# Compiling needs about 1.5 GB per job. Small servers get a swap file and fewer jobs.
-if (( mem_mb < 3000 )) && ! swapon --show | grep -q /swapfile-btcx; then
-  log "Adding a 4 GB swap file (server has ${mem_mb} MB RAM)"
-  fallocate -l 4G /swapfile-btcx && chmod 600 /swapfile-btcx && mkswap /swapfile-btcx >/dev/null
-  swapon /swapfile-btcx && echo '/swapfile-btcx none swap sw 0 0' >> /etc/fstab
-fi
-jobs=$(( mem_mb / 1500 )); (( jobs < 1 )) && jobs=1; (( jobs > cpus )) && jobs=$cpus
-
-log "Source ($REF)"
-if [[ -d $SRC/.git ]]; then
-  git -C "$SRC" fetch -q --depth 1 origin "$REF"
-  git -C "$SRC" checkout -q -f FETCH_HEAD
+if [[ ${BTCX_BUILD:-0} != 1 ]]; then
+  log "Packages"
+  apt-get update -q
+  apt-get install -y -q --no-install-recommends ca-certificates curl jq
+  case $(uname -m) in
+    x86_64) arch=x86_64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) echo "No release binaries for $(uname -m); run again with BTCX_BUILD=1." >&2; exit 1 ;;
+  esac
+  tag=${BTCX_RELEASE:-}
+  if [[ -z $tag ]]; then
+    tag=$(curl -fsSL "https://api.github.com/repos/$GITHUB_REPO/releases/latest" | jq -r .tag_name)
+    [[ $tag == btcx-v* ]] || { echo "Could not find the latest release; set BTCX_RELEASE or BTCX_BUILD=1." >&2; exit 1; }
+  fi
+  name="btcx-${tag#btcx-v}-linux-$arch"
+  log "Downloading release $tag ($name)"
+  base="https://github.com/$GITHUB_REPO/releases/download/$tag"
+  curl -fsSL -o "$NEW/$name.tar.gz" "$base/$name.tar.gz"
+  curl -fsSL -o "$NEW/SHA256SUMS" "$base/SHA256SUMS"
+  (cd "$NEW" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c -)
+  tar -xzf "$NEW/$name.tar.gz" -C "$NEW"
+  mkdir -p "$NEW/bin" "$NEW/share"
+  cp "$NEW/$name/bin/"* "$NEW/bin/"
+  cp "$NEW/$name/share/btcx/"* "$NEW/share/"
 else
-  git clone -q --depth 1 --branch "$REF" "$REPO" "$SRC"
-fi
-echo "commit $(git -C "$SRC" rev-parse --short HEAD)"
+  log "Packages"
+  apt-get update -q
+  apt-get install -y -q --no-install-recommends build-essential cmake pkgconf python3 git ca-certificates \
+    libevent-dev libboost-dev libsqlite3-dev jq
 
-log "Building bitcoind and bitcoin-cli with $jobs jobs (20 to 60 minutes the first time)"
-cmake -S "$SRC/core" -B "$SRC/core/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_IPC=OFF -DWITH_ZMQ=OFF \
-  -DBUILD_GUI=OFF -DBUILD_BENCH=OFF -DBUILD_FUZZ_BINARY=OFF -DBUILD_TESTS=OFF >/dev/null
-cmake --build "$SRC/core/build" -j "$jobs" --target bitcoind bitcoin-cli
+  # Compiling needs about 1.5 GB per job. Small servers get a swap file and fewer jobs.
+  if (( mem_mb < 3000 )) && ! swapon --show | grep -q /swapfile-btcx; then
+    log "Adding a 4 GB swap file (server has ${mem_mb} MB RAM)"
+    fallocate -l 4G /swapfile-btcx && chmod 600 /swapfile-btcx && mkswap /swapfile-btcx >/dev/null
+    swapon /swapfile-btcx && echo '/swapfile-btcx none swap sw 0 0' >> /etc/fstab
+  fi
+  jobs=$(( mem_mb / 1500 )); (( jobs < 1 )) && jobs=1; (( jobs > cpus )) && jobs=$cpus
+
+  log "Source ($REF)"
+  if [[ -d $SRC/.git ]]; then
+    git -C "$SRC" fetch -q --depth 1 origin "$REF"
+    git -C "$SRC" checkout -q -f FETCH_HEAD
+  else
+    git clone -q --depth 1 --branch "$REF" "https://github.com/$GITHUB_REPO.git" "$SRC"
+  fi
+  echo "commit $(git -C "$SRC" rev-parse --short HEAD)"
+
+  log "Building bitcoind, bitcoin-cli and bitcoin-util with $jobs jobs (20 to 60 minutes the first time)"
+  cmake -S "$SRC/core" -B "$SRC/core/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_IPC=OFF -DWITH_ZMQ=OFF \
+    -DBUILD_GUI=OFF -DBUILD_BENCH=OFF -DBUILD_FUZZ_BINARY=OFF -DBUILD_TESTS=OFF -DBUILD_UTIL=ON >/dev/null
+  cmake --build "$SRC/core/build" -j "$jobs" --target bitcoind bitcoin-cli bitcoin-util
+  mkdir -p "$NEW/bin" "$NEW/share"
+  cp "$SRC/core/build/bin/bitcoind" "$SRC/core/build/bin/bitcoin-cli" "$SRC/core/build/bin/bitcoin-util" "$NEW/bin/"
+  strip "$NEW/bin/"* || true
+  cp "$SRC/infra/hetzner/remote/btcx-cli" "$SRC/infra/hetzner/remote/systemd/bitcoind@.service" "$NEW/share/"
+fi
 
 log "Installing"
 id bitcoin >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin bitcoin
 install -d -o bitcoin -g bitcoin -m 750 "$DATA"
-install -d -m 755 "$BIN" /etc/bitcoin
+install -d -m 755 "$BIN" "$SHARE" /etc/bitcoin
 changed=0
-for b in bitcoind bitcoin-cli; do
-  if ! cmp -s "$SRC/core/build/bin/$b" "$BIN/$b"; then
-    install -m 755 "$SRC/core/build/bin/$b" "$BIN/$b.new" && mv "$BIN/$b.new" "$BIN/$b"
-    strip "$BIN/$b" || true
-    changed=1
+for b in bitcoind bitcoin-cli bitcoin-util; do
+  if ! cmp -s "$NEW/bin/$b" "$BIN/$b"; then
+    install -m 755 "$NEW/bin/$b" "$BIN/$b.new" && mv "$BIN/$b.new" "$BIN/$b"
+    [[ $b == bitcoind ]] && changed=1
   fi
 done
 "$BIN/bitcoind" -version | head -1
-install -m 755 "$SRC/infra/hetzner/remote/btcx-cli" /usr/local/bin/btcx-cli
-install -m 644 "$SRC/infra/hetzner/remote/systemd/bitcoind@.service" /etc/systemd/system/
+install -m 755 "$NEW/share/btcx-cli" /usr/local/bin/btcx-cli
+install -m 644 "$NEW/share/bitcoind@.service" /etc/systemd/system/
 
 dbcache=$(( mem_mb / 4 )); (( dbcache > 2000 )) && dbcache=2000; (( dbcache < 300 )) && dbcache=300
 {

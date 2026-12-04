@@ -29,10 +29,11 @@ server into Hetzner's rescue system with the new key and adds the key to the ser
 | Task | Does |
 |---|---|
 | `plan` | Shows prices, existing servers and the testnet4 tip. Changes nothing. |
-| `apply` | Builds `bitcoind` and `bitcoin-cli`, creates missing servers, installs or updates all of them. |
+| `apply` | Creates missing servers, then installs the node release named by `NODE_RELEASE` in [`testnet.conf`](testnet.conf) (built by [`btcx-release.yml`](../../.github/workflows/btcx-release.yml)) on all of them. To deploy new node code, publish a release and bump `NODE_RELEASE`. |
 | `status` | Prints each server's node height, peers, import progress, miner log, explorer health. |
 | `verify` | Client test from outside: claims faucet coins over the public API for a new ML-DSA-87 P2MR address, spends them with a post-quantum signature, and checks the explorer reports it. |
 | `rekey` | Installs the SSH key derived from the current token, through rescue mode. |
+| `signet-keys` | Creates each server's block-signing key in `/etc/btcx/signet-key.wif` if it is missing (root only, never printed) and prints the public keys for the btcxtest signet challenge. |
 
 ## Launch sequence
 

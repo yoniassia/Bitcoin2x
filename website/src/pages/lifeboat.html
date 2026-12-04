@@ -1,17 +1,17 @@
-<!-- {"title":"Lifeboat mainnet","description":"The dormant Bitcoin2x lifeboat mainnet: shadow mode, dormant post-quantum rules, the proposed mainnet spec and fork drills."} -->
+<!-- {"title":"Lifeboat mainnet","description":"The proposed Bitcoin2x lifeboat mainnet (a draft, not implemented): shadow mode, dormant post-quantum rules, the proposed mainnet spec and fork drills."} -->
 <section class="page-head wrap narrow">
   <h1>Lifeboat mainnet</h1>
-  <p>A mainnet that is built and tested now, follows Bitcoin unchanged, and launches only if a public trigger shows Bitcoin's keys being broken. If Bitcoin upgrades in time, it never launches.</p>
+  <p>A proposed mainnet that would follow Bitcoin unchanged and launch only if a public trigger shows Bitcoin's keys being broken. If Bitcoin upgrades in time, it never launches. It is a draft proposal today: not implemented and not running.</p>
 </section>
 
 <section class="wrap narrow">
-  <div class="note"><strong>Status: not running.</strong> The lifeboat mainnet is a design and a spec today. Shadow-mode nodes and fork drills are next on the <a href="/plan/">roadmap</a>; their progress is tracked on the <a href="/status/">status page</a>. There is no BTCX mainnet coin and nothing to buy.</div>
+  <div class="note"><strong>Status: draft proposal, not implemented, not running.</strong> The lifeboat mainnet is a design and a draft spec today; no lifeboat code exists yet. Shadow-mode nodes and fork drills are next on the <a href="/plan/">roadmap</a>; their progress is tracked on the <a href="/status/">status page</a>. There is no BTCX mainnet coin and nothing to buy.</div>
 
   <h2 id="shadow">Shadow mode</h2>
-  <p>Lifeboat nodes are Bitcoin Core with Bitcoin's consensus rules unchanged. They follow the real Bitcoin chain, keep a full archive of blocks, and publish signed UTXO-set hashes at regular heights. Anyone can check those hashes against their own Bitcoin node (<code>gettxoutsetinfo</code>), so the ledger a lifeboat would inherit is public and verifiable long before it is needed.</p>
+  <p>As proposed, lifeboat nodes would be Bitcoin Core with Bitcoin's consensus rules unchanged. They would follow the real Bitcoin chain, keep a full archive of blocks, and publish signed UTXO-set hashes at regular heights. Anyone can check those hashes against their own Bitcoin node (<code>gettxoutsetinfo</code>), so the ledger a lifeboat would inherit is public and verifiable long before it is needed.</p>
 
   <h2 id="dormant">Dormant rules</h2>
-  <p>The post-quantum rule set ships in the same binary and is switched off. It is gated by a fork height that is empty by default and is set only from a signed trigger release (or by an operator's own flag). Software never activates from a remote signal alone.</p>
+  <p>As proposed, the post-quantum rule set would ship in the same binary, switched off (it does not yet). It would be gated by a fork height that is empty by default and set only from a signed trigger release (or by an operator's own flag). Software never activates from a remote signal alone.</p>
 
   <h2 id="spec">Proposed mainnet spec</h2>
   <p>Published now, while dormant, so it can be reviewed in the open. A full spec with test vectors will live in <a href="https://github.com/yoniassia/Bitcoin2x/blob/master/docs/lifeboat-mainnet-spec.md"><code>docs/lifeboat-mainnet-spec.md</code></a>.</p>

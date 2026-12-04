@@ -1,15 +1,16 @@
 # Run a BTCX testnet node
 
 Any Ubuntu 22.04 or 24.04 server can run a `btcxtest` node, on x86-64 or ARM64. One script
-([`contrib/install-node.sh`](../contrib/install-node.sh)) builds the node from this repository,
-installs it as the systemd service `bitcoind@btcxtest`, opens the P2P port and connects to the seed
+([`contrib/install-node.sh`](../contrib/install-node.sh)) downloads the release binaries from
+[GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases), checks them against the release's
+`SHA256SUMS`, installs them as the systemd service `bitcoind@btcxtest`, opens the P2P port and connects to the seed
 nodes. Running it again updates the node and keeps the chain data and any settings you added.
 
 ## What the server needs
 
 | | Minimum | Comfortable |
 |---|---|---|
-| CPU | 1 vCPU | 2 or more (the first build takes 20 to 60 minutes) |
+| CPU | 1 vCPU | 2 or more |
 | Memory | 1 GB (the script adds swap below 3 GB) | 4 GB |
 | Disk | 15 GB with `BTCX_PRUNE=2000` | 60 GB for the full chain (about 35 GB today) |
 | Network | TCP 19777 open inbound | |
@@ -24,7 +25,9 @@ Options go in front of `bash`, for example `sudo BTCX_PRUNE=2000 bash`:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BTCX_REF` | `master` | branch or tag to build |
+| `BTCX_RELEASE` | latest release | release tag to install, for example `btcx-v0.1.0` |
+| `BTCX_BUILD` | `0` | `1` builds from source instead (20 to 60 minutes; needs about 1.5 GB of memory per job) |
+| `BTCX_REF` | `master` | branch or tag to build with `BTCX_BUILD=1` |
 | `BTCX_PRUNE` | unset (full chain) | keep only this many MB of blocks (550 or more) |
 | `BTCX_TXINDEX` | `0` | `1` keeps a transaction index, for an explorer |
 | `BTCX_OPEN_PORT` | `1` | `0` leaves ufw and iptables alone |

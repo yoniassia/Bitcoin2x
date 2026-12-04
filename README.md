@@ -9,8 +9,8 @@ two tracks ([the plan](https://bitcoin2x.org/plan/), [docs/plan-and-migration.md
    together with NIST post-quantum signatures (ML-DSA and SLH-DSA). Miners, wallets, exchanges and
    custodians can integrate and test quantum-safe outputs today, before the Bitcoin community has agreed
    on any soft fork.
-2. **Track 2: lifeboat mainnet (dormant).** A mainnet that follows Bitcoin with its rules unchanged and
-   forks, as a hard fork inheriting Bitcoin's ledger up to the last good block, only if a public trigger
+2. **Track 2: lifeboat mainnet (draft proposal, not implemented).** A proposed mainnet that would follow
+   Bitcoin with its rules unchanged and fork, as a hard fork inheriting Bitcoin's ledger up to the last good block, only if a public trigger
    shows secp256k1 keys being broken before Bitcoin migrates. See the
    [draft spec](docs/lifeboat-mainnet-spec.md), [trigger rules](https://bitcoin2x.org/trigger/) and
    [legacy-coin policy](https://bitcoin2x.org/migration/#legacy). We hope Bitcoin never needs it.
@@ -83,9 +83,9 @@ real integration data.
 | Wallet holding post-quantum keys | Not yet; keys are passed to `signp2mrtransaction` |
 | Block explorer and faucet | Implemented, tested against a mock node |
 | Website | Live at https://bitcoin2x.org |
-| Public btcxtest seed nodes | Not running yet |
-| Continuous integration | GitHub Actions builds `core/` and runs all unit and functional tests on every pull request ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)); Gitleaks scans for secrets |
-| Releases | None yet ([GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases)) |
+| Public btcxtest seed nodes | Running: `seed.testnet.bitcoin2x.org` and `seed2.testnet.bitcoin2x.org`, with the explorer and faucet at https://explorer.bitcoin2x.org ([status](https://bitcoin2x.org/status/)) |
+| Continuous integration | GitHub Actions builds `core/` and runs the unit tests, the BTCX functional tests and the closest upstream functional tests on every pull request, and the whole upstream functional suite nightly ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)); Gitleaks scans for secrets |
+| Releases | Linux x86-64 and ARM64 binaries with `SHA256SUMS` on [GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases), built by [`btcx-release.yml`](.github/workflows/btcx-release.yml); `contrib/install-node.sh` installs them |
 
 ## Repository layout
 
@@ -101,9 +101,6 @@ real integration data.
 | [`contrib/`](contrib/) | `install-node.sh` (one-command node install), `import-parent-blocks.py` (copies testnet4 blocks into a btcxtest node) and `make-core-patch.sh` (writes `patches/`) | [`docs/run-a-node.md`](docs/run-a-node.md) |
 | [`infra/hetzner/`](infra/hetzner/) | Scripts that create and run the live testnet servers on Hetzner Cloud | [`infra/hetzner/README.md`](infra/hetzner/README.md) |
 | [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `btcx-testnet.yml` (deploys the testnet servers), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
-
-The files at the root from the earlier Node/Express "hello world" (`web.js`, `Procfile`, `static/`,
-`node_modules/`) are left as they were.
 
 ## How BTCX works
 
@@ -220,7 +217,7 @@ Full description: [`docs/btcxtest.md`](docs/btcxtest.md).
 | Ports | P2P 19777, RPC 19776 |
 | Address prefix | `tbtcx` (P2MR: `tbtcx1z...`); Base58 prefixes as testnet |
 | Data directory | `~/.bitcoin/btcxtest/` (Bitcoin Core's data directory, own subdirectory) |
-| DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` (not running yet) |
+| DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` |
 | P2MR and post-quantum leaf | Active from the first BTCX block |
 | Replay protection against testnet4 | Not yet |
 
@@ -286,7 +283,7 @@ are kept to what the soft fork, the test network and its RPCs need; see
   `~/.bitcoin/btcxtest/`, like `testnet4/`. Run the binaries from the build directory or install them
   under their own prefix so they never replace a mainnet Bitcoin Core.
 - **New RPCs** (category `btcx`): `pqkeygen`, `createp2mraddress` (builds a P2MR tree from
-  post-quantum keys or leaf scripts, and pads a single leaf with an unspendable nonce leaf),
+  post-quantum keys or leaf scripts, and pads a single leaf with an unspendable padding leaf derived from it, as in `integrations/SPEC.md`),
   `signp2mrtransaction` (signs one P2MR input with post-quantum or Schnorr keys).
 - **Output type.** `decodescript`, `getrawtransaction` and `getblock` report P2MR outputs as
   `witness_v2_p2mr`. The wallet can send to P2MR addresses.
@@ -333,8 +330,9 @@ The public site at https://bitcoin2x.org: a zero-dependency Node build (`npm run
 ## Testing
 
 Every pull request that touches `core/` or `explorer/` runs the same suites on GitHub Actions
-([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)): build, `ctest`, `feature_btcx_p2mr.py`, the full
-functional suite and the explorer tests. Results are on the pull request's Checks tab.
+([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)): build, `ctest`, `feature_btcx_p2mr.py`, the upstream
+functional tests closest to the BTCX changes and the explorer tests. The full upstream functional suite
+runs nightly on `master`. Results are on the pull request's Checks tab.
 
 The numbers below are from a local run on 3 December 2026 (Linux x86_64, GCC 13).
 
@@ -358,8 +356,10 @@ Measured sizes from `feature_btcx_p2mr.py` (one P2MR input, one output):
 | SLH-DSA-SHA2-128s | 7,929 B | 2,065 vB |
 | Taproot key path, for comparison | 66 B | about 111 vB |
 
-Not yet tested: a live btcxtest network (no seed nodes yet), `contrib/import-parent-blocks.py`
-against a real testnet4 node, the explorer against a real node, and the Qt GUI.
+Tested on the live btcxtest network: `contrib/import-parent-blocks.py` against a real testnet4 node
+(the seed node import), the explorer and faucet against a real node, and a faucet payment to an
+ML-DSA-87 P2MR address spent with a post-quantum signature (the `verify` task in
+[`btcx-testnet.yml`](.github/workflows/btcx-testnet.yml)). Not yet tested: the Qt GUI.
 
 ## Integration guide for miners, exchanges and wallets
 
@@ -369,7 +369,7 @@ against a real testnet4 node, the explorer against a real node, and the Qt GUI.
 - **Exchanges and custodians.** Accept deposits to `tbtcx1z...` addresses (bech32m, witness v2). Check
   that your address parser accepts witness version 2 and your fee logic handles 2 to 8 kB witnesses.
   For withdrawals, build P2MR outputs from your own keys with `createp2mraddress`, or reproduce the
-  construction from BIP 360 (the website's in-browser tool and `website/test/p2mr_construction.json`
+  construction from BIP 360 (the website's in-browser tool and `core/src/test/data/p2mr_construction.json`
   are a reference).
 - **Wallets.** Generate post-quantum keys from a 32-byte seed with the derivation in
   [`pq-leaf.md`](docs/btcx-pq-leaf.md) so that the same seed restores the same key in any wallet.
@@ -413,17 +413,17 @@ Track 1 (upgrade Bitcoin):
    Bitcoin mainnet.
 4. **BIP 361-style sunset simulation** on btcxtest, so wallets can rehearse migration deadlines.
 
-Track 2 (lifeboat, dormant):
+Track 2 (lifeboat, a draft proposal; none of this is implemented yet):
 
 1. **Shadow mode.** Mainnet nodes with Bitcoin's rules unchanged follow Bitcoin and publish signed
    UTXO-set hashes.
-2. **Dormant rules** in the same binary, gated by `-forkheight` (unset by default).
+2. **Dormant rules** (proposed, not implemented yet): the post-quantum rule set in the same binary,
+   gated by a `-forkheight` option that would be unset by default.
 3. **Fork drills** on btcxtest, with results published at https://bitcoin2x.org/status/.
 4. **Activation only on trigger**, at a fork height signed by an m-of-n group; operators can override.
 
 Near-term engineering work:
 
-- Fix the fork height and launch the seed nodes.
 - Replay protection between btcxtest and testnet4.
 - Descriptor wallet support for P2MR and post-quantum keys (`mr()` descriptors, PSBT fields).
 - Calibrate validation weights on more hardware, and use optimised (AVX2) ML-DSA code.

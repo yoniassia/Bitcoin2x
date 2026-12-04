@@ -57,7 +57,8 @@ From `core/`:
     build/test/functional/test_runner.py -j$(nproc)    # functional tests
     build/test/functional/feature_btcx_p2mr.py         # just the BTCX end-to-end test
 
-The same suites run on GitHub Actions for every pull request that touches `core/`
+GitHub Actions runs the unit tests, the BTCX tests and the closest upstream functional tests for every
+pull request that touches `core/`, and the whole functional suite nightly
 ([`btcx-ci.yml`](../.github/workflows/btcx-ci.yml)).
 
 `p2mr_tests` checks the 7 official BIP 360 construction vectors and every P2MR spend rule.

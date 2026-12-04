@@ -101,11 +101,11 @@ for that cloud below. Ask the user before creating anything that costs money.
 - OS: Ubuntu 22.04 or 24.04, x86-64 or ARM64.
 - Size: 1 vCPU / 1 GB / 20 GB disk minimum with \`BTCX_PRUNE=2000\`; 2+ vCPU / 4 GB / 60 GB for the full chain (about 35 GB).
 - Firewall: allow inbound TCP 19777 (P2P) from anywhere. Never expose RPC (19776).
-- Install (builds from source, 20 to 60 minutes the first time; run again to update):
+- Install (downloads the release binaries from GitHub releases and checks their SHA256SUMS; run again to update):
 
       ${INSTALL_CMD}
 
-  Options before \`bash\`: \`BTCX_PRUNE=<MB>\` (550 or more), \`BTCX_TXINDEX=1\`, \`BTCX_OPEN_PORT=0\`, \`BTCX_REF=<branch or tag>\`.
+  Options before \`bash\`: \`BTCX_PRUNE=<MB>\` (550 or more), \`BTCX_TXINDEX=1\`, \`BTCX_OPEN_PORT=0\`, \`BTCX_RELEASE=<tag>\`, \`BTCX_BUILD=1\` (build from source, with \`BTCX_REF=<branch or tag>\`).
 - Service: \`bitcoind@btcxtest\` (systemd). Config: /etc/bitcoin/bitcoin.conf (own settings below the \`# --- local settings ---\` line). Data: /var/lib/bitcoin. CLI wrapper: \`btcx-cli\`.
 - Seed nodes: ${SEEDS.map(([h, ip]) => `${h} (${ip})`).join(", ")}, port 19777.
 - Verify: \`btcx-cli getblockchaininfo\` shows \`"chain": "btcxtest"\` and \`blocks\` reaching the tip from https://explorer.bitcoin2x.org/api (field \`chain.height\`; fallback https://5-222-62-161.sslip.io/api); \`btcx-cli getconnectioncount\` is 2 or more; \`nc -vz <public IP> 19777\` connects from outside.
@@ -130,8 +130,8 @@ function llmsTxt() {
 > Bitcoin2x is an independent project with two tracks. Track 1: a public post-quantum testnet (BTCX,
 > forked from Bitcoin Core) running BIP 360 Pay-to-Merkle-Root (P2MR) outputs with NIST post-quantum
 > signatures (ML-DSA-87, ML-DSA-44, SLH-DSA-SHA2-128s), so wallets, miners and exchanges can test before
-> Bitcoin decides on a soft fork. Track 2: a dormant "lifeboat" mainnet that follows Bitcoin unchanged and
-> forks (a hard fork inheriting Bitcoin's ledger) only if a public trigger shows secp256k1 keys being
+> Bitcoin decides on a soft fork. Track 2: a proposed, dormant "lifeboat" mainnet (a draft, not implemented) that would follow Bitcoin
+> unchanged and fork (a hard fork inheriting Bitcoin's ledger) only if a public trigger shows secp256k1 keys being
 > broken before Bitcoin migrates. It is not Bitcoin and not bitcoin.org. There is no token for sale;
 > testnet coins have no value.
 
