@@ -2,15 +2,18 @@
 
 `core/` is Bitcoin Core **v32.1** (upstream commit
 [`f0de87f0`](https://github.com/bitcoin/bitcoin/tree/f0de87f040621468b956f01f526a43a010310501))
-plus the two patches in this folder. Nothing else differs: CI applies the patches to upstream
+plus the five patches in this folder, one per area, so the consensus change can be read on its own. Nothing else differs: CI applies the patches to upstream
 v32.1 as fetched from GitHub and checks that the result is identical to `core/`, byte for byte.
 
 | Patch | What | Size |
 |---|---|---|
-| [`0001-btcx-post-quantum-library.patch`](0001-btcx-post-quantum-library.patch) | Adds `src/pqc/`: the post-quantum signature library. New files only. | 63 new files, 7,691 lines |
-| [`0002-btcx-bitcoin-core-changes.patch`](0002-btcx-bitcoin-core-changes.patch) | Everything else: BIP 360 P2MR, the post-quantum leaf `0xc2`, the btcxtest signet, the RPCs (raw and PSBT signing), benches and tests. | 50 upstream files changed (+493, -26), 7 new files |
+| [`0001-btcx-post-quantum-library.patch`](0001-btcx-post-quantum-library.patch) | Adds `src/pqc/`: the post-quantum signature library. New files only. | 63 new files (7,704 lines) |
+| [`0002-btcx-consensus.patch`](0002-btcx-consensus.patch) | Consensus: BIP 360 P2MR, the post-quantum leaf `0xc2`, policy and the `p2mr` deployment. | 11 upstream files changed (+329, -14) |
+| [`0003-btcx-chain.patch`](0003-btcx-chain.patch) | The btcxtest signet: chain parameters, chain name, GUI strings, the signet miner. | 13 upstream files changed (+94, -4) |
+| [`0004-btcx-rpc-wallet.patch`](0004-btcx-rpc-wallet.patch) | Output type `witness_v2_p2mr`, the `btcx` RPCs (raw and PSBT signing), wallet `switch` cases. | 11 upstream files changed (+25, -1), 1 new file (879 lines) |
+| [`0005-btcx-build-tests.patch`](0005-btcx-build-tests.patch) | Build files, benches, unit and functional tests. | 15 upstream files changed (+45, -7), 6 new files (1,593 lines) |
 
-Most of `0002` is new code and tests. Edits to upstream files are mostly one-line additions to
+Most of the change is new code and tests. Edits to upstream files are mostly one-line additions to
 `switch` statements and lists that must name the new chain, output type or deployment.
 
 ## Apply them yourself
@@ -18,7 +21,7 @@ Most of `0002` is new code and tests. Edits to upstream files are mostly one-lin
 ```sh
 git clone --depth 1 --branch v32.1 https://github.com/bitcoin/bitcoin
 cd bitcoin
-git apply /path/to/Bitcoin2x/patches/*.patch     # or: patch -p1 < each file, in order
+git apply /path/to/Bitcoin2x/patches/0*.patch    # in order; or patch -p1 < each file
 ```
 
 ## Keep them current
@@ -58,9 +61,7 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 | `src/pqc/test/acvp_vectors.h` | NIST ACVP test vectors, used by `pqc_tests` |
 | `src/pqc/CMakeLists.txt`, `src/pqc/README.md`, `src/pqc/LICENSE.libbitcoinpqc` | Build, provenance and licence |
 
-## 0002: changes to Bitcoin Core
-
-### Consensus: P2MR and the post-quantum leaf
+## 0002: consensus, P2MR and the post-quantum leaf
 
 | File | Change |
 |---|---|
@@ -74,7 +75,7 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 | `src/policy/policy.h` | `SCRIPT_VERIFY_P2MR` added to the mandatory flags, so a failing P2MR spend is a consensus failure |
 | `src/policy/policy.cpp` | Standardness for P2MR witnesses: no annex, stack item limits per leaf version |
 
-### The btcxtest chain
+## 0003: the btcxtest signet
 
 | File | Change |
 |---|---|
@@ -84,9 +85,11 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 | `src/util/chaintype.h`, `src/util/chaintype.cpp` | `ChainType::BTCXTEST` and its name `btcxtest` |
 | `src/common/args.cpp` | Accept `-btcxtest` and a `[btcxtest]` config section |
 | `src/bitcoin-cli.cpp` | Chain name in `-netinfo` output |
+| `contrib/signet/miner` | Do not add `-signet` when the `--cli` command already names a chain, so it mines btcxtest |
 | `src/qt/guiconstants.h`, `src/qt/guiutil.cpp`, `src/qt/networkstyle.cpp` | GUI application name, example address and colour for btcxtest |
+| `src/rpc/mining.cpp` | `getblocktemplate` requires the `signet` rule on btcxtest too |
 
-### Output type, RPC and wallet
+## 0004: output type, RPC and wallet
 
 | File | Change |
 |---|---|
@@ -96,15 +99,10 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 | `src/rpc/btcx.cpp` | New RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction`, and the PSBT roles `p2mrupdatepsbt`, `p2mrsignpsbt`, `p2mrfinalizepsbt` (category `btcx`) |
 | `src/rpc/register.h`, `src/rpc/client.cpp` | Register the RPCs and their JSON arguments |
 | `src/rpc/blockchain.cpp` | `getdeploymentinfo` lists `p2mr`; `getblockchaininfo` shows `signet_challenge` for btcxtest too |
-| `src/rpc/mining.cpp` | `getblocktemplate` requires the `signet` rule on btcxtest too |
 | `src/rpc/rawtransaction.cpp` | `decodescript` does not offer P2SH or P2WSH wrapping of a P2MR script |
 | `src/wallet/spend.cpp`, `src/wallet/scriptpubkeyman.cpp`, `src/wallet/feebumper.h` | `switch` cases for the new output type and sigversion |
 
-### Tools
-
-| File | Change |
-|---|---|
-| `contrib/signet/miner` | Do not add `-signet` when the `--cli` command already names a chain, so it mines btcxtest |
+## 0005: build and tests
 
 ### Build
 

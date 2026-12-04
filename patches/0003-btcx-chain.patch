@@ -1,0 +1,328 @@
+BTCX 3/5: the btcxtest signet
+
+Applies to Bitcoin Core v32.1 (commit f0de87f040621468b956f01f526a43a010310501).
+Generated from core/ by contrib/make-core-patch.sh in the Bitcoin2x repository.
+Apply all patches in order: git apply patches/0*.patch
+Every changed file is described in patches/README.md.
+
+ contrib/signet/miner       |  4 +-
+ src/bitcoin-cli.cpp        |  2 +
+ src/chainparams.cpp        |  5 ++
+ src/chainparamsbase.cpp    |  3 +
+ src/common/args.cpp        |  7 ++-
+ src/kernel/chainparams.cpp | 63 ++++++++++++++++++++
+ src/kernel/chainparams.h   |  2 +
+ src/qt/guiconstants.h      |  1 +
+ src/qt/guiutil.cpp         |  3 +
+ src/qt/networkstyle.cpp    |  1 +
+ src/rpc/mining.cpp         |  2 +-
+ src/util/chaintype.cpp     |  4 ++
+ src/util/chaintype.h       |  1 +
+ 13 files changed, 94 insertions(+), 4 deletions(-)
+
+diff --git a/contrib/signet/miner b/contrib/signet/miner
+index 5827e4b37a5dc7e658e9de62ee72fe32ac5bb672..76f4bf2cf17b3cf904e360908be923a5a0092abe 100755
+--- a/contrib/signet/miner
++++ b/contrib/signet/miner
+@@ -528,7 +528,9 @@ def do_calibrate(args):
+     return 0
+ 
+ def bitcoin_cli(basecmd, args, **kwargs):
+-    cmd = basecmd + ["-signet"] + args
++    # BTCX: --cli may already name another signet-style chain (for example -btcxtest).
++    chain = [] if any(a == "-btcxtest" or a.startswith("-chain=") for a in basecmd) else ["-signet"]
++    cmd = basecmd + chain + args
+     logging.debug("Calling bitcoin-cli: %r", cmd)
+     out = subprocess.run(cmd, stdout=subprocess.PIPE, **kwargs, check=True).stdout
+     if isinstance(out, bytes):
+diff --git a/src/bitcoin-cli.cpp b/src/bitcoin-cli.cpp
+index c4510e3fb2aae490bc78a2421cc87295a533175d..2a9b43377168988cd1173c6b0ba9d3294c30f2f1 100644
+--- a/src/bitcoin-cli.cpp
++++ b/src/bitcoin-cli.cpp
+@@ -438,6 +438,8 @@ private:
+             return " signet";
+         case ChainType::REGTEST:
+             return " regtest";
++        case ChainType::BTCXTEST:
++            return " btcxtest";
+         case ChainType::MAIN:
+             return "";
+         }
+diff --git a/src/chainparams.cpp b/src/chainparams.cpp
+index bab4384841444175994666ecfe26649b7ee2c958..2ff818eae6f2159d2bfc789bdbae017ceefec446 100644
+--- a/src/chainparams.cpp
++++ b/src/chainparams.cpp
+@@ -148,6 +148,11 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, c
+         ReadTestNetArgs(args, opts);
+         return CChainParams::TestNet4(opts);
+     }
++    case ChainType::BTCXTEST: {
++        auto opts = CChainParams::TestNetOptions{};
++        ReadTestNetArgs(args, opts);
++        return CChainParams::BTCXTest(opts);
++    }
+     case ChainType::SIGNET: {
+         auto opts = CChainParams::SigNetOptions{};
+         ReadSigNetArgs(args, opts);
+diff --git a/src/chainparamsbase.cpp b/src/chainparamsbase.cpp
+index f62e455fac45a2aa924d46ee20c1bc7e5e09eced..ca0ca73bad0d9ed5be46417cfa75a2e3f00802ed 100644
+--- a/src/chainparamsbase.cpp
++++ b/src/chainparamsbase.cpp
+@@ -19,6 +19,7 @@ void SetupChainParamsBaseOptions(ArgsManager& argsman)
+     argsman.AddArg("-testactivationheight=name@height.", "Set the activation height of 'name' (segwit, bip34, dersig, cltv, csv). (test-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+     argsman.AddArg("-testnet", "Use the testnet3 chain. Equivalent to -chain=test. Support for testnet3 is deprecated and will be removed in an upcoming release. Consider moving to testnet4 now by using -testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-testnet4", "Use the testnet4 chain. Equivalent to -chain=testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
++    argsman.AddArg("-btcxtest", "Use the BTCX post-quantum testnet (a signet with BIP 360 P2MR and post-quantum signatures). Equivalent to -chain=btcxtest.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (test-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-signet", "Use the signet chain. Equivalent to -chain=signet. Note that the network is defined by the -signetchallenge parameter", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-signetchallenge", "Blocks must satisfy the given script to be considered valid (only for signet networks; defaults to the global default signet test network challenge)", ArgsManager::ALLOW_ANY | ArgsManager::DISALLOW_NEGATION, OptionsCategory::CHAINPARAMS);
+@@ -50,6 +51,8 @@ std::unique_ptr<CBaseChainParams> CreateBaseChainParams(const ChainType chain)
+         return std::make_unique<CBaseChainParams>("signet", 38332);
+     case ChainType::REGTEST:
+         return std::make_unique<CBaseChainParams>("regtest", 18443);
++    case ChainType::BTCXTEST:
++        return std::make_unique<CBaseChainParams>("btcxtest", 19776);
+     }
+     assert(false);
+ }
+diff --git a/src/common/args.cpp b/src/common/args.cpp
+index 97b37eb43873bd68e1a97d8d5ae3714020c2e5f2..b497e54b275c27afbce5bb1e5092f8d5f76bce05 100644
+--- a/src/common/args.cpp
++++ b/src/common/args.cpp
+@@ -157,6 +157,7 @@ std::list<SectionInfo> ArgsManager::GetUnrecognizedSections() const
+         ChainTypeToString(ChainType::SIGNET),
+         ChainTypeToString(ChainType::TESTNET),
+         ChainTypeToString(ChainType::TESTNET4),
++        ChainTypeToString(ChainType::BTCXTEST),
+         ChainTypeToString(ChainType::MAIN),
+     };
+ 
+@@ -936,10 +937,11 @@ std::variant<ChainType, std::string> ArgsManager::GetChainArg() const
+     const bool fSigNet  = get_net("-signet");
+     const bool fTestNet = get_net("-testnet");
+     const bool fTestNet4 = get_net("-testnet4");
++    const bool fBTCXTest = get_net("-btcxtest");
+     const auto chain_arg = GetArg("-chain");
+ 
+-    if ((int)chain_arg.has_value() + (int)fRegTest + (int)fSigNet + (int)fTestNet + (int)fTestNet4 > 1) {
+-        throw std::runtime_error("Invalid combination of -regtest, -signet, -testnet, -testnet4 and -chain. Can use at most one.");
++    if ((int)chain_arg.has_value() + (int)fRegTest + (int)fSigNet + (int)fTestNet + (int)fTestNet4 + (int)fBTCXTest > 1) {
++        throw std::runtime_error("Invalid combination of -regtest, -signet, -testnet, -testnet4, -btcxtest and -chain. Can use at most one.");
+     }
+     if (chain_arg) {
+         if (auto parsed = ChainTypeFromString(*chain_arg)) return *parsed;
+@@ -950,6 +952,7 @@ std::variant<ChainType, std::string> ArgsManager::GetChainArg() const
+     if (fSigNet) return ChainType::SIGNET;
+     if (fTestNet) return ChainType::TESTNET;
+     if (fTestNet4) return ChainType::TESTNET4;
++    if (fBTCXTest) return ChainType::BTCXTEST;
+     return ChainType::MAIN;
+ }
+ 
+diff --git a/src/kernel/chainparams.cpp b/src/kernel/chainparams.cpp
+index a0718333709efc09de22c99d299cf90195195d71..52be1641c43c5548a1bf2cada7b6cacff98950d8 100644
+--- a/src/kernel/chainparams.cpp
++++ b/src/kernel/chainparams.cpp
+@@ -92,6 +92,9 @@ void CChainParams::ApplyDeploymentOptions(const DeploymentOptions& opts)
+         case Consensus::BuriedDeployment::DEPLOYMENT_CSV:
+             consensus.CSVHeight = int{height};
+             break;
++        case Consensus::BuriedDeployment::DEPLOYMENT_P2MR:
++            consensus.P2MRHeight = int{height};
++            break;
+         }
+     }
+ 
+@@ -580,6 +583,57 @@ public:
+     }
+ };
+ 
++/**
++ * BTCX testnet (btcxtest): a signet (BIP 325) of its own, with BIP 360 Pay-to-Merkle-Root and
++ * post-quantum signatures (P2MR leaf version 0xc2) active from block 1. Blocks must carry a
++ * signature from one of the two seed servers' block-signing keys (a 1-of-2 multisig challenge),
++ * so the chain is not exposed to hash-power attacks and stays small. Relaunched on 2026-12-04;
++ * the earlier btcxtest was a fork of Bitcoin testnet4. See docs/btcxtest.md.
++ */
++class CBTCXTestParams : public SigNetParams {
++    static SigNetOptions Options(const TestNetOptions& opts)
++    {
++        SigNetOptions o;
++        o.dep_opts = opts.dep_opts;
++        // OP_1 <btcx-seed1 key> <btcx-seed2 key> OP_2 OP_CHECKMULTISIG. Each key lives only on its
++        // server (infra/hetzner/remote/signet-key.py).
++        o.challenge = "512102acef62092c53321461f6dc4a4153901446d2cfa25d9271131f10f4843740a284210375652f3213e537faf30f61c6b3b2026f6cafb9b5267f1e881b3c425078e7143152ae"_hex_v_u8;
++        o.seeds = std::vector<std::string>{"seed.testnet.bitcoin2x.org.", "seed2.testnet.bitcoin2x.org."};
++        return o;
++    }
++
++public:
++    explicit CBTCXTestParams(const TestNetOptions& opts) : SigNetParams(Options(opts))
++    {
++        m_chain_type = ChainType::BTCXTEST;
++        consensus.P2MRHeight = 1;
++
++        // Own network magic (not derived from the challenge) and port.
++        pchMessageStart[0] = 0xf3;
++        pchMessageStart[1] = 0xb7;
++        pchMessageStart[2] = 0x58;
++        pchMessageStart[3] = 0xd2;
++        nDefaultPort = 19777;
++
++        // Own genesis block, so the chain can never be confused with Bitcoin's signet.
++        const char* genesis_msg = "bitcoin2x.org 04/Dec/2026 btcxtest signet: BIP 360 P2MR with post-quantum signatures";
++        const CScript genesis_script = CScript() << "000000000000000000000000000000000000000000000000000000000000000000"_hex << OP_CHECKSIG;
++        genesis = CreateGenesisBlock(genesis_msg, genesis_script, 1796342400, 9331662, 0x1e0377ae, 1, 50 * COIN);
++        consensus.hashGenesisBlock = genesis.GetHash();
++        assert(consensus.hashGenesisBlock == uint256{"000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5"});
++        assert(genesis.hashMerkleRoot == uint256{"81b8d67e3cedbf4f7824ac4c936ae1a1a4274e29458d95249b7279952ae47228"});
++
++        m_assumeutxo_data.clear();
++        vFixedSeeds.clear();
++        m_assumed_blockchain_size = 1;
++        m_assumed_chain_state_size = 1;
++
++        // Base58 prefixes stay the testnet ones; bech32 addresses use their own prefix,
++        // so P2MR addresses look like tbtcx1z...
++        bech32_hrp = "tbtcx";
++    }
++};
++
+ /**
+  * Regression test: intended for private networks only. Has minimal difficulty to ensure that
+  * blocks can be found instantly.
+@@ -599,6 +653,7 @@ public:
+         consensus.BIP66Height = 1;  // Always active unless overridden
+         consensus.CSVHeight = 1;    // Always active unless overridden
+         consensus.SegwitHeight = 0; // Always active unless overridden
++        consensus.P2MRHeight = 0; // BTCX: always active unless overridden with -testactivationheight=p2mr@<height>
+         consensus.MinBIP9WarningHeight = 0;
+         consensus.powLimit = uint256{"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
+         consensus.nPowTargetTimespan = 24 * 60 * 60; // one day
+@@ -710,6 +765,11 @@ std::unique_ptr<const CChainParams> CChainParams::TestNet4(const TestNetOptions&
+     return std::make_unique<const CTestNet4Params>(options);
+ }
+ 
++std::unique_ptr<const CChainParams> CChainParams::BTCXTest(const TestNetOptions& options)
++{
++    return std::make_unique<const CBTCXTestParams>(options);
++}
++
+ std::vector<int> CChainParams::GetAvailableSnapshotHeights() const
+ {
+     std::vector<int> heights;
+@@ -726,6 +786,7 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
+     const auto mainnet_msg = CChainParams::Main()->MessageStart();
+     const auto testnet_msg = CChainParams::TestNet()->MessageStart();
+     const auto testnet4_msg = CChainParams::TestNet4()->MessageStart();
++    const auto btcxtest_msg = CChainParams::BTCXTest()->MessageStart();
+     const auto regtest_msg = CChainParams::RegTest()->MessageStart();
+     const auto signet_msg = CChainParams::SigNet()->MessageStart();
+ 
+@@ -735,6 +796,8 @@ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& message)
+         return ChainType::TESTNET;
+     } else if (std::ranges::equal(message, testnet4_msg)) {
+         return ChainType::TESTNET4;
++    } else if (std::ranges::equal(message, btcxtest_msg)) {
++        return ChainType::BTCXTEST;
+     } else if (std::ranges::equal(message, regtest_msg)) {
+         return ChainType::REGTEST;
+     } else if (std::ranges::equal(message, signet_msg)) {
+diff --git a/src/kernel/chainparams.h b/src/kernel/chainparams.h
+index 2c85b8e80efa435a18eaa8119c20d169e9c77d0e..56cc48ae6fec9d6743badee4220c4c58e32248fe 100644
+--- a/src/kernel/chainparams.h
++++ b/src/kernel/chainparams.h
+@@ -177,6 +177,8 @@ public:
+     static std::unique_ptr<const CChainParams> TestNet() { const TestNetOptions opts{}; return TestNet(opts); }
+     static std::unique_ptr<const CChainParams> TestNet4(const TestNetOptions& options);
+     static std::unique_ptr<const CChainParams> TestNet4() { const TestNetOptions opts{}; return TestNet4(opts); }
++    static std::unique_ptr<const CChainParams> BTCXTest(const TestNetOptions& options);
++    static std::unique_ptr<const CChainParams> BTCXTest() { const TestNetOptions opts{}; return BTCXTest(opts); }
+ 
+ protected:
+     CChainParams() = default;
+diff --git a/src/qt/guiconstants.h b/src/qt/guiconstants.h
+index 0e8f1909247dd619b4705fbee44f63e5faa7fbf2..90ca76aed8febaf9d3863c9f4379af990dba5b44 100644
+--- a/src/qt/guiconstants.h
++++ b/src/qt/guiconstants.h
+@@ -51,6 +51,7 @@ inline constexpr int TOOLTIP_WRAP_THRESHOLD = 80;
+ #define QAPP_APP_NAME_DEFAULT "Bitcoin-Qt"
+ #define QAPP_APP_NAME_TESTNET "Bitcoin-Qt-testnet"
+ #define QAPP_APP_NAME_TESTNET4 "Bitcoin-Qt-testnet4"
++#define QAPP_APP_NAME_BTCXTEST "Bitcoin-Qt-btcxtest"
+ #define QAPP_APP_NAME_SIGNET "Bitcoin-Qt-signet"
+ #define QAPP_APP_NAME_REGTEST "Bitcoin-Qt-regtest"
+ 
+diff --git a/src/qt/guiutil.cpp b/src/qt/guiutil.cpp
+index bd9f4bbf55b91d8dfb15802288321ae4e65c2af4..44a3efa1d1b93d03648f5e16b51832a64d904470 100644
+--- a/src/qt/guiutil.cpp
++++ b/src/qt/guiutil.cpp
+@@ -118,6 +118,9 @@ static std::string DummyAddress(const CChainParams &params)
+     case ChainType::TESTNET4:
+         addr = "tb1p35yvjel7srp783ztf8v6jdra7dhfzk5jaun8xz2qp6ws7z80n4tqa6qnlg";
+         break;
++    case ChainType::BTCXTEST:
++        addr = "tbtcx1zuf9hc089yq6ycmnftv7fqfege90e2chkrqmv0g635vej5gpg2ulsr9f9er";
++        break;
+     case ChainType::REGTEST:
+         addr = "bcrt1p35yvjel7srp783ztf8v6jdra7dhfzk5jaun8xz2qp6ws7z80n4tqsr2427";
+         break;
+diff --git a/src/qt/networkstyle.cpp b/src/qt/networkstyle.cpp
+index 09d2df695819d5860b6403ad7bb13c69dfbeee0a..71ac85169e7bf037b6ff3dc9d6d88d83cf5690a9 100644
+--- a/src/qt/networkstyle.cpp
++++ b/src/qt/networkstyle.cpp
+@@ -20,6 +20,7 @@ static const struct {
+     {ChainType::MAIN, QAPP_APP_NAME_DEFAULT, 0, 0},
+     {ChainType::TESTNET, QAPP_APP_NAME_TESTNET, 70, 30},
+     {ChainType::TESTNET4, QAPP_APP_NAME_TESTNET4, 70, 30},
++    {ChainType::BTCXTEST, QAPP_APP_NAME_BTCXTEST, 200, 30},
+     {ChainType::SIGNET, QAPP_APP_NAME_SIGNET, 35, 15},
+     {ChainType::REGTEST, QAPP_APP_NAME_REGTEST, 160, 30},
+ };
+diff --git a/src/rpc/mining.cpp b/src/rpc/mining.cpp
+index fac63f7df8c8e3cc538682a3ebcebf7c64aef9e0..84309f0bf2b25f5b830d4aa577dbe0a882db2fa0 100644
+--- a/src/rpc/mining.cpp
++++ b/src/rpc/mining.cpp
+@@ -516,7 +516,7 @@ static RPCMethod getmininginfo()
+     next.pushKV("target", GetTarget(next_index, chainman.GetConsensus().powLimit).GetHex());
+     obj.pushKV("next", next);
+ 
+-    if (chainman.GetParams().GetChainType() == ChainType::SIGNET) {
++    if (chainman.GetConsensus().signet_blocks) { // BTCX: btcxtest is a signet too
+         const std::vector<uint8_t>& signet_challenge =
+             chainman.GetConsensus().signet_challenge;
+         obj.pushKV("signet_challenge", HexStr(signet_challenge));
+diff --git a/src/util/chaintype.cpp b/src/util/chaintype.cpp
+index 6029002af7f1272e4506ac6a2b02922e9397df5f..a266e5da16a6b1c061926917cce11c267f78d70c 100644
+--- a/src/util/chaintype.cpp
++++ b/src/util/chaintype.cpp
+@@ -22,6 +22,8 @@ std::string ChainTypeToString(ChainType chain)
+         return "signet";
+     case ChainType::REGTEST:
+         return "regtest";
++    case ChainType::BTCXTEST:
++        return "btcxtest";
+     }
+     assert(false);
+ }
+@@ -38,6 +40,8 @@ std::optional<ChainType> ChainTypeFromString(std::string_view chain)
+         return ChainType::SIGNET;
+     } else if (chain == "regtest") {
+         return ChainType::REGTEST;
++    } else if (chain == "btcxtest") {
++        return ChainType::BTCXTEST;
+     } else {
+         return std::nullopt;
+     }
+diff --git a/src/util/chaintype.h b/src/util/chaintype.h
+index caae77c1965d86d2f9467df3d57f5d4c4018e09c..284d665a29ae5da3427558af9fc8f68aa6a4e962 100644
+--- a/src/util/chaintype.h
++++ b/src/util/chaintype.h
+@@ -15,6 +15,7 @@ enum class ChainType {
+     SIGNET,
+     REGTEST,
+     TESTNET4,
++    BTCXTEST, //!< BTCX testnet: a signet with BIP 360 P2MR and post-quantum signatures
+ };
+ 
+ std::string ChainTypeToString(ChainType chain);

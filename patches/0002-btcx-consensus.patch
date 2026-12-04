@@ -1,0 +1,698 @@
+BTCX 2/5: consensus, BIP 360 P2MR and the post-quantum leaf 0xc2
+
+Applies to Bitcoin Core v32.1 (commit f0de87f040621468b956f01f526a43a010310501).
+Generated from core/ by contrib/make-core-patch.sh in the Bitcoin2x repository.
+Apply all patches in order: git apply patches/0*.patch
+Every changed file is described in patches/README.md.
+
+ src/consensus/params.h      |   9 +-
+ src/deploymentinfo.cpp      |   4 +
+ src/policy/policy.cpp       |  25 +++
+ src/policy/policy.h         |   3 +-
+ src/script/interpreter.cpp  | 211 +++++++++++++++++++-
+ src/script/interpreter.h    |  41 ++++
+ src/script/script.cpp       |   2 +
+ src/script/script.h         |  14 ++
+ src/script/script_error.cpp |  14 ++
+ src/script/script_error.h   |   9 +
+ src/validation.cpp          |  11 +-
+ 11 files changed, 329 insertions(+), 14 deletions(-)
+
+diff --git a/src/consensus/params.h b/src/consensus/params.h
+index 99096e06d9a813f36675f7996094151501f8350d..4e9df37867964cd33e0daf0a01f43cd11717ea19 100644
+--- a/src/consensus/params.h
++++ b/src/consensus/params.h
+@@ -32,8 +32,10 @@ enum BuriedDeployment : int16_t {
+     // SCRIPT_VERIFY_WITNESS is enforced from genesis, but the check for downloading
+     // missing witness data is not. BIP 147 also relies on hardcoded activation height.
+     DEPLOYMENT_SEGWIT,
++    // BTCX: BIP 360 Pay-to-Merkle-Root plus post-quantum leaf scripts (SCRIPT_VERIFY_P2MR).
++    DEPLOYMENT_P2MR,
+ };
+-constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_SEGWIT; }
++constexpr bool ValidDeployment(BuriedDeployment dep) { return dep <= DEPLOYMENT_P2MR; }
+ 
+ enum DeploymentPos : uint16_t {
+     DEPLOYMENT_TESTDUMMY,
+@@ -108,6 +110,9 @@ struct Params {
+      * Note that segwit v0 script rules are enforced on all blocks except the
+      * BIP 16 exception blocks. */
+     int SegwitHeight;
++    /** BTCX: block height at which BIP 360 P2MR and post-quantum leaf scripts become active.
++     *  Never active on chains that are not BTCX chains. */
++    int P2MRHeight{std::numeric_limits<int>::max()};
+     /** Don't warn about unknown BIP 9 activations below this height.
+      * This prevents us from warning about the CSV, segwit and taproot activations. */
+     int MinBIP9WarningHeight;
+@@ -153,6 +158,8 @@ struct Params {
+             return CSVHeight;
+         case DEPLOYMENT_SEGWIT:
+             return SegwitHeight;
++        case DEPLOYMENT_P2MR:
++            return P2MRHeight;
+         } // no default case, so the compiler can warn about missing cases
+         return std::numeric_limits<int>::max();
+     }
+diff --git a/src/deploymentinfo.cpp b/src/deploymentinfo.cpp
+index 551982b23ae775a7bfd5ba3cccb8cebc8710bb06..d2680c06cd3265fb99ee9a7aebaaacbebc4b6c15 100644
+--- a/src/deploymentinfo.cpp
++++ b/src/deploymentinfo.cpp
+@@ -29,6 +29,8 @@ std::string DeploymentName(Consensus::BuriedDeployment dep)
+         return "csv";
+     case Consensus::DEPLOYMENT_SEGWIT:
+         return "segwit";
++    case Consensus::DEPLOYMENT_P2MR:
++        return "p2mr";
+     } // no default case, so the compiler can warn about missing cases
+     return "";
+ }
+@@ -45,6 +47,8 @@ std::optional<Consensus::BuriedDeployment> GetBuriedDeployment(const std::string
+         return Consensus::BuriedDeployment::DEPLOYMENT_CLTV;
+     } else if (name == "csv") {
+         return Consensus::BuriedDeployment::DEPLOYMENT_CSV;
++    } else if (name == "p2mr") {
++        return Consensus::BuriedDeployment::DEPLOYMENT_P2MR;
+     }
+     return std::nullopt;
+ }
+diff --git a/src/policy/policy.cpp b/src/policy/policy.cpp
+index 83ceb63cbcd76d2da4660ba780bac39ef95eed30..14f5643112f187b3843e968c5be41b2f7c727757 100644
+--- a/src/policy/policy.cpp
++++ b/src/policy/policy.cpp
+@@ -347,6 +347,31 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
+                 return false;
+             }
+         }
++
++        // BTCX: policy limits for BIP 360 P2MR spends (witness v2, 32-byte program, not P2SH-wrapped):
++        // - no annexes
++        // - leaf version 0xc0 (BIP 342): MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE as for Taproot
++        // - leaf version 0xc2 (post-quantum): stack items up to the consensus MAX_PQ_SCRIPT_ELEMENT_SIZE
++        if (witnessversion == 2 && witnessprogram.size() == WITNESS_V2_P2MR_SIZE && !p2sh) {
++            std::span stack{tx.vin[i].scriptWitness.stack};
++            if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++                return false;
++            }
++            if (stack.size() < 2) return false; // invalid by consensus rules
++            const auto& control_block = SpanPopBack(stack);
++            SpanPopBack(stack); // Ignore script
++            if (control_block.empty()) return false;
++            const uint8_t leaf_version = control_block[0] & TAPROOT_LEAF_MASK;
++            if (leaf_version == TAPROOT_LEAF_TAPSCRIPT) {
++                for (const auto& item : stack) {
++                    if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;
++                }
++            } else if (leaf_version == P2MR_LEAF_PQ_TAPSCRIPT) {
++                for (const auto& item : stack) {
++                    if (item.size() > MAX_PQ_SCRIPT_ELEMENT_SIZE) return false;
++                }
++            }
++        }
+     }
+     return true;
+ }
+diff --git a/src/policy/policy.h b/src/policy/policy.h
+index ea66fa4b84e906a35e0c5c3e707d3d6ad1efe50c..4ae8c01fbd18555e0702846ff74b8fa3a510e00c 100644
+--- a/src/policy/policy.h
++++ b/src/policy/policy.h
+@@ -107,7 +107,8 @@ inline constexpr script_verify_flags MANDATORY_SCRIPT_VERIFY_FLAGS{SCRIPT_VERIFY
+                                                              SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY |
+                                                              SCRIPT_VERIFY_CHECKSEQUENCEVERIFY |
+                                                              SCRIPT_VERIFY_WITNESS |
+-                                                             SCRIPT_VERIFY_TAPROOT};
++                                                             SCRIPT_VERIFY_TAPROOT |
++                                                             SCRIPT_VERIFY_P2MR}; // BTCX: consensus where active
+ 
+ /**
+  * Standard script verification flags that standard transactions will comply
+diff --git a/src/script/interpreter.cpp b/src/script/interpreter.cpp
+index 98b16eca6bcdfb5c98b5f51f6afc42062efb5f01..db361cef34f707e2680f71a8d93207c2a3fc23e6 100644
+--- a/src/script/interpreter.cpp
++++ b/src/script/interpreter.cpp
+@@ -8,6 +8,7 @@
+ #include <crypto/ripemd160.h>
+ #include <crypto/sha1.h>
+ #include <crypto/sha256.h>
++#include <pqc/pqc.h>
+ #include <prevector.h>
+ #include <pubkey.h>
+ #include <script/script.h>
+@@ -356,7 +357,7 @@ static bool EvalChecksigPreTapscript(const valtype& vchSig, const valtype& vchPu
+ 
+ static bool EvalChecksigTapscript(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
+ {
+-    assert(sigversion == SigVersion::TAPSCRIPT);
++    assert(IsTapscriptSigVersion(sigversion));
+ 
+     /*
+      *  The following validation sequence is consensus critical. Please note how --
+@@ -406,6 +407,7 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
+     case SigVersion::WITNESS_V0:
+         return EvalChecksigPreTapscript(sig, pubkey, pbegincodehash, pend, flags, checker, sigversion, serror, success);
+     case SigVersion::TAPSCRIPT:
++    case SigVersion::P2MR_PQ:
+         return EvalChecksigTapscript(sig, pubkey, execdata, flags, checker, sigversion, serror, success);
+     case SigVersion::TAPROOT:
+         // Key path spending in Taproot has no script, so this is unreachable.
+@@ -414,6 +416,62 @@ static bool EvalChecksig(const valtype& sig, const valtype& pubkey, CScript::con
+     assert(false);
+ }
+ 
++/** BTCX: validation weight charged per passing post-quantum signature check, by algorithm.
++ *  Calibrated against the reference implementations relative to a Schnorr check, which costs
++ *  VALIDATION_WEIGHT_PER_SIGOP_PASSED (50). See docs/btcx-pq-leaf.md. */
++static int64_t PQValidationWeight(pqc::Algo algo)
++{
++    switch (algo) {
++    case pqc::Algo::ML_DSA_44: return VALIDATION_WEIGHT_PER_PQ_MLDSA44;
++    case pqc::Algo::ML_DSA_87: return VALIDATION_WEIGHT_PER_PQ_MLDSA87;
++    case pqc::Algo::SLH_DSA_SHA2_128S: return VALIDATION_WEIGHT_PER_PQ_SLHDSA128S;
++    }
++    assert(false);
++}
++
++/** BTCX: helper for OP_CHECKSIGPQ / OP_CHECKSIGPQVERIFY (P2MR leaf version 0xc2 only).
++ *
++ * The public key element is a one-byte algorithm ID followed by the raw key (pqc::AlgoFromId).
++ * Same structure as EvalChecksigTapscript: an empty signature makes the check fail without
++ * failing the script; a non-empty invalid signature fails the script. An empty key element, or a
++ * known algorithm ID with the wrong key size, fails the script. An unknown algorithm ID succeeds
++ * (with a non-empty signature) like an unknown BIP 342 public key type, so new algorithms can be
++ * added by a soft fork; policy rejects it (SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE).
++ */
++static bool EvalChecksigPQ(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
++{
++    assert(sigversion == SigVersion::P2MR_PQ);
++    if (pubkey.empty()) return set_error(serror, SCRIPT_ERR_PQ_PUBKEYTYPE);
++    const std::optional<pqc::Algo> algo{pqc::AlgoFromId(pubkey[0])};
++    success = !sig.empty();
++    if (!algo) {
++        // Unknown algorithm ID: reserved for future soft forks.
++        if ((flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE) != 0) {
++            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
++        }
++        if (success) {
++            assert(execdata.m_validation_weight_left_init);
++            execdata.m_validation_weight_left -= VALIDATION_WEIGHT_PER_SIGOP_PASSED;
++            if (execdata.m_validation_weight_left < 0) {
++                return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
++            }
++        }
++        return true;
++    }
++    if (pubkey.size() != 1 + pqc::GetParams(*algo).pubkey_size) return set_error(serror, SCRIPT_ERR_PQ_PUBKEYTYPE);
++    if (success) {
++        assert(execdata.m_validation_weight_left_init);
++        execdata.m_validation_weight_left -= PQValidationWeight(*algo);
++        if (execdata.m_validation_weight_left < 0) {
++            return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
++        }
++        if (!checker.CheckPQSignature(sig, pubkey, sigversion, execdata, serror)) {
++            return false; // serror is set
++        }
++    }
++    return true;
++}
++
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror)
+ {
+     static const CScriptNum bnZero(0);
+@@ -425,7 +483,9 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+     static const valtype vchTrue(1, 1);
+ 
+     // sigversion cannot be TAPROOT here, as it admits no script execution.
+-    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || sigversion == SigVersion::TAPSCRIPT);
++    assert(sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0 || IsTapscriptSigVersion(sigversion));
++    // BTCX: P2MR post-quantum leaves allow larger stack elements (post-quantum keys and signatures).
++    const unsigned int max_element_size{sigversion == SigVersion::P2MR_PQ ? MAX_PQ_SCRIPT_ELEMENT_SIZE : MAX_SCRIPT_ELEMENT_SIZE};
+ 
+     CScript::const_iterator pc = script.begin();
+     CScript::const_iterator pend = script.end();
+@@ -454,7 +514,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+             //
+             if (!script.GetOp(pc, opcode, vchPushValue))
+                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+-            if (vchPushValue.size() > MAX_SCRIPT_ELEMENT_SIZE)
++            if (vchPushValue.size() > max_element_size)
+                 return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+ 
+             if (sigversion == SigVersion::BASE || sigversion == SigVersion::WITNESS_V0) {
+@@ -621,7 +681,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                             return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
+                         valtype& vch = stacktop(-1);
+                         // Tapscript requires minimal IF/NOTIF inputs as a consensus rule.
+-                        if (sigversion == SigVersion::TAPSCRIPT) {
++                        if (IsTapscriptSigVersion(sigversion)) {
+                             // The input argument to the OP_IF and OP_NOTIF opcodes must be either
+                             // exactly 0 (the empty vector) or exactly 1 (the one-byte vector with value 1).
+                             if (vch.size() > 1 || (vch.size() == 1 && vch[0] != 1)) {
+@@ -1091,6 +1151,35 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 }
+                 break;
+ 
++                case OP_CHECKSIGPQ:
++                case OP_CHECKSIGPQVERIFY:
++                {
++                    // BTCX: only defined in P2MR leaf version 0xc2. In legacy and witness v0 scripts these
++                    // bytes stay undefined opcodes; in tapscript they are OP_SUCCESS187/188 and never
++                    // reach the interpreter.
++                    if (sigversion != SigVersion::P2MR_PQ) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
++
++                    // (sig pubkey -- bool)
++                    if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_INVALID_STACK_OPERATION);
++
++                    const valtype& vchSig = stacktop(-2);
++                    const valtype& vchPubKey = stacktop(-1);
++
++                    bool fSuccess = true;
++                    if (!EvalChecksigPQ(vchSig, vchPubKey, execdata, flags, checker, sigversion, serror, fSuccess)) return false;
++                    popstack(stack);
++                    popstack(stack);
++                    stack.push_back(fSuccess ? vchTrue : vchFalse);
++                    if (opcode == OP_CHECKSIGPQVERIFY) {
++                        if (fSuccess) {
++                            popstack(stack);
++                        } else {
++                            return set_error(serror, SCRIPT_ERR_CHECKSIGVERIFY);
++                        }
++                    }
++                }
++                break;
++
+                 case OP_CHECKSIGADD:
+                 {
+                     // OP_CHECKSIGADD is only available in Tapscript
+@@ -1115,7 +1204,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript&
+                 case OP_CHECKMULTISIG:
+                 case OP_CHECKMULTISIGVERIFY:
+                 {
+-                    if (sigversion == SigVersion::TAPSCRIPT) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
++                    if (IsTapscriptSigVersion(sigversion)) return set_error(serror, SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG);
+ 
+                     // ([sig ...] num_of_signatures [pubkey ...] num_of_pubkeys -- bool)
+ 
+@@ -1426,7 +1515,8 @@ void PrecomputedTransactionData::Init(const T& txTo, std::vector<CTxOut>&& spent
+     for (size_t inpos = 0; inpos < txTo.vin.size() && !(uses_bip143_segwit && uses_bip341_taproot); ++inpos) {
+         if (!txTo.vin[inpos].scriptWitness.IsNull()) {
+             if (m_spent_outputs_ready && m_spent_outputs[inpos].scriptPubKey.size() == 2 + WITNESS_V1_TAPROOT_SIZE &&
+-                m_spent_outputs[inpos].scriptPubKey[0] == OP_1) {
++                (m_spent_outputs[inpos].scriptPubKey[0] == OP_1 || m_spent_outputs[inpos].scriptPubKey[0] == OP_2)) {
++                // BTCX: BIP 360 P2MR (witness v2) spends use the BIP 341/342 signature message too.
+                 // Treat every witness-bearing spend with 34-byte scriptPubKey that starts with OP_1 as a Taproot
+                 // spend. This only works if spent_outputs was provided as well, but if it wasn't, actual validation
+                 // will fail anyway. Note that this branch may trigger for scriptPubKeys that aren't actually segwit
+@@ -1499,6 +1589,7 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
+         // key_version is not used and left uninitialized.
+         break;
+     case SigVersion::TAPSCRIPT:
++    case SigVersion::P2MR_PQ:
+         ext_flag = 1;
+         // key_version must be 0 for now, representing the current version of
+         // 32-byte public keys in the tapscript signature opcode execution.
+@@ -1566,8 +1657,8 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
+         ss << execdata.m_output_hash.value();
+     }
+ 
+-    // Additional data for BIP 342 signatures
+-    if (sigversion == SigVersion::TAPSCRIPT) {
++    // Additional data for BIP 342 signatures (also BIP 360 P2MR leaves, see BIP 360 "Common Signature Message Construction")
++    if (IsTapscriptSigVersion(sigversion)) {
+         assert(execdata.m_tapleaf_hash_init);
+         ss << execdata.m_tapleaf_hash;
+         ss << key_version;
+@@ -1726,7 +1817,7 @@ bool GenericTransactionSignatureChecker<T>::CheckECDSASignature(const std::vecto
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey_in, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
+ {
+-    assert(sigversion == SigVersion::TAPROOT || sigversion == SigVersion::TAPSCRIPT);
++    assert(sigversion == SigVersion::TAPROOT || IsTapscriptSigVersion(sigversion));
+     // Schnorr signatures have 32-byte public keys. The caller is responsible for enforcing this.
+     assert(pubkey_in.size() == 32);
+     // Note that in Tapscript evaluation, empty signatures are treated specially (invalid signature that does not
+@@ -1751,6 +1842,33 @@ bool GenericTransactionSignatureChecker<T>::CheckSchnorrSignature(std::span<cons
+     return true;
+ }
+ 
++template <class T>
++bool GenericTransactionSignatureChecker<T>::CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
++{
++    assert(sigversion == SigVersion::P2MR_PQ);
++    // pubkey is the script element: a one-byte algorithm ID, then the raw key. The caller
++    // (EvalChecksigPQ) only calls this for a known ID with the right key size.
++    assert(!pubkey.empty());
++    const std::optional<pqc::Algo> algo{pqc::AlgoFromId(pubkey[0])};
++    assert(algo && pubkey.size() == 1 + pqc::GetParams(*algo).pubkey_size);
++    const size_t sig_size{pqc::GetParams(*algo).sig_size};
++    // A signature is the raw post-quantum signature, optionally followed by a hash type byte,
++    // exactly like BIP 340 signatures in BIP 342.
++    if (sig.size() != sig_size && sig.size() != sig_size + 1) return set_error(serror, SCRIPT_ERR_PQ_SIG_SIZE);
++    uint8_t hashtype = SIGHASH_DEFAULT;
++    if (sig.size() == sig_size + 1) {
++        hashtype = SpanPopBack(sig);
++        if (hashtype == SIGHASH_DEFAULT) return set_error(serror, SCRIPT_ERR_PQ_SIG_HASHTYPE);
++    }
++    uint256 sighash;
++    if (!this->txdata) return HandleMissingData(m_mdb);
++    if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, sigversion, *this->txdata, m_mdb)) {
++        return set_error(serror, SCRIPT_ERR_PQ_SIG_HASHTYPE);
++    }
++    if (!pqc::Verify(*algo, pubkey.subspan(1), sighash, sig)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
++    return true;
++}
++
+ template <class T>
+ bool GenericTransactionSignatureChecker<T>::CheckLockTime(const CScriptNum& nLockTime) const
+ {
+@@ -1843,7 +1961,7 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+ {
+     std::vector<valtype> stack{stack_span.begin(), stack_span.end()};
+ 
+-    if (sigversion == SigVersion::TAPSCRIPT) {
++    if (IsTapscriptSigVersion(sigversion)) {
+         // OP_SUCCESSx processing overrides everything, including stack element size limits
+         CScript::const_iterator pc = exec_script.begin();
+         while (pc < exec_script.end()) {
+@@ -1853,6 +1971,8 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+                 return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+             }
+             // New opcodes will be listed here. May use a different sigversion to modify existing opcodes.
++            // BTCX: in P2MR 0xc2 leaves, 0xbb/0xbc are OP_CHECKSIGPQ/OP_CHECKSIGPQVERIFY instead of OP_SUCCESS.
++            if (sigversion == SigVersion::P2MR_PQ && (opcode == OP_CHECKSIGPQ || opcode == OP_CHECKSIGPQVERIFY)) continue;
+             if (IsOpSuccess(opcode)) {
+                 if (flags & SCRIPT_VERIFY_DISCOURAGE_OP_SUCCESS) {
+                     return set_error(serror, SCRIPT_ERR_DISCOURAGE_OP_SUCCESS);
+@@ -1866,8 +1986,10 @@ static bool ExecuteWitnessScript(const std::span<const valtype>& stack_span, con
+     }
+ 
+     // Disallow stack item size > MAX_SCRIPT_ELEMENT_SIZE in witness stack
++    // (BTCX: MAX_PQ_SCRIPT_ELEMENT_SIZE in P2MR post-quantum leaves)
++    const unsigned int max_element_size{sigversion == SigVersion::P2MR_PQ ? MAX_PQ_SCRIPT_ELEMENT_SIZE : MAX_SCRIPT_ELEMENT_SIZE};
+     for (const valtype& elem : stack) {
+-        if (elem.size() > MAX_SCRIPT_ELEMENT_SIZE) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
++        if (elem.size() > max_element_size) return set_error(serror, SCRIPT_ERR_PUSH_SIZE);
+     }
+ 
+     // Run the script interpreter.
+@@ -1910,6 +2032,21 @@ uint256 ComputeTaprootMerkleRoot(std::span<const unsigned char> control, const u
+     return k;
+ }
+ 
++uint256 ComputeP2MRMerkleRoot(std::span<const unsigned char> control, const uint256& tapleaf_hash)
++{
++    assert(control.size() >= P2MR_CONTROL_BASE_SIZE);
++    assert(control.size() <= P2MR_CONTROL_MAX_SIZE);
++    assert((control.size() - P2MR_CONTROL_BASE_SIZE) % P2MR_CONTROL_NODE_SIZE == 0);
++
++    const int path_len = (control.size() - P2MR_CONTROL_BASE_SIZE) / P2MR_CONTROL_NODE_SIZE;
++    uint256 k = tapleaf_hash;
++    for (int i = 0; i < path_len; ++i) {
++        std::span node{control.subspan(P2MR_CONTROL_BASE_SIZE + P2MR_CONTROL_NODE_SIZE * i, P2MR_CONTROL_NODE_SIZE)};
++        k = ComputeTapbranchHash(k, node);
++    }
++    return k;
++}
++
+ static bool VerifyTaprootCommitment(const std::vector<unsigned char>& control, const std::vector<unsigned char>& program, const uint256& tapleaf_hash)
+ {
+     assert(control.size() >= TAPROOT_CONTROL_BASE_SIZE);
+@@ -1997,6 +2134,57 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion,
+             }
+             return set_success(serror);
+         }
++    } else if (witversion == 2 && program.size() == WITNESS_V2_P2MR_SIZE && !is_p2sh) {
++        // BIP 360 Pay-to-Merkle-Root: 32-byte non-P2SH witness v2 program (the script tree Merkle root).
++        // Like a BIP 341 script path spend, but with no internal key and no key path.
++        if (!(flags & SCRIPT_VERIFY_P2MR)) {
++            // Before activation this is an upgradable witness program: valid, but non-standard to spend.
++            if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM) {
++                return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM);
++            }
++            return set_success(serror);
++        }
++        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT);
++        if (stack.size() == 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++            // Exactly two elements with the last one looking like an annex: fail (BIP 360).
++            return set_error(serror, SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT);
++        }
++        if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
++            // Drop annex (this is non-standard; see IsWitnessStandard)
++            const valtype& annex = SpanPopBack(stack);
++            execdata.m_annex_hash = (HashWriter{} << annex).GetSHA256();
++            execdata.m_annex_present = true;
++        } else {
++            execdata.m_annex_present = false;
++        }
++        execdata.m_annex_init = true;
++        const valtype& control = SpanPopBack(stack);
++        const valtype& script = SpanPopBack(stack);
++        if (control.size() < P2MR_CONTROL_BASE_SIZE || control.size() > P2MR_CONTROL_MAX_SIZE || ((control.size() - P2MR_CONTROL_BASE_SIZE) % P2MR_CONTROL_NODE_SIZE) != 0) {
++            return set_error(serror, SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE);
++        }
++        // The low bit of the control byte is unused in P2MR and must be 1 (BIP 360).
++        if ((control[0] & 1) != 1) return set_error(serror, SCRIPT_ERR_P2MR_CONTROL_PARITY);
++        const uint8_t leaf_version = control[0] & TAPROOT_LEAF_MASK;
++        execdata.m_tapleaf_hash = ComputeTapleafHash(leaf_version, script);
++        if (ComputeP2MRMerkleRoot(control, execdata.m_tapleaf_hash) != uint256{program}) {
++            return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
++        }
++        execdata.m_tapleaf_hash_init = true;
++        // A depth-zero tree (m = 0) succeeds immediately without executing the script (BIP 360).
++        if (control.size() == P2MR_CONTROL_BASE_SIZE) return set_success(serror);
++        if (leaf_version == TAPROOT_LEAF_TAPSCRIPT || leaf_version == P2MR_LEAF_PQ_TAPSCRIPT) {
++            // Tapscript (0xc0, BIP 342) or BTCX post-quantum tapscript (0xc2)
++            exec_script = CScript(script.begin(), script.end());
++            execdata.m_validation_weight_left = ::GetSerializeSize(witness.stack) + VALIDATION_WEIGHT_OFFSET;
++            execdata.m_validation_weight_left_init = true;
++            const SigVersion sigversion{leaf_version == TAPROOT_LEAF_TAPSCRIPT ? SigVersion::TAPSCRIPT : SigVersion::P2MR_PQ};
++            return ExecuteWitnessScript(stack, exec_script, flags, sigversion, checker, execdata, serror);
++        }
++        if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
++            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
++        }
++        return set_success(serror);
+     } else if (!is_p2sh && CScript::IsPayToAnchor(witversion, program)) {
+         return true;
+     } else {
+@@ -2200,6 +2388,7 @@ const std::map<std::string, script_verify_flag_name>& ScriptFlagNamesToEnum()
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_PUBKEYTYPE),
+         FLAG_NAME(DISCOURAGE_OP_SUCCESS),
+         FLAG_NAME(DISCOURAGE_UPGRADABLE_TAPROOT_VERSION),
++        FLAG_NAME(P2MR),
+     };
+ #undef FLAG_NAME
+     return g_names_to_enum;
+diff --git a/src/script/interpreter.h b/src/script/interpreter.h
+index 47d9bfb09c904638b60d1332234b506d4bac9b06..cd81eb3d81c64422455ff7ef1c3049ac604c9cd6 100644
+--- a/src/script/interpreter.h
++++ b/src/script/interpreter.h
+@@ -146,6 +146,11 @@ enum class script_verify_flag_name : uint8_t {
+     // Making unknown public key versions (in BIP 342 scripts) non-standard
+     SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE,
+ 
++    // BTCX: validate BIP 360 Pay-to-Merkle-Root (witness v2, 32-byte program) spends, including
++    // post-quantum leaf scripts (leaf version 0xc2, see docs/btcx-pq-leaf.md).
++    //
++    SCRIPT_VERIFY_P2MR,
++
+     // Constants to point to the highest flag in use. Add new flags above this line.
+     //
+     SCRIPT_VERIFY_END_MARKER
+@@ -204,8 +209,16 @@ enum class SigVersion
+     WITNESS_V0 = 1,  //!< Witness v0 (P2WPKH and P2WSH); see BIP 141
+     TAPROOT = 2,     //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, key path spending; see BIP 341
+     TAPSCRIPT = 3,   //!< Witness v1 with 32-byte program, not BIP16 P2SH-wrapped, script path spending, leaf version 0xc0; see BIP 342
++                     //!< Also used for BIP 360 P2MR (witness v2) leaves with leaf version 0xc0.
++    P2MR_PQ = 4,     //!< BTCX: witness v2 P2MR leaf with leaf version 0xc2: tapscript plus post-quantum signature opcodes
+ };
+ 
++//! Whether a sigversion follows BIP 342 (tapscript) execution rules.
++inline constexpr bool IsTapscriptSigVersion(SigVersion sigversion)
++{
++    return sigversion == SigVersion::TAPSCRIPT || sigversion == SigVersion::P2MR_PQ;
++}
++
+ struct ScriptExecutionData
+ {
+     //! Whether m_tapleaf_hash is initialized.
+@@ -246,6 +259,18 @@ inline constexpr size_t TAPROOT_CONTROL_NODE_SIZE = 32;
+ inline constexpr size_t TAPROOT_CONTROL_MAX_NODE_COUNT = 128;
+ inline constexpr size_t TAPROOT_CONTROL_MAX_SIZE = TAPROOT_CONTROL_BASE_SIZE + TAPROOT_CONTROL_NODE_SIZE * TAPROOT_CONTROL_MAX_NODE_COUNT;
+ 
++/** BIP 360 Pay-to-Merkle-Root (P2MR): witness v2 with a 32-byte Merkle root as program. */
++inline constexpr size_t WITNESS_V2_P2MR_SIZE = 32;
++/** P2MR control blocks have no internal key: 1 control byte plus 32 bytes per Merkle path node. */
++inline constexpr size_t P2MR_CONTROL_BASE_SIZE = 1;
++inline constexpr size_t P2MR_CONTROL_NODE_SIZE = 32;
++inline constexpr size_t P2MR_CONTROL_MAX_NODE_COUNT = 128;
++inline constexpr size_t P2MR_CONTROL_MAX_SIZE = P2MR_CONTROL_BASE_SIZE + P2MR_CONTROL_NODE_SIZE * P2MR_CONTROL_MAX_NODE_COUNT;
++/** BTCX post-quantum tapscript leaf version (P2MR only). */
++inline constexpr uint8_t P2MR_LEAF_PQ_TAPSCRIPT = 0xc2;
++/** Maximum stack element / push size inside a 0xc2 leaf (fits an SLH-DSA-SHA2-128s signature plus hash type byte). */
++inline constexpr unsigned int MAX_PQ_SCRIPT_ELEMENT_SIZE = 8192;
++
+ extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
+ extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
+ extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.
+@@ -285,6 +310,13 @@ public:
+         return false;
+     }
+ 
++    //! BTCX: check a post-quantum signature (OP_CHECKSIGPQ in a P2MR 0xc2 leaf). The algorithm is
++    //! selected by the public key size; see pqc/pqc.h.
++    virtual bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const
++    {
++        return false;
++    }
++
+     virtual bool CheckLockTime(const CScriptNum& nLockTime) const
+     {
+          return false;
+@@ -330,6 +362,7 @@ public:
+     GenericTransactionSignatureChecker(const T* txToIn, unsigned int nInIn, const CAmount& amountIn, const PrecomputedTransactionData& txdataIn, MissingDataBehavior mdb) : txTo(txToIn), m_mdb(mdb), nIn(nInIn), amount(amountIn), txdata(&txdataIn) {}
+     bool CheckECDSASignature(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode, SigVersion sigversion) const override;
+     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
++    bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
+     bool CheckLockTime(const CScriptNum& nLockTime) const override;
+     bool CheckSequence(const CScriptNum& nSequence) const override;
+ };
+@@ -355,6 +388,11 @@ public:
+         return m_checker.CheckSchnorrSignature(sig, pubkey, sigversion, execdata, serror);
+     }
+ 
++    bool CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override
++    {
++        return m_checker.CheckPQSignature(sig, pubkey, sigversion, execdata, serror);
++    }
++
+     bool CheckLockTime(const CScriptNum& nLockTime) const override
+     {
+         return m_checker.CheckLockTime(nLockTime);
+@@ -374,6 +412,9 @@ uint256 ComputeTapbranchHash(std::span<const unsigned char> a, std::span<const u
+  *  Requires control block to have valid length (33 + k*32, with k in {0,1,..,128}). */
+ uint256 ComputeTaprootMerkleRoot(std::span<const unsigned char> control, const uint256& tapleaf_hash);
+ 
++/** BIP 360: compute the P2MR script tree Merkle root from a control block (1 + 32*m bytes) and tapleaf hash. */
++uint256 ComputeP2MRMerkleRoot(std::span<const unsigned char> control, const uint256& tapleaf_hash);
++
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* error = nullptr);
+ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& script, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* error = nullptr);
+ bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, const CScriptWitness* witness, script_verify_flags flags, const BaseSignatureChecker& checker, ScriptError* serror = nullptr);
+diff --git a/src/script/script.cpp b/src/script/script.cpp
+index 4097d13d2c4a625246cbf05e4d1d05ecadb73556..2fc65b90c3b8d0223033a1c4cd1e12c0f1cca672 100644
+--- a/src/script/script.cpp
++++ b/src/script/script.cpp
+@@ -149,6 +149,8 @@ std::string GetOpName(opcodetype opcode)
+ 
+     // Opcode added by BIP 342 (Tapscript)
+     case OP_CHECKSIGADD            : return "OP_CHECKSIGADD";
++    case OP_CHECKSIGPQ             : return "OP_CHECKSIGPQ";
++    case OP_CHECKSIGPQVERIFY       : return "OP_CHECKSIGPQVERIFY";
+ 
+     case OP_INVALIDOPCODE          : return "OP_INVALIDOPCODE";
+ 
+diff --git a/src/script/script.h b/src/script/script.h
+index 08cd18f2a27ea968a9db49b50743c46b74eb5e30..b6c60be116127a7fb7b7f4063c9ef9e7e8172de0 100644
+--- a/src/script/script.h
++++ b/src/script/script.h
+@@ -64,6 +64,15 @@ inline constexpr int64_t VALIDATION_WEIGHT_PER_SIGOP_PASSED{50};
+ // How much weight budget is added to the witness size (Tapscript only, see BIP 342).
+ inline constexpr int64_t VALIDATION_WEIGHT_OFFSET{50};
+ 
++// BTCX: validation weight per passing post-quantum signature check in a P2MR 0xc2 leaf.
++// Priced as 50 * (verify time / BIP 340 verify time), so that the worst-case block validation
++// time stays what it is for Schnorr. Reference code: Schnorr 33 us, ML-DSA-44 97 us,
++// ML-DSA-87 270 us, SLH-DSA-SHA2-128s 636 us median (with 20% headroom because the cost
++// depends on the message). Provisional; see docs/btcx-pq-leaf.md.
++inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA44{150};
++inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_MLDSA87{400};
++inline constexpr int64_t VALIDATION_WEIGHT_PER_PQ_SLHDSA128S{1200};
++
+ template <typename T>
+ std::vector<unsigned char> ToByteVector(const T& in)
+ {
+@@ -210,6 +219,11 @@ enum opcodetype
+     // Opcode added by BIP 342 (Tapscript)
+     OP_CHECKSIGADD = 0xba,
+ 
++    // BTCX: post-quantum signature opcodes, only defined in BIP 360 P2MR leaves with leaf version 0xc2.
++    // Everywhere else these bytes keep their existing meaning (undefined, or OP_SUCCESS187/188 in tapscript).
++    OP_CHECKSIGPQ = 0xbb,
++    OP_CHECKSIGPQVERIFY = 0xbc,
++
+     OP_INVALIDOPCODE = 0xff,
+ };
+ 
+diff --git a/src/script/script_error.cpp b/src/script/script_error.cpp
+index 7fa127420e6502097da00be57f3188f32e6b1289..dee111d187aeee209602e62de605ab239040adba 100644
+--- a/src/script/script_error.cpp
++++ b/src/script/script_error.cpp
+@@ -113,6 +113,20 @@ std::string ScriptErrorString(const ScriptError serror)
+             return "OP_IF/NOTIF argument must be minimal in tapscript";
+         case SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY:
+             return "Empty public key in tapscript";
++        case SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT:
++            return "P2MR witness must have a script and a control block";
++        case SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE:
++            return "Invalid P2MR control block size";
++        case SCRIPT_ERR_P2MR_CONTROL_PARITY:
++            return "P2MR control block low bit must be set";
++        case SCRIPT_ERR_PQ_PUBKEYTYPE:
++            return "Unknown post-quantum public key size";
++        case SCRIPT_ERR_PQ_SIG_SIZE:
++            return "Invalid post-quantum signature size";
++        case SCRIPT_ERR_PQ_SIG_HASHTYPE:
++            return "Invalid post-quantum signature hash type";
++        case SCRIPT_ERR_PQ_SIG:
++            return "Invalid post-quantum signature";
+         case SCRIPT_ERR_OP_CODESEPARATOR:
+             return "Using OP_CODESEPARATOR in non-witness script";
+         case SCRIPT_ERR_SIG_FINDANDDELETE:
+diff --git a/src/script/script_error.h b/src/script/script_error.h
+index 60ab3e51bfe61e3a36cc38fc5c1a60be9c607b9b..01e8d3fe4f9c9297d63d64f6288a30ecf5dbbfc4 100644
+--- a/src/script/script_error.h
++++ b/src/script/script_error.h
+@@ -80,6 +80,15 @@ typedef enum ScriptError_t
+     SCRIPT_ERR_TAPSCRIPT_MINIMALIF,
+     SCRIPT_ERR_TAPSCRIPT_EMPTY_PUBKEY,
+ 
++    /* BIP 360 P2MR and BTCX post-quantum leaves */
++    SCRIPT_ERR_P2MR_WITNESS_TOO_SHORT,
++    SCRIPT_ERR_P2MR_WRONG_CONTROL_SIZE,
++    SCRIPT_ERR_P2MR_CONTROL_PARITY,
++    SCRIPT_ERR_PQ_PUBKEYTYPE,
++    SCRIPT_ERR_PQ_SIG_SIZE,
++    SCRIPT_ERR_PQ_SIG_HASHTYPE,
++    SCRIPT_ERR_PQ_SIG,
++
+     /* Constant scriptCode */
+     SCRIPT_ERR_OP_CODESEPARATOR,
+     SCRIPT_ERR_SIG_FINDANDDELETE,
+diff --git a/src/validation.cpp b/src/validation.cpp
+index c85a3af7303f787c4fdcd9212a4a3e1514fc3885..8409b9a28a374cab71805ce68637ae970308e804 100644
+--- a/src/validation.cpp
++++ b/src/validation.cpp
+@@ -1133,7 +1133,11 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
+     const CTransaction& tx = *ws.m_ptx;
+     TxValidationState& state = ws.m_state;
+ 
+-    constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
++    script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
++    // BTCX: before P2MR activates, witness v2 spends stay non-standard (DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM).
++    if (!DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_P2MR)) {
++        scriptVerifyFlags &= ~SCRIPT_VERIFY_P2MR;
++    }
+ 
+     // Check input scripts and signatures.
+     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
+@@ -2284,6 +2288,11 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
+         flags |= SCRIPT_VERIFY_NULLDUMMY;
+     }
+ 
++    // BTCX: enforce BIP 360 P2MR and post-quantum leaf scripts
++    if (DeploymentActiveAt(block_index, chainman, Consensus::DEPLOYMENT_P2MR)) {
++        flags |= SCRIPT_VERIFY_P2MR;
++    }
++
+     return flags;
+ }
+ 
