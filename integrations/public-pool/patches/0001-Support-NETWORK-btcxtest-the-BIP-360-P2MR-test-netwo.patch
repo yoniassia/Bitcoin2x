@@ -1,7 +1,7 @@
 From b2c40fe3b4f85974831c3d16c7bd906376cd3635 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 22:01:38 +0000
-Subject: [PATCH] Support NETWORK=btcxtest, the BIP 360 (P2MR) test network
+Subject: [PATCH 1/2] Support NETWORK=btcxtest, the BIP 360 (P2MR) test network
 
 Payout addresses on btcxtest (tbtcx1..., including P2MR tbtcx1z...) are
 validated and turned into coinbase scripts with bitcoinjs-lib directly, because

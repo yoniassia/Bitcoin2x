@@ -1,0 +1,522 @@
+From f8bbc6a134269903651782d510fa6deb9a94c0c1 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 23:58:01 +0000
+Subject: [PATCH 2/2] Add embit.p2mr: single-key post-quantum P2MR outputs and
+ signing
+
+Implements the BTCX wallet profile (draft v1): the single-key two-leaf
+template with a post-quantum key leaf (version 0xc2) and a derived padding
+leaf, hash-only HD derivation of key seeds, the BIP 342 script path
+signature message and input signing with ML-DSA (via the optional
+cryptography package; everything else is pure Python).
+
+Transaction.sighash_taproot() gains a leaf_hash argument so callers can
+pass a precomputed leaf hash. Tests use the shared BTCX wallet vectors.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/embit/p2mr.py        | 166 ++++++++++++++++++++++++
+ src/embit/transaction.py |  13 +-
+ tests/tests/test_p2mr.py | 274 ++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 447 insertions(+), 6 deletions(-)
+ create mode 100644 src/embit/p2mr.py
+
+diff --git a/src/embit/p2mr.py b/src/embit/p2mr.py
+new file mode 100644
+index 0000000..9fc49ba
+--- /dev/null
++++ b/src/embit/p2mr.py
+@@ -0,0 +1,166 @@
++"""BIP 360 Pay-to-Merkle-Root (P2MR) with post-quantum keys, as used on the
++BTCX test network (btcxtest).
++
++Implements the BTCX wallet profile (draft v1,
++https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md):
++
++* the single-key template: a two-leaf tree with a post-quantum key leaf
++  (leaf version 0xc2, ``<pubkey> OP_CHECKSIGPQ``) and a padding leaf derived
++  from it, so the address is a function of the public key alone;
++* hash-only HD derivation of post-quantum key seeds from the BIP 32 root seed;
++* the BIP 341/342 script path signature message for the key leaf;
++* signing, when an ML-DSA implementation is available (the ``cryptography``
++  package, version 46 or later). Everything else here is pure Python and works
++  without it, including on MicroPython.
++
++P2MR outputs are only spendable on networks that enforce BIP 360.
++"""
++import hashlib
++
++from . import compact, hashes
++from .script import Script, Witness
++from .transaction import SIGHASH
++
++LEAF_TAPSCRIPT = 0xC0
++LEAF_PQ_TAPSCRIPT = 0xC2
++OP_CHECKSIGPQ = 0xBB
++OP_RETURN = 0x6A
++
++# name: (algo id in key derivation, public key size, signature size)
++ALGOS = {
++    "mldsa44": (0x01, 1312, 2420),
++    "mldsa87": (0x02, 2592, 4627),
++}
++DEFAULT_ALGO = "mldsa87"
++
++
++def algo_from_pubkey(pubkey):
++    for name, (_, pklen, _) in ALGOS.items():
++        if len(pubkey) == pklen:
++            return name
++    raise ValueError("unsupported post-quantum public key size %d" % len(pubkey))
++
++
++def _push(data):
++    n = len(data)
++    if n < 0x4C:
++        return bytes([n]) + data
++    if n <= 0xFF:
++        return b"\x4c" + bytes([n]) + data
++    if n <= 0xFFFF:
++        return b"\x4d" + n.to_bytes(2, "little") + data
++    return b"\x4e" + n.to_bytes(4, "little") + data
++
++
++def tapleaf_hash(script, leaf_version):
++    return hashes.tagged_hash(
++        "TapLeaf", bytes([leaf_version & 0xFE]) + compact.to_bytes(len(script)) + script
++    )
++
++
++def tapbranch_hash(a, b):
++    return hashes.tagged_hash("TapBranch", a + b if a < b else b + a)
++
++
++def pq_leaf_script(pubkey):
++    algo_from_pubkey(pubkey)
++    return _push(pubkey) + bytes([OP_CHECKSIGPQ])
++
++
++def padding_leaf_script(key_leaf_hash):
++    return bytes([OP_RETURN]) + _push(hashes.tagged_hash("BTCX/P2MRPad", key_leaf_hash))
++
++
++class SingleKeyP2MR:
++    """The BTCX single-key P2MR output for a post-quantum public key."""
++
++    def __init__(self, pubkey):
++        self.pubkey = pubkey
++        self.leaf_script = pq_leaf_script(pubkey)
++        self.leaf_hash = tapleaf_hash(self.leaf_script, LEAF_PQ_TAPSCRIPT)
++        self.padding_script = padding_leaf_script(self.leaf_hash)
++        self.padding_hash = tapleaf_hash(self.padding_script, LEAF_TAPSCRIPT)
++        self.merkle_root = tapbranch_hash(self.leaf_hash, self.padding_hash)
++        self.control_block = bytes([LEAF_PQ_TAPSCRIPT | 1]) + self.padding_hash
++
++    def script_pubkey(self):
++        return Script(b"\x52\x20" + self.merkle_root)
++
++    def address(self, network):
++        return self.script_pubkey().address(network)
++
++
++def pq_hd_seed(root_seed, algo, account, change, index):
++    """BTCX/PQHD/v1: the 32-byte key seed for (account, change, index).
++    Hashes only, so nothing about the post-quantum keys follows from the
++    wallet's secp256k1 keys."""
++    if not 16 <= len(root_seed) <= 64:
++        raise ValueError("root seed must be 16 to 64 bytes")
++    msg = (
++        compact.to_bytes(len(root_seed))
++        + root_seed
++        + bytes([ALGOS[algo][0]])
++        + account.to_bytes(4, "little")
++        + change.to_bytes(4, "little")
++        + index.to_bytes(4, "little")
++    )
++    return hashes.tagged_hash("BTCX/PQHD/v1", msg)
++
++
++def expand_seed(algo, seed):
++    """The ML-DSA KeyGen seed xi for a 32-byte key seed, as the BTCX node's pqkeygen."""
++    if len(seed) != 32:
++        raise ValueError("seed must be 32 bytes")
++    return hashlib.shake_256(b"BTCX/pqc/keygen/v1" + bytes([ALGOS[algo][0]]) + seed).digest(32)
++
++
++class PQPrivateKey:
++    """An ML-DSA key from a 32-byte seed. Needs the `cryptography` package."""
++
++    def __init__(self, seed, algo=DEFAULT_ALGO):
++        from cryptography.hazmat.primitives import serialization
++        from cryptography.hazmat.primitives.asymmetric import mldsa
++
++        cls = {"mldsa44": mldsa.MLDSA44PrivateKey, "mldsa87": mldsa.MLDSA87PrivateKey}[algo]
++        self.algo = algo
++        self._key = cls.from_seed_bytes(expand_seed(algo, seed))
++        self.pubkey = self._key.public_key().public_bytes(
++            serialization.Encoding.Raw, serialization.PublicFormat.Raw
++        )
++
++    @classmethod
++    def from_root_seed(cls, root_seed, account=0, change=0, index=0, algo=DEFAULT_ALGO):
++        return cls(pq_hd_seed(root_seed, algo, account, change, index), algo)
++
++    def sign(self, msg32):
++        """ML-DSA in pure mode, empty context (what OP_CHECKSIGPQ verifies)."""
++        return self._key.sign(msg32)
++
++
++def sighash(tx, input_index, script_pubkeys, values, leaf_hash, sighash=SIGHASH.DEFAULT):
++    """BIP 341 signature message with the BIP 342 extension for a P2MR leaf."""
++    return tx.sighash_taproot(
++        input_index, script_pubkeys, values, sighash=sighash, ext_flag=1, leaf_hash=leaf_hash
++    )
++
++
++def sign_input(tx, input_index, script_pubkeys, values, key, sighash_type=SIGHASH.DEFAULT):
++    """Sign a single-key P2MR input and set its witness. `script_pubkeys` and
++    `values` describe every input's spent output, as for taproot."""
++    t = SingleKeyP2MR(key.pubkey)
++    if script_pubkeys[input_index] != t.script_pubkey():
++        raise ValueError("input does not pay to this key's P2MR output")
++    msg = sighash(tx, input_index, script_pubkeys, values, t.leaf_hash, sighash_type)
++    sig = key.sign(msg)
++    if sighash_type != SIGHASH.DEFAULT:
++        sig += bytes([sighash_type])
++    tx.vin[input_index].witness = Witness([sig, t.leaf_script, t.control_block])
++    return tx.vin[input_index].witness
++
++
++def input_vsize(algo=DEFAULT_ALGO):
++    """Approximate vsize of one single-key input (outpoint, sequence and witness)."""
++    _, pklen, siglen = ALGOS[algo]
++    leaf = len(_push(b"\x00" * pklen)) + 1
++    witness = 1 + len(compact.to_bytes(siglen)) + siglen + len(compact.to_bytes(leaf)) + leaf + 1 + 33
++    return 41 + (witness + 3) // 4
+diff --git a/src/embit/transaction.py b/src/embit/transaction.py
+index 2301021..2ae1ae2 100644
+--- a/src/embit/transaction.py
++++ b/src/embit/transaction.py
+@@ -219,8 +219,11 @@ class Transaction(EmbitBase):
+         script=None,
+         leaf_version=0xC0,
+         codeseparator_pos=None,
++        leaf_hash=None,
+     ):
+-        """check out bip-341"""
++        """check out bip-341 (and bip-342 for script path spends).
++        For a script path spend pass either the leaf `script` and `leaf_version`,
++        or its precomputed `leaf_hash`."""
+         if input_index < 0 or input_index >= len(self.vin):
+             raise TransactionError("Invalid input index")
+         if len(values) != len(self.vin):
+@@ -250,12 +253,12 @@ class Transaction(EmbitBase):
+             h.update(hashes.sha256(compact.to_bytes(len(annex)) + annex))
+         if sh == SIGHASH.SINGLE:
+             h.update(self.vout[input_index].serialize())
+-        if script is not None:
+-            h.update(
+-                hashes.tagged_hash(
++        if script is not None or leaf_hash is not None:
++            if leaf_hash is None:
++                leaf_hash = hashes.tagged_hash(
+                     "TapLeaf", bytes([leaf_version]) + script.serialize()
+                 )
+-            )
++            h.update(leaf_hash)
+             h.update(b"\x00")
+             h.update(
+                 b"\xff\xff\xff\xff"
+diff --git a/tests/tests/test_p2mr.py b/tests/tests/test_p2mr.py
+index d0c796f..5d0970a 100644
+--- a/tests/tests/test_p2mr.py
++++ b/tests/tests/test_p2mr.py
+@@ -1,8 +1,18 @@
+ from unittest import TestCase
+ 
+-from embit import script
++import hashlib
++from unittest import skipUnless
++
++from embit import p2mr, script
++from embit.transaction import Transaction, TransactionInput, TransactionOutput
+ from embit.networks import NETWORKS
+ 
++try:
++    from cryptography.hazmat.primitives.asymmetric import mldsa  # noqa: F401
++    HAVE_MLDSA = True
++except ImportError:
++    HAVE_MLDSA = False
++
+ # From integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x
+ ROOT = bytes.fromhex("9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b")
+ ADDR = "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc"
+@@ -27,3 +37,265 @@ class P2MRTest(TestCase):
+         sc = script.address_to_scriptpubkey("tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9")
+         self.assertEqual(sc.script_type(), "p2wpkh")
+         self.assertEqual(sc.address(NETWORKS["btcxtest"]), "tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9")
++
++
++# Subsets of integrations/vectors/btcx-wallet-vectors.json (BTCX wallet profile draft v1)
++SINGLE_KEY = [
++    {
++        "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++        "algorithm": "mldsa87",
++        "path": [
++            0,
++            0,
++            0
++        ],
++        "pq_seed": "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7",
++        "pubkey_sha256": "6fbc63a26781c8b8036c01089374ba82856b8ad5c4836e0c97f68eef98b77c36",
++        "leaf_script_sha256": "b110b4730b1b84f77ce4d89c114d850c672399cd1e579f2579b984f4d127396d",
++        "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++        "padding_script": "6a20cb7a9dcd1430bba7aba6a5e51ce9ad38a83ee84739ef1c8f31e6f795e2ef844e",
++        "merkle_root": "9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b",
++        "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b",
++        "control_block": "c3d3824859367cfaa96d0d143fbfb7a65231ea2ed5bdcccfd8a3c0288744f2c5dd",
++        "address_btcxtest": "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc",
++        "address_regtest": "bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt"
++    },
++    {
++        "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++        "algorithm": "mldsa44",
++        "path": [
++            0,
++            0,
++            0
++        ],
++        "pq_seed": "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12",
++        "pubkey_sha256": "850bd03f1e0f19b9eaa8c81ab3f9606465811ea4f4f9cfeec82090cba74f8b1c",
++        "leaf_script_sha256": "5e0850353e558efd44e06090c50d60ebd12d0306252eec9cec28fa38937305b0",
++        "leaf_hash": "70f12a2adaa36e0b17115176cf6cbbc4886036db7573bda1f59a120903e260fa",
++        "padding_script": "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5",
++        "merkle_root": "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
++        "script_pubkey": "5220e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
++        "control_block": "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78",
++        "address_btcxtest": "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7",
++        "address_regtest": "bcrt1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqvq9a8d"
++    },
++    {
++        "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++        "algorithm": "mldsa87",
++        "path": [
++            0,
++            0,
++            1
++        ],
++        "pq_seed": "23428659e00f0eeffd9bf4e6569cb03e6b1e07a36654767ecf9fb83c1ea13afb",
++        "pubkey_sha256": "05916fa8e11730430c8075f21719ae45e977d68d61f5ff2019d4208faaa120c0",
++        "leaf_script_sha256": "e3b8bbc3e5bac5adfd11de6694982e4e81864bd27214e47036d47d3260e1df99",
++        "leaf_hash": "a3cce90a921aa7c114be3afe29e6cad19e30caf31cf14b550c807d820b4dcb62",
++        "padding_script": "6a20e108cfe910a13717d9f47cc083a958efc8cde5c3cd27ebad693a4a487b7ae9e4",
++        "merkle_root": "076149f689bd37afe3464b5c2213f4bd30f4ce92e839ef08ce7c3f2d56000044",
++        "script_pubkey": "5220076149f689bd37afe3464b5c2213f4bd30f4ce92e839ef08ce7c3f2d56000044",
++        "control_block": "c362ba12cac0839a3bee6130c0aa4c02788253bea9fd519447aeebed24c3f9a61e",
++        "address_btcxtest": "tbtcx1zqas5na5fh5m6lc6xfdwzyyl5h5c0fn5jaqu77zxw0slj64sqqpzqvwew7p",
++        "address_regtest": "bcrt1zqas5na5fh5m6lc6xfdwzyyl5h5c0fn5jaqu77zxw0slj64sqqpzqx2zy2j"
++    },
++    {
++        "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++        "algorithm": "mldsa87",
++        "path": [
++            0,
++            1,
++            0
++        ],
++        "pq_seed": "8e4059539f67fedd8cdfa50fa9d30a3f91145e41214f63efb94ebd5bfff4d587",
++        "pubkey_sha256": "8afb55f66b2d64beca39338478a21bae2dba33e06c0c40d9edec32b4188c52b7",
++        "leaf_script_sha256": "f23777e6833c295bfe58067cd1a38a9d1f5ce04c3c86d86fb4bcf7e9aca8f4d5",
++        "leaf_hash": "231dc409cc4a9c072a56d984378919d3afd7a06551410f0d7a5a477498a744c3",
++        "padding_script": "6a207892f2cb316b5928e10df31518dbf54c12bb90110448fead871498eb5e68173b",
++        "merkle_root": "a1425660b85f46f14c0ca913c1a9252d37856517fb9ed829af626ac927df541b",
++        "script_pubkey": "5220a1425660b85f46f14c0ca913c1a9252d37856517fb9ed829af626ac927df541b",
++        "control_block": "c3d449f92c0b58d6acc9adc637dfe808cacbf6d74d5f62102a7b41822bcba61b8e",
++        "address_btcxtest": "tbtcx1z59p9vc9ctar0znqv4yfur2f995mc2eghlw0ds2d0vf4vjf7l2sds8yfdfk",
++        "address_regtest": "bcrt1z59p9vc9ctar0znqv4yfur2f995mc2eghlw0ds2d0vf4vjf7l2sdsdqj8a9"
++    }
++]
++SIGHASH = [
++    {
++        "tx": {
++            "version": 2,
++            "locktime": 0,
++            "vin": [
++                {
++                    "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++                    "vout": 0,
++                    "sequence": 4294967293
++                },
++                {
++                    "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++                    "vout": 3,
++                    "sequence": 4294967295
++                }
++            ],
++            "vout": [
++                {
++                    "value": 99950000,
++                    "script_pubkey": "0014abababababababababababababababababababab"
++                },
++                {
++                    "value": 1000,
++                    "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                }
++            ]
++        },
++        "spent": [
++            {
++                "value": 100000000,
++                "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            },
++            {
++                "value": 5000,
++                "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++            }
++        ],
++        "index": 0,
++        "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++        "hash_type": 0,
++        "sighash": "0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20"
++    },
++    {
++        "tx": {
++            "version": 2,
++            "locktime": 0,
++            "vin": [
++                {
++                    "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++                    "vout": 0,
++                    "sequence": 4294967293
++                },
++                {
++                    "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++                    "vout": 3,
++                    "sequence": 4294967295
++                }
++            ],
++            "vout": [
++                {
++                    "value": 99950000,
++                    "script_pubkey": "0014abababababababababababababababababababab"
++                },
++                {
++                    "value": 1000,
++                    "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                }
++            ]
++        },
++        "spent": [
++            {
++                "value": 100000000,
++                "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            },
++            {
++                "value": 5000,
++                "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++            }
++        ],
++        "index": 0,
++        "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++        "hash_type": 1,
++        "sighash": "01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8"
++    },
++    {
++        "tx": {
++            "version": 2,
++            "locktime": 0,
++            "vin": [
++                {
++                    "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++                    "vout": 0,
++                    "sequence": 4294967293
++                },
++                {
++                    "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++                    "vout": 3,
++                    "sequence": 4294967295
++                }
++            ],
++            "vout": [
++                {
++                    "value": 99950000,
++                    "script_pubkey": "0014abababababababababababababababababababab"
++                },
++                {
++                    "value": 1000,
++                    "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                }
++            ]
++        },
++        "spent": [
++            {
++                "value": 100000000,
++                "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            },
++            {
++                "value": 5000,
++                "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++            }
++        ],
++        "index": 0,
++        "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++        "hash_type": 2,
++        "sighash": "bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b"
++    }
++]
++
++
++def vector_tx(v):
++    tx = Transaction(
++        version=v["tx"]["version"],
++        vin=[TransactionInput(bytes.fromhex(i["txid"]), i["vout"], sequence=i["sequence"]) for i in v["tx"]["vin"]],
++        vout=[TransactionOutput(o["value"], script.Script(bytes.fromhex(o["script_pubkey"]))) for o in v["tx"]["vout"]],
++        locktime=v["tx"]["locktime"],
++    )
++    spks = [script.Script(bytes.fromhex(s["script_pubkey"])) for s in v["spent"]]
++    return tx, spks, [s["value"] for s in v["spent"]]
++
++
++class P2MRWalletProfileTest(TestCase):
++    def test_hd_seed(self):
++        for c in SINGLE_KEY:
++            seed = p2mr.pq_hd_seed(bytes.fromhex(c["root_seed"]), c["algorithm"], *c["path"])
++            self.assertEqual(seed.hex(), c["pq_seed"])
++
++    def test_sighash(self):
++        for v in SIGHASH:
++            tx, spks, values = vector_tx(v)
++            h = p2mr.sighash(tx, v["index"], spks, values, bytes.fromhex(v["leaf_hash"]), v["hash_type"])
++            self.assertEqual(h.hex(), v["sighash"])
++
++    def test_input_vsize(self):
++        self.assertEqual(p2mr.input_vsize("mldsa87"), 1857)
++        self.assertEqual(p2mr.input_vsize("mldsa44"), 986)
++
++    @skipUnless(HAVE_MLDSA, "needs the cryptography package with ML-DSA")
++    def test_single_key_template(self):
++        for c in SINGLE_KEY:
++            k = p2mr.PQPrivateKey.from_root_seed(bytes.fromhex(c["root_seed"]), *c["path"], algo=c["algorithm"])
++            self.assertEqual(hashlib.sha256(k.pubkey).hexdigest(), c["pubkey_sha256"])
++            t = p2mr.SingleKeyP2MR(k.pubkey)
++            self.assertEqual(t.leaf_hash.hex(), c["leaf_hash"])
++            self.assertEqual(t.padding_script.hex(), c["padding_script"])
++            self.assertEqual(t.script_pubkey().data.hex(), c["script_pubkey"])
++            self.assertEqual(t.control_block.hex(), c["control_block"])
++            self.assertEqual(t.address(NETWORKS["btcxtest"]), c["address_btcxtest"])
++
++    @skipUnless(HAVE_MLDSA, "needs the cryptography package with ML-DSA")
++    def test_sign_input(self):
++        from cryptography.hazmat.primitives.asymmetric import mldsa
++
++        v = SIGHASH[0]
++        k = p2mr.PQPrivateKey.from_root_seed(bytes(64))
++        tx, spks, values = vector_tx(v)
++        w = p2mr.sign_input(tx, 0, spks, values, k)
++        sig, leaf, cb = w.items
++        self.assertEqual(len(sig), 4627)
++        msg = p2mr.sighash(tx, 0, spks, values, p2mr.SingleKeyP2MR(k.pubkey).leaf_hash)
++        mldsa.MLDSA87PublicKey.from_public_bytes(k.pubkey).verify(sig, msg)
+-- 
+2.43.0
+

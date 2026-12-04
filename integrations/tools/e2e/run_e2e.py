@@ -230,6 +230,36 @@ def check_drongo(node, classpath):
     return {"address": addr, **node.accept_and_mine(signed)}
 
 
+def check_embit(node, embit_src):
+    sys.path.insert(0, embit_src)
+    from embit import p2mr as ep2mr, script as escript  # noqa
+    from embit.networks import NETWORKS
+    from embit.transaction import Transaction
+    k = ep2mr.PQPrivateKey.from_root_seed(ROOT_SEED, 0, 0, 3)
+    t = ep2mr.SingleKeyP2MR(k.pubkey)
+    addr = t.address(NETWORKS["regtest"])
+    want = ref.single_key_p2mr(ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 3)).pubkey).address(ref.BTCX_REGTEST)
+    if addr != want:
+        raise RuntimeError(f"embit address {addr} differs from the reference {want}")
+    if escript.address_to_scriptpubkey(addr) != t.script_pubkey():
+        raise RuntimeError("embit does not parse its own P2MR address")
+    txid, vout, sats, spk = node.fund(addr)
+    tx = Transaction.parse(bytes.fromhex(node.unsigned_spend(txid, vout, sats)))
+    ep2mr.sign_input(tx, 0, [t.script_pubkey()], [sats], k)
+    return {"address": addr, **node.accept_and_mine(tx.serialize().hex())}
+
+
+def check_bitcoinjs(node, lib_dir):
+    js = ["node", os.path.join(HERE, "bitcoinjs_e2e.mjs"), lib_dir]
+    info = json.loads(subprocess.check_output(js + ["address", ROOT_SEED.hex()], text=True))
+    want = ref.single_key_p2mr(ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 5)).pubkey).address(ref.BTCX_REGTEST)
+    if info["address"] != want:
+        raise RuntimeError(f"bitcoinjs-lib address {info['address']} differs from the reference {want}")
+    txid, vout, sats, spk = node.fund(info["address"])
+    signed = subprocess.check_output(js + ["sign", ROOT_SEED.hex(), node.unsigned_spend(txid, vout, sats), str(sats)], text=True).split()[-1]
+    return {"address": info["address"], **node.accept_and_mine(signed)}
+
+
 # --- ckpool ----------------------------------------------------------------
 
 def sha256d(b):
@@ -266,6 +296,89 @@ def parse_legacy_coinbase(b):
     return {"version": b[:4], "inputs": b[4:in_end], "outputs": b[in_end:pos], "locktime": b[pos:pos + 4], "outs": outs}
 
 
+def mine_via_stratum(node, port, username, t, k, proc, logpath):
+    """Take a job from a stratum v1 server, check its coinbase pays the P2MR output t,
+    solve and submit the block, then spend the matured coinbase with key k."""
+    sock = None
+    for _ in range(60):
+        try:
+            sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+            break
+        except OSError:
+            if proc.poll() is not None:
+                raise RuntimeError("stratum server exited: " + open(logpath).read()[-2000:])
+            time.sleep(0.5)
+    if sock is None:
+        raise RuntimeError("stratum server did not open its port")
+    sock.sendall((json.dumps({"id": 1, "method": "mining.subscribe", "params": ["btcx-e2e/1"]}) + "\n" +
+                  json.dumps({"id": 2, "method": "mining.authorize", "params": [username, "x"]}) + "\n").encode())
+    en1 = en2size = job = None
+    buf = b""
+    deadline = time.time() + 60
+    sock.settimeout(2)
+    while job is None and time.time() < deadline:
+        try:
+            chunk = sock.recv(65536)
+        except (socket.timeout, TimeoutError):
+            if proc.poll() is not None:
+                break
+            continue
+        if not chunk:
+            break
+        buf += chunk
+        while b"\n" in buf and job is None:
+            line, buf = buf.split(b"\n", 1)
+            if not line.strip():
+                continue
+            m = json.loads(line)
+            if m.get("id") == 1 and m.get("result"):
+                en1, en2size = m["result"][1], m["result"][2]
+            elif m.get("method") == "mining.notify":
+                job = m["params"]
+    if job is None or en1 is None:
+        logs = open(logpath).read()[-4000:]
+        raise RuntimeError(f"no stratum job within 60 s (subscribed: {en1 is not None}); server log:\n{logs}")
+    _, prevhash, coinb1, coinb2, branches, version, nbits, ntime = job[:8]
+    coinbase = bytes.fromhex(coinb1 + en1 + "00" * en2size + coinb2)
+    cb = parse_legacy_coinbase(coinbase)
+    p2mr_outs = [v for v, spk in cb["outs"] if spk == t.script_pubkey]
+    if not p2mr_outs or p2mr_outs[0] <= 0:
+        raise RuntimeError(f"coinbase does not pay the P2MR address: {[(v, s.hex()) for v, s in cb['outs']]}")
+    root = sha256d(coinbase)
+    for br in branches:
+        root = sha256d(root + bytes.fromhex(br))
+    ph = bytes.fromhex(prevhash)
+    ph = b"".join(ph[i:i + 4][::-1] for i in range(0, 32, 4))   # stratum word order -> internal
+    if ph[::-1].hex() != node.rpc.getbestblockhash():
+        raise RuntimeError("stratum prevhash does not match the node tip")
+    target = int(nbits[2:], 16) << (8 * (int(nbits[:2], 16) - 3))
+    head = struct.pack("<I", int(version, 16)) + ph + root + struct.pack("<I", int(ntime, 16)) + struct.pack("<I", int(nbits, 16))
+    for nonce in range(1 << 20):
+        h = sha256d(head + struct.pack("<I", nonce))
+        if int.from_bytes(h, "little") <= target:
+            break
+    header = head + struct.pack("<I", nonce)
+    has_commitment = any(spk[:6] == bytes.fromhex("6a24aa21a9ed") for v, spk in cb["outs"])
+    if has_commitment:
+        cbw = cb["version"] + b"\x00\x01" + cb["inputs"] + cb["outputs"] + b"\x01\x20" + bytes(32) + cb["locktime"]
+    else:
+        cbw = coinbase
+    if branches:
+        raise RuntimeError("expected an empty mempool (coinbase-only block)")
+    res = node.rpc.submitblock((header + b"\x01" + cbw).hex())
+    if res is not None:
+        raise RuntimeError(f"submitblock: {res}")
+    blk = node.rpc.getblock(node.rpc.getbestblockhash(), 2)
+    cbtx = blk["tx"][0]
+    n = [o["n"] for o in cbtx["vout"] if o["scriptPubKey"]["hex"] == t.script_pubkey.hex()][0]
+    sats = int(round(cbtx["vout"][n]["value"] * 1e8))
+    node.rpc.generatetoaddress(100, node.addr)
+    tx, spent = ref_spend_tx(node.unsigned_spend(cbtx["txid"], n, sats), sats, t.script_pubkey.hex())
+    ref.sign_single_key_input(tx, 0, spent, k)
+    spend = node.accept_and_mine(tx.serialize().hex())
+    return {"payout": t.address(ref.BTCX_REGTEST), "block_height": blk["height"], "coinbase_p2mr_sat": sats, "matured_spend": spend}
+
+
 def check_ckpool(node, ckpool_bin):
     k = ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 7))
     t = ref.single_key_p2mr(k.pubkey)
@@ -281,84 +394,7 @@ def check_ckpool(node, ckpool_bin):
     proc = subprocess.Popen([ckpool_bin, "-c", os.path.join(work, "ckpool.conf"), "-s", os.path.join(work, "sock"), "-k", "-l", "7"],
                             stdout=log, stderr=subprocess.STDOUT, cwd=work)
     try:
-        sock = None
-        for _ in range(60):
-            try:
-                sock = socket.create_connection(("127.0.0.1", port), timeout=5)
-                break
-            except OSError:
-                if proc.poll() is not None:
-                    raise RuntimeError("ckpool exited: " + open(os.path.join(work, "stdout.log")).read()[-2000:])
-                time.sleep(0.5)
-        if sock is None:
-            raise RuntimeError("ckpool did not open its stratum port")
-        sock.sendall((json.dumps({"id": 1, "method": "mining.subscribe", "params": ["btcx-e2e/1"]}) + "\n" +
-                      json.dumps({"id": 2, "method": "mining.authorize", "params": ["btcx-e2e", "x"]}) + "\n").encode())
-        en1 = en2size = job = None
-        buf = b""
-        deadline = time.time() + 60
-        sock.settimeout(2)
-        while job is None and time.time() < deadline:
-            try:
-                chunk = sock.recv(65536)
-            except (socket.timeout, TimeoutError):
-                if proc.poll() is not None:
-                    break
-                continue
-            if not chunk:
-                break
-            buf += chunk
-            while b"\n" in buf and job is None:
-                line, buf = buf.split(b"\n", 1)
-                if not line.strip():
-                    continue
-                m = json.loads(line)
-                if m.get("id") == 1 and m.get("result"):
-                    en1, en2size = m["result"][1], m["result"][2]
-                elif m.get("method") == "mining.notify":
-                    job = m["params"]
-        if job is None or en1 is None:
-            logs = open(os.path.join(work, "stdout.log")).read()[-4000:]
-            raise RuntimeError(f"no stratum job from ckpool within 60 s (subscribed: {en1 is not None}); ckpool log:\n{logs}")
-        _, prevhash, coinb1, coinb2, branches, version, nbits, ntime = job[:8]
-        coinbase = bytes.fromhex(coinb1 + en1 + "00" * en2size + coinb2)
-        cb = parse_legacy_coinbase(coinbase)
-        p2mr_outs = [v for v, spk in cb["outs"] if spk == t.script_pubkey]
-        if not p2mr_outs or p2mr_outs[0] <= 0:
-            raise RuntimeError(f"coinbase does not pay the P2MR address: {[(v, s.hex()) for v, s in cb['outs']]}")
-        root = sha256d(coinbase)
-        for br in branches:
-            root = sha256d(root + bytes.fromhex(br))
-        ph = bytes.fromhex(prevhash)
-        ph = b"".join(ph[i:i + 4][::-1] for i in range(0, 32, 4))   # stratum word order -> internal
-        if ph[::-1].hex() != node.rpc.getbestblockhash():
-            raise RuntimeError("stratum prevhash does not match the node tip")
-        target = int(nbits[2:], 16) << (8 * (int(nbits[:2], 16) - 3))
-        head = struct.pack("<I", int(version, 16)) + ph + root + struct.pack("<I", int(ntime, 16)) + struct.pack("<I", int(nbits, 16))
-        for nonce in range(1 << 20):
-            h = sha256d(head + struct.pack("<I", nonce))
-            if int.from_bytes(h, "little") <= target:
-                break
-        header = head + struct.pack("<I", nonce)
-        has_commitment = any(spk[:6] == bytes.fromhex("6a24aa21a9ed") for v, spk in cb["outs"])
-        if has_commitment:
-            cbw = cb["version"] + b"\x00\x01" + cb["inputs"] + cb["outputs"] + b"\x01\x20" + bytes(32) + cb["locktime"]
-        else:
-            cbw = coinbase
-        if branches:
-            raise RuntimeError("expected an empty mempool (coinbase-only block)")
-        res = node.rpc.submitblock((header + b"\x01" + cbw).hex())
-        if res is not None:
-            raise RuntimeError(f"submitblock: {res}")
-        blk = node.rpc.getblock(node.rpc.getbestblockhash(), 2)
-        cbtx = blk["tx"][0]
-        n = [o["n"] for o in cbtx["vout"] if o["scriptPubKey"]["hex"] == t.script_pubkey.hex()][0]
-        sats = int(round(cbtx["vout"][n]["value"] * 1e8))
-        node.rpc.generatetoaddress(100, node.addr)
-        tx, spent = ref_spend_tx(node.unsigned_spend(cbtx["txid"], n, sats), sats, t.script_pubkey.hex())
-        ref.sign_single_key_input(tx, 0, spent, k)
-        spend = node.accept_and_mine(tx.serialize().hex())
-        return {"payout": payout, "block_height": blk["height"], "coinbase_p2mr_sat": sats, "matured_spend": spend}
+        return mine_via_stratum(node, port, "btcx-e2e", t, k, proc, os.path.join(work, "stdout.log"))
     finally:
         proc.terminate()
         try:
@@ -372,6 +408,59 @@ def check_ckpool(node, ckpool_bin):
             shutil.rmtree(work, ignore_errors=True)
 
 
+def check_public_pool(node, pool_dir):
+    k = ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 8))
+    t = ref.single_key_p2mr(k.pubkey)
+    payout = t.address(ref.BTCX_REGTEST)
+    work = tempfile.mkdtemp(prefix="btcx-public-pool-")
+    port, api = free_port(), free_port()
+    env = dict(os.environ, BITCOIN_RPC_URL="http://127.0.0.1", BITCOIN_RPC_PORT=str(node.rpc_port), BITCOIN_RPC_USER=RPC_USER,
+               BITCOIN_RPC_PASSWORD=RPC_PASS, BITCOIN_RPC_TIMEOUT="10000", NETWORK="regtest", STRATUM_PORT=str(port),
+               API_PORT=str(api), API_SECURE="false", POOL_IDENTIFIER="btcx-e2e", DEV_FEE_ADDRESS="")
+    logpath = os.path.join(work, "stdout.log")
+    log = open(logpath, "w")
+    proc = subprocess.Popen(["node", os.path.join(pool_dir, "dist", "main.js")], cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        return mine_via_stratum(node, port, payout + ".e2e", t, k, proc, logpath)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except Exception:
+            proc.kill()
+        log.close()
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def check_datum(node, datum_bin):
+    k = ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 9))
+    t = ref.single_key_p2mr(k.pubkey)
+    work = tempfile.mkdtemp(prefix="btcx-datum-")
+    port, api = free_port(), free_port()
+    conf = {"bitcoind": {"rpcuser": RPC_USER, "rpcpassword": RPC_PASS, "rpcurl": f"http://127.0.0.1:{node.rpc_port}",
+                         "notify_fallback": True, "work_update_seconds": 5},
+            "stratum": {"listen_addr": "127.0.0.1", "listen_port": port},
+            "mining": {"pool_address": t.address(ref.BTCX_REGTEST), "coinbase_tag_primary": "BTCX e2e", "coinbase_tag_secondary": "DATUM"},
+            "api": {"listen_addr": "127.0.0.1", "listen_port": api, "admin_password": "", "modify_conf": False},
+            "logger": {"log_to_console": True, "log_to_file": False, "log_level_console": 2},
+            "datum": {"pool_host": "", "pooled_mining_only": False}}
+    with open(os.path.join(work, "datum.json"), "w") as f:
+        json.dump(conf, f)
+    logpath = os.path.join(work, "stdout.log")
+    log = open(logpath, "w")
+    proc = subprocess.Popen([datum_bin, "-c", os.path.join(work, "datum.json")], cwd=work, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        return mine_via_stratum(node, port, "btcx-e2e", t, k, proc, logpath)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except Exception:
+            proc.kill()
+        log.close()
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bitcoind", required=True)
@@ -379,8 +468,12 @@ def main():
     ap.add_argument("--bdk-example")
     ap.add_argument("--drongo-classpath")
     ap.add_argument("--ckpool")
+    ap.add_argument("--bitcoinjs", help="bitcoinjs-lib checkout with the BTCX patches, built")
+    ap.add_argument("--public-pool", help="public-pool checkout with the BTCX patch, built (npm run build)")
+    ap.add_argument("--datum", help="datum_gateway binary built with the BTCX patch")
+    ap.add_argument("--embit", help="embit src/ directory with the BTCX patches")
     a = ap.parse_args()
-    for k in ("bitcoind", "electrum", "bdk_example", "ckpool"):
+    for k in ("bitcoind", "electrum", "bdk_example", "ckpool", "embit", "bitcoinjs", "public_pool", "datum"):
         if getattr(a, k):
             setattr(a, k, os.path.abspath(getattr(a, k)))
     node = Node(a.bitcoind)
@@ -392,6 +485,14 @@ def main():
         checks.append(("bdk", lambda: check_bdk(node, a.bdk_example)))
     if a.drongo_classpath:
         checks.append(("drongo", lambda: check_drongo(node, a.drongo_classpath)))
+    if a.bitcoinjs:
+        checks.append(("bitcoinjs", lambda: check_bitcoinjs(node, a.bitcoinjs)))
+    if a.embit:
+        checks.append(("embit", lambda: check_embit(node, a.embit)))
+    if a.public_pool:
+        checks.append(("public-pool", lambda: check_public_pool(node, a.public_pool)))
+    if a.datum:
+        checks.append(("datum", lambda: check_datum(node, a.datum)))
     if a.ckpool:
         checks.append(("ckpool", lambda: check_ckpool(node, a.ckpool)))
     try:

@@ -139,7 +139,7 @@ jobs:
         run: integrations/datum/test/run.sh work/datum_gateway
       - name: embit
         working-directory: work/embit/tests
-        run: PYTHONPATH=../src python run_tests.py
+        run: pip install "cryptography>=46" && PYTHONPATH=../src python run_tests.py
       - name: bitcoinjs-lib
         working-directory: work/bitcoinjs-lib
         run: npm ci --no-audit --no-fund && npm run build && npm run mocha:ts -- test/btcxtest.spec.ts test/address.spec.ts
@@ -156,6 +156,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -175,7 +178,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake pkgconf ccache \
-            libevent-dev libboost-dev libsqlite3-dev libsecp256k1-dev autoconf automake libtool yasm libzmq3-dev
+            libevent-dev libboost-dev libsqlite3-dev libsecp256k1-dev autoconf automake libtool yasm libzmq3-dev \
+            libcurl4-openssl-dev libjansson-dev libmicrohttpd-dev libsodium-dev
       - name: Restore compiler cache
         uses: actions/cache/restore@v4
         with:
@@ -194,20 +198,31 @@ jobs:
           integrations/tools/apply.sh integrations/electrum "$WORK"
           integrations/tools/apply.sh integrations/sparrow/drongo "$WORK"
           integrations/tools/apply.sh integrations/ckpool "$WORK"
+          for d in public-pool datum specter bluewallet/bitcoinjs-lib; do integrations/tools/apply.sh "integrations/$d" "$WORK"; done
       - name: Build integrations
         run: |
           pip install -r work/electrum/contrib/requirements/requirements.txt "cryptography>=46"
           (cd integrations/bdk/btcx-p2mr && cargo build --release --locked --example bdk_p2mr_wallet)
           (cd work/drongo && ./gradlew -q classes && ./gradlew -q -I ../../integrations/tools/e2e/print-classpath.gradle printClasspath | tail -1 > ../drongo.cp)
           (cd work/ckpool && ./autogen.sh && ./configure && make -j"$(nproc)")
+          (cd work/datum_gateway && cmake -B build -S . && cmake --build build -j"$(nproc)")
+          (cd work/public-pool && npm ci --no-audit --no-fund && npm run build)
+          (cd work/bitcoinjs-lib && npm ci --no-audit --no-fund && npm run build)
+          (mkdir -p work/noble && cd work/noble && npm init -y >/dev/null && npm i --no-audit --no-fund @noble/post-quantum@0.5.2)
       - name: End-to-end checks
         shell: bash
+        env:
+          NOBLE_DIR: ${{ github.workspace }}/work/noble
         run: |
           python integrations/tools/e2e/run_e2e.py --bitcoind core/build/bin/bitcoind \
             --electrum work/electrum \
             --bdk-example integrations/bdk/btcx-p2mr/target/release/examples/bdk_p2mr_wallet \
             --drongo-classpath "$(cat work/drongo.cp)" \
-            --ckpool work/ckpool/src/ckpool | tee e2e.log
+            --ckpool work/ckpool/src/ckpool \
+            --public-pool work/public-pool \
+            --datum work/datum_gateway/build/datum_gateway \
+            --embit work/embit/src \
+            --bitcoinjs work/bitcoinjs-lib | tee e2e.log
       - name: Summary
         if: always()
         run: |

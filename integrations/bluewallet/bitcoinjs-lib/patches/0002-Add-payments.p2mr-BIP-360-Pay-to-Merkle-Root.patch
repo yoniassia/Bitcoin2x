@@ -1,0 +1,1437 @@
+From bc8f37ab48ee3da026b4b2030345e1c46c94e0a8 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 00:00:48 +0000
+Subject: [PATCH 2/2] Add payments.p2mr (BIP 360 Pay-to-Merkle-Root)
+
+P2MR is witness v2: Taproot without the key path. The output commits to a
+script tree's Merkle root and every spend is a script path spend whose
+control block has no internal key. payments.p2mr builds and decodes
+outputs and addresses from a scriptTree, hash, output, address or spend
+witness, and builds the spend witness for a leaf. bip341's tapBranchHash is
+exported for it.
+
+Tests use the BTCX wallet profile vectors, including the BIP 342 signature
+message for a post-quantum leaf (leaf version 0xc2) through
+hashForWitnessV1.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/cjs/payments/bip341.cjs  |   1 +
+ src/cjs/payments/bip341.d.ts |   8 +
+ src/cjs/payments/index.cjs   |  10 +-
+ src/cjs/payments/index.d.ts  |   4 +-
+ src/cjs/payments/p2mr.cjs    | 284 ++++++++++++++++++++++++++++++++
+ src/cjs/payments/p2mr.d.ts   |  26 +++
+ src/esm/payments/bip341.js   |   2 +-
+ src/esm/payments/index.js    |   3 +-
+ src/esm/payments/p2mr.js     | 239 +++++++++++++++++++++++++++
+ test/btcxtest.spec.ts        |  93 +++++++++++
+ test/fixtures/p2mr.json      | 307 +++++++++++++++++++++++++++++++++++
+ ts_src/payments/bip341.ts    |   2 +-
+ ts_src/payments/index.ts     |   4 +-
+ ts_src/payments/p2mr.ts      | 258 +++++++++++++++++++++++++++++
+ 14 files changed, 1235 insertions(+), 6 deletions(-)
+ create mode 100644 src/cjs/payments/p2mr.cjs
+ create mode 100644 src/cjs/payments/p2mr.d.ts
+ create mode 100644 src/esm/payments/p2mr.js
+ create mode 100644 test/fixtures/p2mr.json
+ create mode 100644 ts_src/payments/p2mr.ts
+
+diff --git a/src/cjs/payments/bip341.cjs b/src/cjs/payments/bip341.cjs
+index c2adb34..94d4fcc 100644
+--- a/src/cjs/payments/bip341.cjs
++++ b/src/cjs/payments/bip341.cjs
+@@ -51,6 +51,7 @@ exports.findScriptPath = findScriptPath;
+ exports.tapleafHash = tapleafHash;
+ exports.tapTweakHash = tapTweakHash;
+ exports.tweakKey = tweakKey;
++exports.tapBranchHash = tapBranchHash;
+ const ecc_lib_js_1 = require('../ecc_lib.cjs');
+ const bcrypto = __importStar(require('../crypto.cjs'));
+ const bufferutils_js_1 = require('../bufferutils.cjs');
+diff --git a/src/cjs/payments/bip341.d.ts b/src/cjs/payments/bip341.d.ts
+index 12b3885..a390b40 100644
+--- a/src/cjs/payments/bip341.d.ts
++++ b/src/cjs/payments/bip341.d.ts
+@@ -65,4 +65,12 @@ export declare function tapTweakHash(pubKey: Uint8Array, h: Uint8Array | undefin
+  * @returns The tweaked public key or null if the input is invalid.
+  */
+ export declare function tweakKey(pubKey: Uint8Array, h: Uint8Array | undefined): TweakedPublicKey | null;
++/**
++ * Computes the TapBranch hash by concatenating two buffers and applying the 'TapBranch' tagged hash algorithm.
++ *
++ * @param a - The first buffer.
++ * @param b - The second buffer.
++ * @returns The TapBranch hash of the concatenated buffers.
++ */
++export declare function tapBranchHash(a: Uint8Array, b: Uint8Array): Uint8Array;
+ export {};
+diff --git a/src/cjs/payments/index.cjs b/src/cjs/payments/index.cjs
+index 2db18ed..e7ec315 100644
+--- a/src/cjs/payments/index.cjs
++++ b/src/cjs/payments/index.cjs
+@@ -1,6 +1,7 @@
+ 'use strict';
+ Object.defineProperty(exports, '__esModule', { value: true });
+-exports.p2tr =
++exports.p2mr =
++  exports.p2tr =
+   exports.p2wsh =
+   exports.p2wpkh =
+   exports.p2sh =
+@@ -65,5 +66,12 @@ Object.defineProperty(exports, 'p2tr', {
+     return p2tr_js_1.p2tr;
+   },
+ });
++const p2mr_js_1 = require('./p2mr.cjs');
++Object.defineProperty(exports, 'p2mr', {
++  enumerable: true,
++  get: function () {
++    return p2mr_js_1.p2mr;
++  },
++});
+ // TODO
+ // witness commitment
+diff --git a/src/cjs/payments/index.d.ts b/src/cjs/payments/index.d.ts
+index 6be3c72..9303ed1 100644
+--- a/src/cjs/payments/index.d.ts
++++ b/src/cjs/payments/index.d.ts
+@@ -7,6 +7,7 @@
+  * - P2WPKH (Pay-to-Witness-PubKey-Hash)
+  * - P2WSH (Pay-to-Witness-Script-Hash)
+  * - P2TR (Taproot)
++ * - P2MR (BIP 360 Pay-to-Merkle-Root)
+  *
+  * The `Payment` interface defines the structure of a payment object used for constructing various
+  * payment types, with fields for signatures, public keys, redeem scripts, and more.
+@@ -23,6 +24,7 @@ import { p2sh } from './p2sh.js';
+ import { p2wpkh } from './p2wpkh.js';
+ import { p2wsh } from './p2wsh.js';
+ import { p2tr } from './p2tr.js';
++import { p2mr } from './p2mr.js';
+ export interface Payment {
+     name?: string;
+     network?: Network;
+@@ -52,4 +54,4 @@ export interface PaymentOpts {
+ export type StackElement = Uint8Array | number;
+ export type Stack = StackElement[];
+ export type StackFunction = () => Stack;
+-export { embed, p2ms, p2pk, p2pkh, p2sh, p2wpkh, p2wsh, p2tr };
++export { embed, p2ms, p2pk, p2pkh, p2sh, p2wpkh, p2wsh, p2tr, p2mr };
+diff --git a/src/cjs/payments/p2mr.cjs b/src/cjs/payments/p2mr.cjs
+new file mode 100644
+index 0000000..2613280
+--- /dev/null
++++ b/src/cjs/payments/p2mr.cjs
+@@ -0,0 +1,284 @@
++'use strict';
++var __createBinding =
++  (this && this.__createBinding) ||
++  (Object.create
++    ? function (o, m, k, k2) {
++        if (k2 === undefined) k2 = k;
++        var desc = Object.getOwnPropertyDescriptor(m, k);
++        if (
++          !desc ||
++          ('get' in desc ? !m.__esModule : desc.writable || desc.configurable)
++        ) {
++          desc = {
++            enumerable: true,
++            get: function () {
++              return m[k];
++            },
++          };
++        }
++        Object.defineProperty(o, k2, desc);
++      }
++    : function (o, m, k, k2) {
++        if (k2 === undefined) k2 = k;
++        o[k2] = m[k];
++      });
++var __setModuleDefault =
++  (this && this.__setModuleDefault) ||
++  (Object.create
++    ? function (o, v) {
++        Object.defineProperty(o, 'default', { enumerable: true, value: v });
++      }
++    : function (o, v) {
++        o['default'] = v;
++      });
++var __importStar =
++  (this && this.__importStar) ||
++  function (mod) {
++    if (mod && mod.__esModule) return mod;
++    var result = {};
++    if (mod != null)
++      for (var k in mod)
++        if (k !== 'default' && Object.prototype.hasOwnProperty.call(mod, k))
++          __createBinding(result, mod, k);
++    __setModuleDefault(result, mod);
++    return result;
++  };
++Object.defineProperty(exports, '__esModule', { value: true });
++exports.p2mrRootFromControlBlock = p2mrRootFromControlBlock;
++exports.p2mr = p2mr;
++const networks_js_1 = require('../networks.cjs');
++const bscript = __importStar(require('../script.cjs'));
++const types_js_1 = require('../types.cjs');
++const bip341_js_1 = require('./bip341.cjs');
++const lazy = __importStar(require('./lazy.cjs'));
++const bech32_1 = require('bech32');
++const address_js_1 = require('../address.cjs');
++const tools = __importStar(require('uint8array-tools'));
++const v = __importStar(require('valibot'));
++const OPS = bscript.OPS;
++const P2MR_WITNESS_VERSION = 0x02;
++const ANNEX_PREFIX = 0x50;
++/**
++ * Computes the Merkle root committed to by a BIP 360 (P2MR) control block
++ * (one byte with the leaf version and parity bit 1, then 32-byte path
++ * elements; there is no internal key).
++ */
++function p2mrRootFromControlBlock(controlBlock, leafHash) {
++  if (controlBlock.length < 1 || (controlBlock.length - 1) % 32 !== 0)
++    throw new TypeError(
++      `The control-block length of ${controlBlock.length} is incorrect!`,
++    );
++  const m = (controlBlock.length - 1) / 32;
++  if (m > 128)
++    throw new TypeError(
++      `The script path is too long. Got ${m}, expected max 128.`,
++    );
++  let k = leafHash;
++  for (let j = 0; j < m; j++) {
++    const e = controlBlock.slice(1 + 32 * j, 33 + 32 * j);
++    k =
++      tools.compare(k, e) < 0
++        ? (0, bip341_js_1.tapBranchHash)(k, e)
++        : (0, bip341_js_1.tapBranchHash)(e, k);
++  }
++  return k;
++}
++/**
++ * Creates a Pay-to-Merkle-Root (BIP 360, witness v2) payment object.
++ *
++ * P2MR is Taproot without the key path: the output commits directly to the
++ * Merkle root of a script tree, and every spend is a script path spend whose
++ * control block has no internal key. P2MR outputs can only be spent on
++ * networks that enforce BIP 360, such as `networks.btcxtest`.
++ *
++ * Inputs: any of `address`, `output`, `hash` (the Merkle root), `scriptTree`,
++ * or a spend `witness`. With `scriptTree` and `redeem.output` (and optionally
++ * `redeem.redeemVersion` and `redeem.witness`) it builds the spend witness
++ * `[...redeem.witness, leaf script, control block]`.
++ *
++ * @param a - The payment object containing the necessary data for P2MR.
++ * @param opts - Optional payment options.
++ * @returns The P2MR payment object.
++ * @throws {TypeError} If the provided data is invalid or insufficient.
++ */
++function p2mr(a, opts) {
++  if (
++    !a.address &&
++    !a.output &&
++    !a.hash &&
++    !a.scriptTree &&
++    !(a.witness && a.witness.length > 1)
++  )
++    throw new TypeError('Not enough data');
++  opts = Object.assign({ validate: true }, opts || {});
++  v.parse(
++    v.partial(
++      v.object({
++        address: v.string(),
++        network: v.object({}),
++        output: (0, types_js_1.NBufferSchemaFactory)(34),
++        hash: (0, types_js_1.NBufferSchemaFactory)(32), // the script tree's Merkle root
++        witness: v.array(types_js_1.BufferSchema),
++        scriptTree: v.custom(
++          types_js_1.isTaptree,
++          'Taptree is not of type isTaptree',
++        ),
++        redeem: v.partial(
++          v.object({
++            output: types_js_1.BufferSchema, // leaf script
++            redeemVersion: v.number(), // leaf version
++            witness: v.array(types_js_1.BufferSchema), // stack below the leaf script
++          }),
++        ),
++        redeemVersion: v.number(),
++      }),
++    ),
++    a,
++  );
++  const _address = lazy.value(() => (0, address_js_1.fromBech32)(a.address));
++  // drop the annex if present
++  const _witness = lazy.value(() => {
++    if (!a.witness || !a.witness.length) return;
++    if (
++      a.witness.length >= 2 &&
++      a.witness[a.witness.length - 1][0] === ANNEX_PREFIX
++    )
++      return a.witness.slice(0, -1);
++    return a.witness.slice();
++  });
++  const _hashTree = lazy.value(() => {
++    if (a.scriptTree) return (0, bip341_js_1.toHashTree)(a.scriptTree);
++    return;
++  });
++  const network = a.network || networks_js_1.bitcoin;
++  const o = { name: 'p2mr', network };
++  lazy.prop(o, 'hash', () => {
++    if (a.hash) return a.hash;
++    const hashTree = _hashTree();
++    if (hashTree) return hashTree.hash;
++    if (a.output) return a.output.slice(2);
++    if (a.address) return _address().data;
++    const w = _witness();
++    if (w && w.length > 1) {
++      const controlBlock = w[w.length - 1];
++      const leafHash = (0, bip341_js_1.tapleafHash)({
++        output: w[w.length - 2],
++        version: controlBlock[0] & types_js_1.TAPLEAF_VERSION_MASK,
++      });
++      return p2mrRootFromControlBlock(controlBlock, leafHash);
++    }
++  });
++  lazy.prop(o, 'output', () => {
++    if (!o.hash) return;
++    return bscript.compile([OPS.OP_2, o.hash]);
++  });
++  lazy.prop(o, 'address', () => {
++    if (!o.hash) return;
++    const words = bech32_1.bech32m.toWords(o.hash);
++    words.unshift(P2MR_WITNESS_VERSION);
++    return bech32_1.bech32m.encode(network.bech32, words);
++  });
++  lazy.prop(o, 'redeemVersion', () => {
++    if (a.redeemVersion) return a.redeemVersion;
++    if (
++      a.redeem &&
++      a.redeem.redeemVersion !== undefined &&
++      a.redeem.redeemVersion !== null
++    )
++      return a.redeem.redeemVersion;
++    return bip341_js_1.LEAF_VERSION_TAPSCRIPT;
++  });
++  lazy.prop(o, 'redeem', () => {
++    const w = _witness();
++    if (!w || w.length < 2) return;
++    return {
++      output: w[w.length - 2],
++      witness: w.slice(0, -2),
++      redeemVersion: w[w.length - 1][0] & types_js_1.TAPLEAF_VERSION_MASK,
++    };
++  });
++  lazy.prop(o, 'witness', () => {
++    if (a.witness) return a.witness;
++    const hashTree = _hashTree();
++    if (hashTree && a.redeem && a.redeem.output) {
++      const leafHash = (0, bip341_js_1.tapleafHash)({
++        output: a.redeem.output,
++        version: o.redeemVersion,
++      });
++      const path = (0, bip341_js_1.findScriptPath)(hashTree, leafHash);
++      if (!path) return;
++      const controlBlock = tools.concat(
++        [Uint8Array.from([o.redeemVersion | 1])].concat(path),
++      );
++      return (a.redeem.witness || []).concat([a.redeem.output, controlBlock]);
++    }
++  });
++  if (opts.validate) {
++    let hash = Uint8Array.from([]);
++    const check = h => {
++      if (hash.length > 0 && tools.compare(hash, h) !== 0)
++        throw new TypeError('Hash mismatch');
++      hash = h;
++    };
++    if (a.address) {
++      if (network && network.bech32 !== _address().prefix)
++        throw new TypeError('Invalid prefix or Network mismatch');
++      if (_address().version !== P2MR_WITNESS_VERSION)
++        throw new TypeError('Invalid address version');
++      if (_address().data.length !== 32)
++        throw new TypeError('Invalid address data');
++      check(_address().data);
++    }
++    if (a.output) {
++      if (
++        a.output.length !== 34 ||
++        a.output[0] !== OPS.OP_2 ||
++        a.output[1] !== 0x20
++      )
++        throw new TypeError('Output is invalid');
++      check(a.output.slice(2));
++    }
++    if (a.hash) check(a.hash);
++    const hashTree = _hashTree();
++    if (hashTree) check(hashTree.hash);
++    if (a.redeem && a.redeem.output && hashTree) {
++      const leafHash = (0, bip341_js_1.tapleafHash)({
++        output: a.redeem.output,
++        version: o.redeemVersion,
++      });
++      if (!(0, bip341_js_1.findScriptPath)(hashTree, leafHash))
++        throw new TypeError('Redeem script not in tree');
++    }
++    if (a.redeem && o.redeem && a.witness) {
++      if (
++        a.redeem.redeemVersion &&
++        a.redeem.redeemVersion !== o.redeem.redeemVersion
++      )
++        throw new TypeError('Redeem.redeemVersion and witness mismatch');
++      if (
++        a.redeem.output &&
++        tools.compare(a.redeem.output, o.redeem.output) !== 0
++      )
++        throw new TypeError('Redeem.output and witness mismatch');
++      if (
++        a.redeem.witness &&
++        !(0, types_js_1.stacksEqual)(a.redeem.witness, o.redeem.witness)
++      )
++        throw new TypeError('Redeem.witness and witness mismatch');
++    }
++    const w = _witness();
++    if (w && w.length) {
++      if (w.length < 2)
++        throw new TypeError('P2MR has no key path: witness too short');
++      const controlBlock = w[w.length - 1];
++      if ((controlBlock[0] & 1) !== 1)
++        throw new TypeError('P2MR control block parity bit must be 1');
++      const leafHash = (0, bip341_js_1.tapleafHash)({
++        output: w[w.length - 2],
++        version: controlBlock[0] & types_js_1.TAPLEAF_VERSION_MASK,
++      });
++      check(p2mrRootFromControlBlock(controlBlock, leafHash));
++    }
++  }
++  return Object.assign(o, a);
++}
+diff --git a/src/cjs/payments/p2mr.d.ts b/src/cjs/payments/p2mr.d.ts
+new file mode 100644
+index 0000000..b104be3
+--- /dev/null
++++ b/src/cjs/payments/p2mr.d.ts
+@@ -0,0 +1,26 @@
++import { Payment, PaymentOpts } from './index.js';
++/**
++ * Computes the Merkle root committed to by a BIP 360 (P2MR) control block
++ * (one byte with the leaf version and parity bit 1, then 32-byte path
++ * elements; there is no internal key).
++ */
++export declare function p2mrRootFromControlBlock(controlBlock: Uint8Array, leafHash: Uint8Array): Uint8Array;
++/**
++ * Creates a Pay-to-Merkle-Root (BIP 360, witness v2) payment object.
++ *
++ * P2MR is Taproot without the key path: the output commits directly to the
++ * Merkle root of a script tree, and every spend is a script path spend whose
++ * control block has no internal key. P2MR outputs can only be spent on
++ * networks that enforce BIP 360, such as `networks.btcxtest`.
++ *
++ * Inputs: any of `address`, `output`, `hash` (the Merkle root), `scriptTree`,
++ * or a spend `witness`. With `scriptTree` and `redeem.output` (and optionally
++ * `redeem.redeemVersion` and `redeem.witness`) it builds the spend witness
++ * `[...redeem.witness, leaf script, control block]`.
++ *
++ * @param a - The payment object containing the necessary data for P2MR.
++ * @param opts - Optional payment options.
++ * @returns The P2MR payment object.
++ * @throws {TypeError} If the provided data is invalid or insufficient.
++ */
++export declare function p2mr(a: Payment, opts?: PaymentOpts): Payment;
+diff --git a/src/esm/payments/bip341.js b/src/esm/payments/bip341.js
+index 2317358..19e5886 100644
+--- a/src/esm/payments/bip341.js
++++ b/src/esm/payments/bip341.js
+@@ -117,7 +117,7 @@ export function tweakKey(pubKey, h) {
+  * @param b - The second buffer.
+  * @returns The TapBranch hash of the concatenated buffers.
+  */
+-function tapBranchHash(a, b) {
++export function tapBranchHash(a, b) {
+   return bcrypto.taggedHash('TapBranch', tools.concat([a, b]));
+ }
+ /**
+diff --git a/src/esm/payments/index.js b/src/esm/payments/index.js
+index 3c2fd1e..fd9ea32 100644
+--- a/src/esm/payments/index.js
++++ b/src/esm/payments/index.js
+@@ -6,6 +6,7 @@ import { p2sh } from './p2sh.js';
+ import { p2wpkh } from './p2wpkh.js';
+ import { p2wsh } from './p2wsh.js';
+ import { p2tr } from './p2tr.js';
+-export { embed, p2ms, p2pk, p2pkh, p2sh, p2wpkh, p2wsh, p2tr };
++import { p2mr } from './p2mr.js';
++export { embed, p2ms, p2pk, p2pkh, p2sh, p2wpkh, p2wsh, p2tr, p2mr };
+ // TODO
+ // witness commitment
+diff --git a/src/esm/payments/p2mr.js b/src/esm/payments/p2mr.js
+new file mode 100644
+index 0000000..8e6dc7f
+--- /dev/null
++++ b/src/esm/payments/p2mr.js
+@@ -0,0 +1,239 @@
++import { bitcoin as BITCOIN_NETWORK } from '../networks.js';
++import * as bscript from '../script.js';
++import {
++  isTaptree,
++  TAPLEAF_VERSION_MASK,
++  stacksEqual,
++  NBufferSchemaFactory,
++  BufferSchema,
++} from '../types.js';
++import {
++  toHashTree,
++  findScriptPath,
++  tapleafHash,
++  tapBranchHash,
++  LEAF_VERSION_TAPSCRIPT,
++} from './bip341.js';
++import * as lazy from './lazy.js';
++import { bech32m } from 'bech32';
++import { fromBech32 } from '../address.js';
++import * as tools from 'uint8array-tools';
++import * as v from 'valibot';
++const OPS = bscript.OPS;
++const P2MR_WITNESS_VERSION = 0x02;
++const ANNEX_PREFIX = 0x50;
++/**
++ * Computes the Merkle root committed to by a BIP 360 (P2MR) control block
++ * (one byte with the leaf version and parity bit 1, then 32-byte path
++ * elements; there is no internal key).
++ */
++export function p2mrRootFromControlBlock(controlBlock, leafHash) {
++  if (controlBlock.length < 1 || (controlBlock.length - 1) % 32 !== 0)
++    throw new TypeError(
++      `The control-block length of ${controlBlock.length} is incorrect!`,
++    );
++  const m = (controlBlock.length - 1) / 32;
++  if (m > 128)
++    throw new TypeError(
++      `The script path is too long. Got ${m}, expected max 128.`,
++    );
++  let k = leafHash;
++  for (let j = 0; j < m; j++) {
++    const e = controlBlock.slice(1 + 32 * j, 33 + 32 * j);
++    k = tools.compare(k, e) < 0 ? tapBranchHash(k, e) : tapBranchHash(e, k);
++  }
++  return k;
++}
++/**
++ * Creates a Pay-to-Merkle-Root (BIP 360, witness v2) payment object.
++ *
++ * P2MR is Taproot without the key path: the output commits directly to the
++ * Merkle root of a script tree, and every spend is a script path spend whose
++ * control block has no internal key. P2MR outputs can only be spent on
++ * networks that enforce BIP 360, such as `networks.btcxtest`.
++ *
++ * Inputs: any of `address`, `output`, `hash` (the Merkle root), `scriptTree`,
++ * or a spend `witness`. With `scriptTree` and `redeem.output` (and optionally
++ * `redeem.redeemVersion` and `redeem.witness`) it builds the spend witness
++ * `[...redeem.witness, leaf script, control block]`.
++ *
++ * @param a - The payment object containing the necessary data for P2MR.
++ * @param opts - Optional payment options.
++ * @returns The P2MR payment object.
++ * @throws {TypeError} If the provided data is invalid or insufficient.
++ */
++export function p2mr(a, opts) {
++  if (
++    !a.address &&
++    !a.output &&
++    !a.hash &&
++    !a.scriptTree &&
++    !(a.witness && a.witness.length > 1)
++  )
++    throw new TypeError('Not enough data');
++  opts = Object.assign({ validate: true }, opts || {});
++  v.parse(
++    v.partial(
++      v.object({
++        address: v.string(),
++        network: v.object({}),
++        output: NBufferSchemaFactory(34),
++        hash: NBufferSchemaFactory(32), // the script tree's Merkle root
++        witness: v.array(BufferSchema),
++        scriptTree: v.custom(isTaptree, 'Taptree is not of type isTaptree'),
++        redeem: v.partial(
++          v.object({
++            output: BufferSchema, // leaf script
++            redeemVersion: v.number(), // leaf version
++            witness: v.array(BufferSchema), // stack below the leaf script
++          }),
++        ),
++        redeemVersion: v.number(),
++      }),
++    ),
++    a,
++  );
++  const _address = lazy.value(() => fromBech32(a.address));
++  // drop the annex if present
++  const _witness = lazy.value(() => {
++    if (!a.witness || !a.witness.length) return;
++    if (
++      a.witness.length >= 2 &&
++      a.witness[a.witness.length - 1][0] === ANNEX_PREFIX
++    )
++      return a.witness.slice(0, -1);
++    return a.witness.slice();
++  });
++  const _hashTree = lazy.value(() => {
++    if (a.scriptTree) return toHashTree(a.scriptTree);
++    return;
++  });
++  const network = a.network || BITCOIN_NETWORK;
++  const o = { name: 'p2mr', network };
++  lazy.prop(o, 'hash', () => {
++    if (a.hash) return a.hash;
++    const hashTree = _hashTree();
++    if (hashTree) return hashTree.hash;
++    if (a.output) return a.output.slice(2);
++    if (a.address) return _address().data;
++    const w = _witness();
++    if (w && w.length > 1) {
++      const controlBlock = w[w.length - 1];
++      const leafHash = tapleafHash({
++        output: w[w.length - 2],
++        version: controlBlock[0] & TAPLEAF_VERSION_MASK,
++      });
++      return p2mrRootFromControlBlock(controlBlock, leafHash);
++    }
++  });
++  lazy.prop(o, 'output', () => {
++    if (!o.hash) return;
++    return bscript.compile([OPS.OP_2, o.hash]);
++  });
++  lazy.prop(o, 'address', () => {
++    if (!o.hash) return;
++    const words = bech32m.toWords(o.hash);
++    words.unshift(P2MR_WITNESS_VERSION);
++    return bech32m.encode(network.bech32, words);
++  });
++  lazy.prop(o, 'redeemVersion', () => {
++    if (a.redeemVersion) return a.redeemVersion;
++    if (
++      a.redeem &&
++      a.redeem.redeemVersion !== undefined &&
++      a.redeem.redeemVersion !== null
++    )
++      return a.redeem.redeemVersion;
++    return LEAF_VERSION_TAPSCRIPT;
++  });
++  lazy.prop(o, 'redeem', () => {
++    const w = _witness();
++    if (!w || w.length < 2) return;
++    return {
++      output: w[w.length - 2],
++      witness: w.slice(0, -2),
++      redeemVersion: w[w.length - 1][0] & TAPLEAF_VERSION_MASK,
++    };
++  });
++  lazy.prop(o, 'witness', () => {
++    if (a.witness) return a.witness;
++    const hashTree = _hashTree();
++    if (hashTree && a.redeem && a.redeem.output) {
++      const leafHash = tapleafHash({
++        output: a.redeem.output,
++        version: o.redeemVersion,
++      });
++      const path = findScriptPath(hashTree, leafHash);
++      if (!path) return;
++      const controlBlock = tools.concat(
++        [Uint8Array.from([o.redeemVersion | 1])].concat(path),
++      );
++      return (a.redeem.witness || []).concat([a.redeem.output, controlBlock]);
++    }
++  });
++  if (opts.validate) {
++    let hash = Uint8Array.from([]);
++    const check = h => {
++      if (hash.length > 0 && tools.compare(hash, h) !== 0)
++        throw new TypeError('Hash mismatch');
++      hash = h;
++    };
++    if (a.address) {
++      if (network && network.bech32 !== _address().prefix)
++        throw new TypeError('Invalid prefix or Network mismatch');
++      if (_address().version !== P2MR_WITNESS_VERSION)
++        throw new TypeError('Invalid address version');
++      if (_address().data.length !== 32)
++        throw new TypeError('Invalid address data');
++      check(_address().data);
++    }
++    if (a.output) {
++      if (
++        a.output.length !== 34 ||
++        a.output[0] !== OPS.OP_2 ||
++        a.output[1] !== 0x20
++      )
++        throw new TypeError('Output is invalid');
++      check(a.output.slice(2));
++    }
++    if (a.hash) check(a.hash);
++    const hashTree = _hashTree();
++    if (hashTree) check(hashTree.hash);
++    if (a.redeem && a.redeem.output && hashTree) {
++      const leafHash = tapleafHash({
++        output: a.redeem.output,
++        version: o.redeemVersion,
++      });
++      if (!findScriptPath(hashTree, leafHash))
++        throw new TypeError('Redeem script not in tree');
++    }
++    if (a.redeem && o.redeem && a.witness) {
++      if (
++        a.redeem.redeemVersion &&
++        a.redeem.redeemVersion !== o.redeem.redeemVersion
++      )
++        throw new TypeError('Redeem.redeemVersion and witness mismatch');
++      if (
++        a.redeem.output &&
++        tools.compare(a.redeem.output, o.redeem.output) !== 0
++      )
++        throw new TypeError('Redeem.output and witness mismatch');
++      if (a.redeem.witness && !stacksEqual(a.redeem.witness, o.redeem.witness))
++        throw new TypeError('Redeem.witness and witness mismatch');
++    }
++    const w = _witness();
++    if (w && w.length) {
++      if (w.length < 2)
++        throw new TypeError('P2MR has no key path: witness too short');
++      const controlBlock = w[w.length - 1];
++      if ((controlBlock[0] & 1) !== 1)
++        throw new TypeError('P2MR control block parity bit must be 1');
++      const leafHash = tapleafHash({
++        output: w[w.length - 2],
++        version: controlBlock[0] & TAPLEAF_VERSION_MASK,
++      });
++      check(p2mrRootFromControlBlock(controlBlock, leafHash));
++    }
++  }
++  return Object.assign(o, a);
++}
+diff --git a/test/btcxtest.spec.ts b/test/btcxtest.spec.ts
+index 2192045..a35023a 100644
+--- a/test/btcxtest.spec.ts
++++ b/test/btcxtest.spec.ts
+@@ -20,3 +20,96 @@ describe('btcxtest', () => {
+     assert.throws(() => baddress.toOutputScript(P2MR, networks.testnet));
+   });
+ });
++
++import { payments, Transaction } from 'bitcoinjs-lib';
++import * as fixtures from './fixtures/p2mr.json';
++
++describe('payments.p2mr (BIP 360)', () => {
++  const f = fixtures;
++  const keyLeaf = {
++    output: tools.fromHex(f.leaf_script),
++    version: f.leaf_version,
++  };
++  const scriptTree: [typeof keyLeaf, typeof keyLeaf] = [
++    keyLeaf,
++    { output: tools.fromHex(f.padding_script), version: 0xc0 },
++  ];
++
++  it('builds the BTCX single-key output from its script tree', () => {
++    const p = payments.p2mr({ scriptTree, network: networks.btcxtest });
++    assert.strictEqual(tools.toHex(p.hash!), f.merkle_root);
++    assert.strictEqual(tools.toHex(p.output!), f.script_pubkey);
++    assert.strictEqual(p.address, f.address_btcxtest);
++    const rt = payments.p2mr({ scriptTree, network: networks.regtest });
++    assert.strictEqual(rt.address, f.address_regtest);
++  });
++
++  it('decodes an address and an output', () => {
++    const a = payments.p2mr({
++      address: f.address_btcxtest,
++      network: networks.btcxtest,
++    });
++    assert.strictEqual(tools.toHex(a.output!), f.script_pubkey);
++    const o = payments.p2mr({
++      output: tools.fromHex(f.script_pubkey),
++      network: networks.btcxtest,
++    });
++    assert.strictEqual(o.address, f.address_btcxtest);
++    assert.throws(
++      () =>
++        payments.p2mr({
++          address: f.address_btcxtest,
++          network: networks.testnet,
++        }),
++      /Network mismatch/,
++    );
++  });
++
++  it('builds the script path witness with a P2MR control block', () => {
++    const sig = new Uint8Array(2420).fill(7);
++    const p = payments.p2mr({
++      scriptTree,
++      redeem: { output: keyLeaf.output, redeemVersion: 0xc2, witness: [sig] },
++      network: networks.btcxtest,
++    });
++    assert.strictEqual(p.witness!.length, 3);
++    assert.strictEqual(tools.toHex(p.witness![2]), f.control_block);
++    const back = payments.p2mr({
++      witness: p.witness,
++      network: networks.btcxtest,
++    });
++    assert.strictEqual(back.address, f.address_btcxtest);
++    assert.strictEqual(back.redeem!.redeemVersion, 0xc2);
++  });
++
++  it('rejects a script that is not in the tree', () => {
++    assert.throws(
++      () =>
++        payments.p2mr({
++          scriptTree,
++          redeem: { output: Uint8Array.from([0x51]), redeemVersion: 0xc0 },
++        }),
++      /not in tree/,
++    );
++  });
++
++  it('computes the BIP 342 signature message for a P2MR leaf', () => {
++    for (const s of f.sighash) {
++      const tx = new Transaction();
++      tx.version = s.tx.version;
++      tx.locktime = s.tx.locktime;
++      for (const i of s.tx.vin)
++        tx.addInput(tools.fromHex(i.txid).reverse(), i.vout, i.sequence);
++      for (const o of s.tx.vout)
++        tx.addOutput(tools.fromHex(o.script_pubkey), BigInt(o.value));
++      const h = tx.hashForWitnessV1(
++        s.index,
++        s.spent.map(x => tools.fromHex(x.script_pubkey)),
++        s.spent.map(x => BigInt(x.value)),
++        s.hash_type,
++        tools.fromHex(s.leaf_hash),
++      );
++      assert.strictEqual(tools.toHex(h), s.sighash, `hash type ${s.hash_type}`);
++    }
++  });
++});
+diff --git a/test/fixtures/p2mr.json b/test/fixtures/p2mr.json
+new file mode 100644
+index 0000000..5bcdf10
+--- /dev/null
++++ b/test/fixtures/p2mr.json
+@@ -0,0 +1,307 @@
++{
++  "comment": "BTCX wallet profile draft v1 vectors (yoniassia/Bitcoin2x integrations/vectors), ML-DSA-44 key, root seed 00000000, path 0/0/0",
++  "leaf_script": "4d20056f5b90dc73b470a638598f08f72d86e3901dd2caabd2714f06d1c44a5ebf8440804c5621c20a58e59823c5f16cd2e23743c6da0c795ca292f3e6f1c3161249d87af11dbb5b57b6d59c7d0b5aea9702a793111bc8d66fe60018a5a16157735ceafd6efec4523a14a5b1636a202b19520ac063867c3c49e02dc767d122ab71b84d7681b9b76209c1a286ad7ce98236c77e8fd995b09c31abfca20fa02395c05365cab47702ddc4783574461091d33cd2a77a00b676c89952a63ad0381d74be1dd7ecb1e476ca48b61a083cc271111969cbe7c552045046b14529296f74b7ec186ca3ead7bacc95bd742bb5d7918f1b390f7a57f9af198b4dd7cd1543c5e5ab9d7669da07ca107191b1d87480a9ace88a1736a831738ec93825202c41073c0618f3821fe1a4bd0a5fdae8f4b3d68d7959136b1c4af810a3fb2d7b725acf6edad56b9156f16f29e32beaedac347944ed603a747043825f44b479ec3e6c2cef0752ee98e4c2472f5df31d478263162cede976f8424a5eebf2322ce5f40304f68a4f50b700645887cc0d68710f60081bf57261db5ce604c6b3e9d94decbd4357bbab7585680958a35d240673b209b4d66fa4f9612fbc726a35edd5513ff062925ecf148c69271dbe1f039b93e2f520fe55e89a5b6d6e1988f96ba88d72cfc0dc9dd932a7284d2df72b036e7851a7a2bec77e324ca22e70d3897fbcb162cd48fffc42176fdd591f498f41f6185f140bd9be4b059a3d10220192e46b7e3c32b9144d2644b9ad7c372c2d1751e12e1d43931458952806fb4d3fe6177b1c9d5a7cdb974b4066af8ef83bced1c37a9d4c2403c67bb6b8abaa49041b6f71ada9c1281d584baf499751cb133581d59c112d45144d69ac2daf2be536113c00fdc806e2150ce7455c0fafd726dcfae43b82f6ad0730fc8692e4c9f4c0aa7899f119c3f77ff10e1ace9f0e1eed770c75b883d64aa84396c200c46c6889a992985654e4c9d26e61b95e1b69f894317103ba4a4e6cc2db43c1d6c62890c39163683d3a4690bb885cd18f85ac5f2f7d5dddfc4c7c618ca137826cb3bd3a32807e770982efcde748eb58826057723f43243f07c5cc4c962725cefbbad36314cadab6686e2e3b11601357f9f2685c65f976c2aa15393a9d74677506ff62b587184b26e1f8da92a2b103aec4c0708220c4aea7ffb48a7841c464cd1f32a1b0fb6762a1e40d308655de67729f6d69eb36f8f13a9eb9bbffe988bb3c6b540eb821015707376307dac235f13b47921a35dbfa6db2d97ca63c36611a66f90e5c017a3dabbfa26aa15f39ae19acd63fad7a29bbf2d73f1913aa00da33c3b33c9c51bdbcab8a8dfe87f8e72112bd2d2199179b2ec2dc9bdef51746780791d7b79148b59f074a7676177478cc219a216344ec18008b931c3d290f6d6760e338024770e6807c54136058cc7b8675e158e0ec16db67c4b0d2fcadd243184f78846a6cbef2e0f9b2895c3cd672d90ab0c8ac0e95c9418542b1f69146144a0daa1fd64e423a3c361b5fa9cf3add59f7dfb79adb4a1c761e1e2d070555e1615170bb8f3a2e2407a854a8b4beae2ea8a54cd25e0e299227df86a7dd35458bc954393e0eca9954139a7e030c027010aa0d569bb5bb0e1fb287bcc50be2cf1acd7d304a73f9c17a2a901909cead9dc65cc597e29dc7e757fd339e3120d92926f3d995984b0546f68be28acccf57ed44fd94f571f46039bb0af91948c2a4fd67e6d98fd5859003e9f08140abc7259c9d45ae11c36671595126fe8b23c42f2e825a766f39859d7c6d15e912234307213a077e1e9a15ea5211a1229b582d1d237b2bfdbc4d7ca4f8ca4ad3b4032b274a2863c698bb",
++  "leaf_version": 194,
++  "padding_script": "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5",
++  "merkle_root": "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
++  "script_pubkey": "5220e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
++  "control_block": "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78",
++  "address_btcxtest": "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7",
++  "address_regtest": "bcrt1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqvq9a8d",
++  "sighash": [
++    {
++      "tx": {
++        "version": 2,
++        "locktime": 0,
++        "vin": [
++          {
++            "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++            "vout": 0,
++            "sequence": 4294967293
++          },
++          {
++            "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++            "vout": 3,
++            "sequence": 4294967295
++          }
++        ],
++        "vout": [
++          {
++            "value": 99950000,
++            "script_pubkey": "0014abababababababababababababababababababab"
++          },
++          {
++            "value": 1000,
++            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          }
++        ]
++      },
++      "spent": [
++        {
++          "value": 100000000,
++          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++        },
++        {
++          "value": 5000,
++          "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++        }
++      ],
++      "index": 0,
++      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "hash_type": 0,
++      "sighash": "0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20"
++    },
++    {
++      "tx": {
++        "version": 2,
++        "locktime": 0,
++        "vin": [
++          {
++            "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++            "vout": 0,
++            "sequence": 4294967293
++          },
++          {
++            "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++            "vout": 3,
++            "sequence": 4294967295
++          }
++        ],
++        "vout": [
++          {
++            "value": 99950000,
++            "script_pubkey": "0014abababababababababababababababababababab"
++          },
++          {
++            "value": 1000,
++            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          }
++        ]
++      },
++      "spent": [
++        {
++          "value": 100000000,
++          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++        },
++        {
++          "value": 5000,
++          "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++        }
++      ],
++      "index": 0,
++      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "hash_type": 1,
++      "sighash": "01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8"
++    },
++    {
++      "tx": {
++        "version": 2,
++        "locktime": 0,
++        "vin": [
++          {
++            "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++            "vout": 0,
++            "sequence": 4294967293
++          },
++          {
++            "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++            "vout": 3,
++            "sequence": 4294967295
++          }
++        ],
++        "vout": [
++          {
++            "value": 99950000,
++            "script_pubkey": "0014abababababababababababababababababababab"
++          },
++          {
++            "value": 1000,
++            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          }
++        ]
++      },
++      "spent": [
++        {
++          "value": 100000000,
++          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++        },
++        {
++          "value": 5000,
++          "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++        }
++      ],
++      "index": 0,
++      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "hash_type": 2,
++      "sighash": "bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b"
++    },
++    {
++      "tx": {
++        "version": 2,
++        "locktime": 0,
++        "vin": [
++          {
++            "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++            "vout": 0,
++            "sequence": 4294967293
++          },
++          {
++            "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++            "vout": 3,
++            "sequence": 4294967295
++          }
++        ],
++        "vout": [
++          {
++            "value": 99950000,
++            "script_pubkey": "0014abababababababababababababababababababab"
++          },
++          {
++            "value": 1000,
++            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          }
++        ]
++      },
++      "spent": [
++        {
++          "value": 100000000,
++          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++        },
++        {
++          "value": 5000,
++          "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++        }
++      ],
++      "index": 0,
++      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "hash_type": 3,
++      "sighash": "a743cf84b1071e8c2cc559e1cf5ad781b4ebf167209a3d230e8e8012fe163437"
++    },
++    {
++      "tx": {
++        "version": 2,
++        "locktime": 0,
++        "vin": [
++          {
++            "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++            "vout": 0,
++            "sequence": 4294967293
++          },
++          {
++            "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++            "vout": 3,
++            "sequence": 4294967295
++          }
++        ],
++        "vout": [
++          {
++            "value": 99950000,
++            "script_pubkey": "0014abababababababababababababababababababab"
++          },
++          {
++            "value": 1000,
++            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          }
++        ]
++      },
++      "spent": [
++        {
++          "value": 100000000,
++          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++        },
++        {
++          "value": 5000,
++          "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++        }
++      ],
++      "index": 0,
++      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "hash_type": 129,
++      "sighash": "974cca36a559476a68ceda0dddf164cdee7c6f61ea1eb5428b2938cf775c7aeb"
++    },
++    {
++      "tx": {
++        "version": 2,
++        "locktime": 0,
++        "vin": [
++          {
++            "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++            "vout": 0,
++            "sequence": 4294967293
++          },
++          {
++            "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++            "vout": 3,
++            "sequence": 4294967295
++          }
++        ],
++        "vout": [
++          {
++            "value": 99950000,
++            "script_pubkey": "0014abababababababababababababababababababab"
++          },
++          {
++            "value": 1000,
++            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          }
++        ]
++      },
++      "spent": [
++        {
++          "value": 100000000,
++          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++        },
++        {
++          "value": 5000,
++          "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++        }
++      ],
++      "index": 0,
++      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "hash_type": 130,
++      "sighash": "9e5f1f4c7f88b31446e29f09ba52408390f155bb19647711244118eb79d40c07"
++    },
++    {
++      "tx": {
++        "version": 2,
++        "locktime": 0,
++        "vin": [
++          {
++            "txid": "1111111111111111111111111111111111111111111111111111111111111111",
++            "vout": 0,
++            "sequence": 4294967293
++          },
++          {
++            "txid": "2222222222222222222222222222222222222222222222222222222222222222",
++            "vout": 3,
++            "sequence": 4294967295
++          }
++        ],
++        "vout": [
++          {
++            "value": 99950000,
++            "script_pubkey": "0014abababababababababababababababababababab"
++          },
++          {
++            "value": 1000,
++            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          }
++        ]
++      },
++      "spent": [
++        {
++          "value": 100000000,
++          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++        },
++        {
++          "value": 5000,
++          "script_pubkey": "5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
++        }
++      ],
++      "index": 0,
++      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "hash_type": 131,
++      "sighash": "e572ab3d0f503f10cdf47f190b13f244cc3dfe3f068c2a367c958b12b04e6cd6"
++    }
++  ]
++}
+\ No newline at end of file
+diff --git a/ts_src/payments/bip341.ts b/ts_src/payments/bip341.ts
+index 5e6b4e7..488162d 100644
+--- a/ts_src/payments/bip341.ts
++++ b/ts_src/payments/bip341.ts
+@@ -170,7 +170,7 @@ export function tweakKey(
+  * @param b - The second buffer.
+  * @returns The TapBranch hash of the concatenated buffers.
+  */
+-function tapBranchHash(a: Uint8Array, b: Uint8Array): Uint8Array {
++export function tapBranchHash(a: Uint8Array, b: Uint8Array): Uint8Array {
+   return bcrypto.taggedHash('TapBranch', tools.concat([a, b]));
+ }
+ 
+diff --git a/ts_src/payments/index.ts b/ts_src/payments/index.ts
+index a9d7998..6e8a502 100644
+--- a/ts_src/payments/index.ts
++++ b/ts_src/payments/index.ts
+@@ -7,6 +7,7 @@
+  * - P2WPKH (Pay-to-Witness-PubKey-Hash)
+  * - P2WSH (Pay-to-Witness-Script-Hash)
+  * - P2TR (Taproot)
++ * - P2MR (BIP 360 Pay-to-Merkle-Root)
+  *
+  * The `Payment` interface defines the structure of a payment object used for constructing various
+  * payment types, with fields for signatures, public keys, redeem scripts, and more.
+@@ -23,6 +24,7 @@ import { p2sh } from './p2sh.js';
+ import { p2wpkh } from './p2wpkh.js';
+ import { p2wsh } from './p2wsh.js';
+ import { p2tr } from './p2tr.js';
++import { p2mr } from './p2mr.js';
+ 
+ export interface Payment {
+   name?: string;
+@@ -58,7 +60,7 @@ export type StackElement = Uint8Array | number;
+ export type Stack = StackElement[];
+ export type StackFunction = () => Stack;
+ 
+-export { embed, p2ms, p2pk, p2pkh, p2sh, p2wpkh, p2wsh, p2tr };
++export { embed, p2ms, p2pk, p2pkh, p2sh, p2wpkh, p2wsh, p2tr, p2mr };
+ 
+ // TODO
+ // witness commitment
+diff --git a/ts_src/payments/p2mr.ts b/ts_src/payments/p2mr.ts
+new file mode 100644
+index 0000000..15e7d92
+--- /dev/null
++++ b/ts_src/payments/p2mr.ts
+@@ -0,0 +1,258 @@
++import { bitcoin as BITCOIN_NETWORK } from '../networks.js';
++import * as bscript from '../script.js';
++import {
++  isTaptree,
++  TAPLEAF_VERSION_MASK,
++  stacksEqual,
++  NBufferSchemaFactory,
++  BufferSchema,
++} from '../types.js';
++import {
++  toHashTree,
++  findScriptPath,
++  tapleafHash,
++  tapBranchHash,
++  LEAF_VERSION_TAPSCRIPT,
++} from './bip341.js';
++import { Payment, PaymentOpts } from './index.js';
++import * as lazy from './lazy.js';
++import { bech32m } from 'bech32';
++import { fromBech32 } from '../address.js';
++import * as tools from 'uint8array-tools';
++import * as v from 'valibot';
++
++const OPS = bscript.OPS;
++const P2MR_WITNESS_VERSION = 0x02;
++const ANNEX_PREFIX = 0x50;
++
++/**
++ * Computes the Merkle root committed to by a BIP 360 (P2MR) control block
++ * (one byte with the leaf version and parity bit 1, then 32-byte path
++ * elements; there is no internal key).
++ */
++export function p2mrRootFromControlBlock(
++  controlBlock: Uint8Array,
++  leafHash: Uint8Array,
++): Uint8Array {
++  if (controlBlock.length < 1 || (controlBlock.length - 1) % 32 !== 0)
++    throw new TypeError(
++      `The control-block length of ${controlBlock.length} is incorrect!`,
++    );
++  const m = (controlBlock.length - 1) / 32;
++  if (m > 128)
++    throw new TypeError(
++      `The script path is too long. Got ${m}, expected max 128.`,
++    );
++  let k = leafHash;
++  for (let j = 0; j < m; j++) {
++    const e = controlBlock.slice(1 + 32 * j, 33 + 32 * j);
++    k = tools.compare(k, e) < 0 ? tapBranchHash(k, e) : tapBranchHash(e, k);
++  }
++  return k;
++}
++
++/**
++ * Creates a Pay-to-Merkle-Root (BIP 360, witness v2) payment object.
++ *
++ * P2MR is Taproot without the key path: the output commits directly to the
++ * Merkle root of a script tree, and every spend is a script path spend whose
++ * control block has no internal key. P2MR outputs can only be spent on
++ * networks that enforce BIP 360, such as `networks.btcxtest`.
++ *
++ * Inputs: any of `address`, `output`, `hash` (the Merkle root), `scriptTree`,
++ * or a spend `witness`. With `scriptTree` and `redeem.output` (and optionally
++ * `redeem.redeemVersion` and `redeem.witness`) it builds the spend witness
++ * `[...redeem.witness, leaf script, control block]`.
++ *
++ * @param a - The payment object containing the necessary data for P2MR.
++ * @param opts - Optional payment options.
++ * @returns The P2MR payment object.
++ * @throws {TypeError} If the provided data is invalid or insufficient.
++ */
++export function p2mr(a: Payment, opts?: PaymentOpts): Payment {
++  if (
++    !a.address &&
++    !a.output &&
++    !a.hash &&
++    !a.scriptTree &&
++    !(a.witness && a.witness.length > 1)
++  )
++    throw new TypeError('Not enough data');
++
++  opts = Object.assign({ validate: true }, opts || {});
++
++  v.parse(
++    v.partial(
++      v.object({
++        address: v.string(),
++        network: v.object({}),
++        output: NBufferSchemaFactory(34),
++        hash: NBufferSchemaFactory(32), // the script tree's Merkle root
++        witness: v.array(BufferSchema),
++        scriptTree: v.custom(isTaptree, 'Taptree is not of type isTaptree'),
++        redeem: v.partial(
++          v.object({
++            output: BufferSchema, // leaf script
++            redeemVersion: v.number(), // leaf version
++            witness: v.array(BufferSchema), // stack below the leaf script
++          }),
++        ),
++        redeemVersion: v.number(),
++      }),
++    ),
++    a,
++  );
++
++  const _address = lazy.value(() => fromBech32(a.address!));
++
++  // drop the annex if present
++  const _witness = lazy.value(() => {
++    if (!a.witness || !a.witness.length) return;
++    if (
++      a.witness.length >= 2 &&
++      a.witness[a.witness.length - 1][0] === ANNEX_PREFIX
++    )
++      return a.witness.slice(0, -1);
++    return a.witness.slice();
++  });
++
++  const _hashTree = lazy.value(() => {
++    if (a.scriptTree) return toHashTree(a.scriptTree);
++    return;
++  });
++
++  const network = a.network || BITCOIN_NETWORK;
++  const o: Payment = { name: 'p2mr', network };
++
++  lazy.prop(o, 'hash', () => {
++    if (a.hash) return a.hash;
++    const hashTree = _hashTree();
++    if (hashTree) return hashTree.hash;
++    if (a.output) return a.output.slice(2);
++    if (a.address) return _address().data;
++    const w = _witness();
++    if (w && w.length > 1) {
++      const controlBlock = w[w.length - 1];
++      const leafHash = tapleafHash({
++        output: w[w.length - 2],
++        version: controlBlock[0] & TAPLEAF_VERSION_MASK,
++      });
++      return p2mrRootFromControlBlock(controlBlock, leafHash);
++    }
++  });
++  lazy.prop(o, 'output', () => {
++    if (!o.hash) return;
++    return bscript.compile([OPS.OP_2, o.hash]);
++  });
++  lazy.prop(o, 'address', () => {
++    if (!o.hash) return;
++    const words = bech32m.toWords(o.hash);
++    words.unshift(P2MR_WITNESS_VERSION);
++    return bech32m.encode(network.bech32, words);
++  });
++  lazy.prop(o, 'redeemVersion', () => {
++    if (a.redeemVersion) return a.redeemVersion;
++    if (
++      a.redeem &&
++      a.redeem.redeemVersion !== undefined &&
++      a.redeem.redeemVersion !== null
++    )
++      return a.redeem.redeemVersion;
++    return LEAF_VERSION_TAPSCRIPT;
++  });
++  lazy.prop(o, 'redeem', () => {
++    const w = _witness();
++    if (!w || w.length < 2) return;
++    return {
++      output: w[w.length - 2],
++      witness: w.slice(0, -2),
++      redeemVersion: w[w.length - 1][0] & TAPLEAF_VERSION_MASK,
++    };
++  });
++  lazy.prop(o, 'witness', () => {
++    if (a.witness) return a.witness;
++    const hashTree = _hashTree();
++    if (hashTree && a.redeem && a.redeem.output) {
++      const leafHash = tapleafHash({
++        output: a.redeem.output,
++        version: o.redeemVersion,
++      });
++      const path = findScriptPath(hashTree, leafHash);
++      if (!path) return;
++      const controlBlock = tools.concat(
++        [Uint8Array.from([o.redeemVersion! | 1])].concat(path),
++      );
++      return (a.redeem.witness || []).concat([a.redeem.output, controlBlock]);
++    }
++  });
++
++  if (opts.validate) {
++    let hash: Uint8Array = Uint8Array.from([]);
++    const check = (h: Uint8Array) => {
++      if (hash.length > 0 && tools.compare(hash, h) !== 0)
++        throw new TypeError('Hash mismatch');
++      hash = h;
++    };
++    if (a.address) {
++      if (network && network.bech32 !== _address().prefix)
++        throw new TypeError('Invalid prefix or Network mismatch');
++      if (_address().version !== P2MR_WITNESS_VERSION)
++        throw new TypeError('Invalid address version');
++      if (_address().data.length !== 32)
++        throw new TypeError('Invalid address data');
++      check(_address().data);
++    }
++    if (a.output) {
++      if (
++        a.output.length !== 34 ||
++        a.output[0] !== OPS.OP_2 ||
++        a.output[1] !== 0x20
++      )
++        throw new TypeError('Output is invalid');
++      check(a.output.slice(2));
++    }
++    if (a.hash) check(a.hash);
++    const hashTree = _hashTree();
++    if (hashTree) check(hashTree.hash);
++
++    if (a.redeem && a.redeem.output && hashTree) {
++      const leafHash = tapleafHash({
++        output: a.redeem.output,
++        version: o.redeemVersion,
++      });
++      if (!findScriptPath(hashTree, leafHash))
++        throw new TypeError('Redeem script not in tree');
++    }
++
++    if (a.redeem && o.redeem && a.witness) {
++      if (
++        a.redeem.redeemVersion &&
++        a.redeem.redeemVersion !== o.redeem.redeemVersion
++      )
++        throw new TypeError('Redeem.redeemVersion and witness mismatch');
++      if (
++        a.redeem.output &&
++        tools.compare(a.redeem.output, o.redeem.output!) !== 0
++      )
++        throw new TypeError('Redeem.output and witness mismatch');
++      if (a.redeem.witness && !stacksEqual(a.redeem.witness, o.redeem.witness!))
++        throw new TypeError('Redeem.witness and witness mismatch');
++    }
++
++    const w = _witness();
++    if (w && w.length) {
++      if (w.length < 2)
++        throw new TypeError('P2MR has no key path: witness too short');
++      const controlBlock = w[w.length - 1];
++      if ((controlBlock[0] & 1) !== 1)
++        throw new TypeError('P2MR control block parity bit must be 1');
++      const leafHash = tapleafHash({
++        output: w[w.length - 2],
++        version: controlBlock[0] & TAPLEAF_VERSION_MASK,
++      });
++      check(p2mrRootFromControlBlock(controlBlock, leafHash));
++    }
++  }
++
++  return Object.assign(o, a);
++}
+-- 
+2.43.0
+
