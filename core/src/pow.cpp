@@ -14,13 +14,7 @@
 unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
 {
     assert(pindexLast != nullptr);
-    const int nHeight{pindexLast->nHeight + 1};
-    unsigned int nProofOfWorkLimit = UintToArith256(params.PowLimitAtHeight(nHeight)).GetCompact();
-
-    // BTCX: the first block after the fork starts a difficulty period at the BTCX proof-of-work limit.
-    if (params.IsBTCXFork() && nHeight == params.BTCXForkHeight + 1) {
-        return UintToArith256(params.powLimit).GetCompact();
-    }
+    unsigned int nProofOfWorkLimit = UintToArith256(params.powLimit).GetCompact();
 
     // Only change once per difficulty adjustment interval
     if ((pindexLast->nHeight+1) % params.DifficultyAdjustmentInterval() != 0)
@@ -66,7 +60,7 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
         nActualTimespan = params.nPowTargetTimespan*4;
 
     // Retarget
-    const arith_uint256 bnPowLimit = UintToArith256(params.PowLimitAtHeight(pindexLast->nHeight + 1));
+    const arith_uint256 bnPowLimit = UintToArith256(params.powLimit);
     arith_uint256 bnNew;
 
     // Special difficulty rule for Testnet4
@@ -95,14 +89,12 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
 bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits)
 {
     if (params.fPowAllowMinDifficultyBlocks) return true;
-    // BTCX: the difficulty resets at the fork.
-    if (params.IsBTCXFork() && height == int64_t{params.BTCXForkHeight} + 1) return true;
 
     if (height % params.DifficultyAdjustmentInterval() == 0) {
         int64_t smallest_timespan = params.nPowTargetTimespan/4;
         int64_t largest_timespan = params.nPowTargetTimespan*4;
 
-        const arith_uint256 pow_limit = UintToArith256(params.PowLimitAtHeight(height));
+        const arith_uint256 pow_limit = UintToArith256(params.powLimit);
         arith_uint256 observed_new_target;
         observed_new_target.SetCompact(new_nbits);
 

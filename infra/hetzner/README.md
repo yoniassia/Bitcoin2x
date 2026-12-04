@@ -5,7 +5,7 @@ Cloud, managed from GitHub Actions (`.github/workflows/btcx-testnet.yml`).
 
 | Server | Roles | What runs there |
 |---|---|---|
-| `btcx-seed1` | seed, import, miner | BTCX node; a testnet4 node until the shared history is copied; CPU miner |
+| `btcx-seed1` | seed, miner | BTCX node; signs and mines a block every 8 to 12 minutes |
 | `btcx-seed2` | seed, explorer | BTCX node with `-txindex`, explorer and faucet, Caddy for HTTPS |
 
 Server types, locations, names and the cost limit are in [`testnet.conf`](testnet.conf).
@@ -28,7 +28,7 @@ server into Hetzner's rescue system with the new key and adds the key to the ser
 
 | Task | Does |
 |---|---|
-| `plan` | Shows prices, existing servers and the testnet4 tip. Changes nothing. |
+| `plan` | Shows prices and existing servers. Changes nothing. |
 | `apply` | Creates missing servers, then installs the node release named by `NODE_RELEASE` in [`testnet.conf`](testnet.conf) (built by [`btcx-release.yml`](../../.github/workflows/btcx-release.yml)) on all of them. To deploy new node code, publish a release and bump `NODE_RELEASE`. |
 | `status` | Prints each server's node height, peers, import progress, miner log, explorer health. |
 | `verify` | Client test from outside: claims faucet coins over the public API for a new ML-DSA-87 P2MR address, spends them with a post-quantum signature, and checks the explorer reports it. |
@@ -37,19 +37,18 @@ server into Hetzner's rescue system with the new key and adds the key to the ser
 
 ## Launch sequence
 
-1. `btcx-seed1` syncs testnet4 (about 31 GB, a few hours).
-2. `btcx-import.timer` copies testnet4 blocks up to the fork height into the BTCX node with
-   [`contrib/import-parent-blocks.py`](../../contrib/import-parent-blocks.py), checks that the fork
-   block hashes match, then stops the testnet4 node and deletes its data.
+1. Task `signet-keys` creates a block-signing key on each server and prints the public keys, which
+   go into the btcxtest signet challenge in `core/src/kernel/chainparams.cpp` (then a release).
+2. Task `apply` installs that release. On a server that still has the old testnet4-fork chain,
+   `setup.sh` deletes it once. The miner's `signer` wallet gets the server's key.
 3. `btcx-miner` mines the first 110 BTCX blocks back to back, so the faucet has mature coins, and then one block every 8 to 12 minutes, paid to the
    faucet wallet on `btcx-seed2`. Coinbase coins mature after 100 blocks.
-4. The other nodes download the history from `btcx-seed1` over the BTCX P2P network.
+4. The other nodes download the chain from `btcx-seed1` over the BTCX P2P network.
 
 ## On a server
 
     btcx-cli getblockchaininfo          # bitcoin-cli -btcxtest as the bitcoin user
-    t4-cli getblockchaininfo            # testnet4 node, import server only
-    journalctl -u btcx-import -u btcx-miner -u btcx-explorer -f
+    journalctl -u btcx-miner -u btcx-explorer -f
     /opt/btcx/src/remote/status.sh
 
 Node data lives in `/var/lib/bitcoin`, configuration in `/etc/bitcoin/bitcoin.conf` (written by

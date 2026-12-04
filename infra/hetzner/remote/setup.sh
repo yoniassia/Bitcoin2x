@@ -2,7 +2,7 @@
 # Install or update a BTCX testnet server. Run as root from /opt/btcx/src/remote after the deploy
 # workflow has copied the repository files and binaries to /opt/btcx/src. Safe to run again.
 #
-# Usage: setup.sh <roles>     roles: comma-separated, from seed,import,miner,explorer
+# Usage: setup.sh <roles>     roles: comma-separated, from seed,miner,explorer
 # Environment: PEERS         space-separated IPv4 addresses of the other BTCX nodes
 #              MINER_ADDRESS address the miner pays to (miner role)
 #              EXPLORER_HOSTS hostnames Caddy serves the explorer on (explorer role)
@@ -63,39 +63,52 @@ fi
   for p in ${PEERS:-}; do echo "addnode=$p:19777"; echo "whitelist=download@$p"; done
   # The explorer logs in with its own password; the cookie file stays private to the bitcoin user.
   if has explorer; then echo "rpcauth=$EXPLORER_RPCAUTH"; fi
-  if has import; then
-    echo
-    echo "[testnet4]"
-    echo "server=1"
-    echo "listen=0"
-    echo "rpcbind=127.0.0.1"
-    echo "rpcallowip=127.0.0.1"
-    echo "rpccookieperms=group"
-    echo "dbcache=1500"
-    echo "disablewallet=1"
-  fi
 } > /etc/bitcoin/bitcoin.conf.new
 if ! cmp -s /etc/bitcoin/bitcoin.conf.new /etc/bitcoin/bitcoin.conf; then changed=1; fi
 mv /etc/bitcoin/bitcoin.conf.new /etc/bitcoin/bitcoin.conf
 chmod 644 /etc/bitcoin/bitcoin.conf
 
 install -m 644 "$SRC/remote/systemd/bitcoind@.service" /etc/systemd/system/
-install -m 644 "$SRC/remote/systemd/btcx-import.service" "$SRC/remote/systemd/btcx-import.timer" \
-  "$SRC/remote/systemd/btcx-miner.service" "$SRC/remote/systemd/btcx-explorer.service" /etc/systemd/system/
+install -m 644 "$SRC/remote/systemd/btcx-miner.service" "$SRC/remote/systemd/btcx-explorer.service" /etc/systemd/system/
+
+# Relaunch (2026-12-04): btcxtest used to be a fork of testnet4 and is now a signet with its own
+# genesis block. Remove the old chain (and the testnet4 import) once; the new chain is marked.
+if [[ ! -e $DATA/btcxtest/.signet ]]; then
+  systemctl disable --now btcx-miner btcx-explorer btcx-import.timer btcx-import.service bitcoind@testnet4 2>/dev/null || true
+  systemctl stop bitcoind@btcxtest 2>/dev/null || true
+  rm -f /etc/systemd/system/btcx-import.service /etc/systemd/system/btcx-import.timer "$DATA/.import-done"
+  rm -rf "$DATA/btcxtest" "$DATA/testnet4"
+  install -d -o bitcoin -g bitcoin -m 750 "$DATA/btcxtest"
+  touch "$DATA/btcxtest/.signet"
+  changed=1
+  echo "removed the old testnet4-fork chain data"
+fi
 systemctl daemon-reload
 
 systemctl enable bitcoind@btcxtest
 if (( changed )); then systemctl restart bitcoind@btcxtest; else systemctl start bitcoind@btcxtest; fi
-
-if has import && [[ ! -e $DATA/.import-done ]]; then
-  systemctl enable bitcoind@testnet4
-  if (( changed )); then systemctl restart bitcoind@testnet4; else systemctl start bitcoind@testnet4; fi
-  systemctl enable --now btcx-import.timer
-  systemctl reset-failed btcx-import.service 2>/dev/null || true
-  systemctl start --no-block btcx-import.service
-fi
+for _ in $(seq 60); do btcx-cli getblockchaininfo >/dev/null 2>&1 && break; sleep 2; done
 
 if has miner; then
+  # Block-signing wallet: this server's key (created once by signet-key.py) plus the other seed's
+  # public key, as the 1-of-2 multisig in the chain's signet challenge. The key goes in on stdin.
+  mypub=$(python3 -I "$SRC/remote/signet-key.py")
+  challenge=$(btcx-cli getblockchaininfo | jq -r .signet_challenge)
+  pk1=${challenge:4:66}; pk2=${challenge:72:66}
+  wif=$(cat /etc/btcx/signet-key.wif)
+  if [[ $mypub == "$pk1" ]]; then desc="multi(1,$wif,$pk2)"
+  elif [[ $mypub == "$pk2" ]]; then desc="multi(1,$pk1,$wif)"
+  else echo "this server's signing key $mypub is not in the signet challenge $challenge"; exit 1; fi
+  if ! btcx-cli listwallets | jq -e 'index("signer")' >/dev/null; then
+    btcx-cli loadwallet signer >/dev/null 2>&1 || btcx-cli -named createwallet wallet_name=signer blank=true load_on_startup=true >/dev/null
+  fi
+  if [[ $(btcx-cli -rpcwallet=signer listdescriptors | jq '.descriptors | length') == 0 ]]; then
+    checksum=$(printf '%s\n' "$desc" | btcx-cli -stdin getdescriptorinfo | jq -r .checksum)
+    printf '%s\n' "[{\"desc\":\"$desc#$checksum\",\"timestamp\":\"now\"}]" | btcx-cli -stdin -rpcwallet=signer importdescriptors | jq -e 'all(.[]; .success)' >/dev/null
+    echo "block-signing wallet ready"
+  fi
+  unset wif desc
+
   if [[ -n ${MINER_ADDRESS:-} ]]; then
     echo "MINER_ADDRESS=$MINER_ADDRESS" > /etc/btcx/miner.env
     systemctl enable btcx-miner

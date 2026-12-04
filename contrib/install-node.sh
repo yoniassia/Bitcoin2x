@@ -154,7 +154,7 @@ for _ in $(seq 60); do btcx-cli getblockchaininfo >/dev/null 2>&1 && break; slee
 btcx-cli getblockchaininfo | jq '{chain, blocks, headers, initialblockdownload}' || true
 cat <<EOF
 
-BTCX node installed. It downloads the chain from the seed nodes now (about 35 GB, an hour or more).
+BTCX node installed. It downloads the chain from the seed nodes now (under 1 GB, a few minutes).
   btcx-cli getblockchaininfo      progress
   btcx-cli getconnectioncount     peers
   journalctl -u bitcoind@btcxtest -f
