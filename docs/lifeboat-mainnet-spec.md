@@ -23,7 +23,7 @@ signatures in time, it is never launched.
 | Fork-block marker | Block `H+1` must break a Bitcoin rule so the chains cannot re-merge. Proposal: a coinbase output with a fixed marker script that Bitcoin treats as invalid (exact construction TBD; must be invalid under Bitcoin consensus, not just policy). |
 | Replay protection | A fork ID is committed in every signature hash (new sighash domain tag for P2MR leaves). |
 | Outputs | New outputs must be P2MR (SegWit v2, BIP 360). Other output types are invalid. |
-| Signatures | ML-DSA-44 default leaf; SLH-DSA-SHA2-128s fallback leaf. ECDSA and Schnorr are invalid for spending. (The BTCX testnet defaults to ML-DSA-87; the mainnet default will be set from testnet measurements.) |
+| Signatures | ML-DSA-87 default leaf (the project-wide default, as on the testnet); ML-DSA-44 allowed; SLH-DSA-SHA2-128s fallback leaf. Keys carry a one-byte algorithm ID, as on the testnet. ECDSA and Schnorr are invalid for spending. |
 | Legacy coins | Every output created at or before `H` is frozen. Unlock paths in §3. |
 | Difficulty | One-time reset at `H+1`, then per-block ASERT (parameters TBD from fork drills). |
 | Block weight | Re-sized for post-quantum signatures (about 2.4 KB ML-DSA-44 to 7.9 KB SLH-DSA-128s per signature, vs 64 B Schnorr). Value TBD from testnet data. |

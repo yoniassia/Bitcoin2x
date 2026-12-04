@@ -141,6 +141,14 @@ const AlgoParams& GetParams(Algo algo)
     return *params;
 }
 
+std::optional<Algo> AlgoFromId(uint8_t id)
+{
+    for (const AlgoParams& params : ALL_PARAMS) {
+        if (static_cast<uint8_t>(params.algo) == id) return params.algo;
+    }
+    return std::nullopt;
+}
+
 std::optional<Algo> AlgoFromPubKeySize(size_t size)
 {
     for (const AlgoParams& params : ALL_PARAMS) {

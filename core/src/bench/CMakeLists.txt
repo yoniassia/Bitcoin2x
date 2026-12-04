@@ -40,6 +40,7 @@ add_executable(bench_bitcoin
   parse_hex.cpp
   peer_eviction.cpp
   poly1305.cpp
+  pqc_verify.cpp
   pool.cpp
   prevector.cpp
   random.cpp

@@ -459,59 +459,6 @@ public:
 };
 
 /**
- * BTCX testnet: Bitcoin testnet4 history up to and including BTCX_TESTNET_FORK_HEIGHT, then a
- * separate chain with BIP 360 Pay-to-Merkle-Root and post-quantum signatures (P2MR leaf
- * version 0xc2) active from the first block after the fork.
- *
- * BTCX nodes use their own network magic from genesis, so they never peer with testnet4 nodes.
- * Seed nodes import the pre-fork blocks from a testnet4 node with contrib/import-parent-blocks.py.
- * See docs/btcxtest.md.
- */
-class CBTCXTestParams : public CTestNet4Params {
-public:
-    //! Last block shared with testnet4. The block after it must start a difficulty period
-    //! (multiple of 2016). Fixed at launch on 2026-12-03 to the last such height below the testnet4
-    //! tip (164,641); see docs/btcxtest.md.
-    static constexpr int BTCX_TESTNET_FORK_HEIGHT{2016 * 81 - 1}; // 163295
-
-    explicit CBTCXTestParams(const TestNetOptions& opts) : CTestNet4Params(opts)
-    {
-        m_chain_type = ChainType::BTCXTEST;
-
-        consensus.BTCXForkHeight = BTCX_TESTNET_FORK_HEIGHT;
-        static_assert((BTCX_TESTNET_FORK_HEIGHT + 1) % (14 * 24 * 6) == 0, "the first BTCX block must start a difficulty period");
-        consensus.P2MRHeight = BTCX_TESTNET_FORK_HEIGHT + 1;
-        // Pre-fork blocks keep testnet4's proof-of-work limit (difficulty 1). After the fork the limit
-        // is 256 times lower so that a handful of CPU miners can run the chain; the first BTCX block
-        // starts at that limit and normal retargeting (with BIP94) takes over from there.
-        consensus.powLimitParent = consensus.powLimit;
-        consensus.powLimit = uint256{"000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
-        assert(consensus.BTCXForkHeight + 1 >= 0 && (consensus.BTCXForkHeight + 1) % consensus.DifficultyAdjustmentInterval() == 0);
-
-        ApplyDeploymentOptions(opts.dep_opts);
-
-        // testnet4 values stay valid: they describe blocks below the fork height.
-        // nMinimumChainWork, defaultAssumeValid, m_assumeutxo_data and chainTxData are inherited.
-
-        // Network magic: four bytes that are rarely used upper ASCII and not valid UTF-8.
-        pchMessageStart[0] = 0xf3;
-        pchMessageStart[1] = 0xb7;
-        pchMessageStart[2] = 0x58;
-        pchMessageStart[3] = 0xd2;
-        nDefaultPort = 19777;
-
-        vFixedSeeds.clear();
-        vSeeds.clear();
-        vSeeds.emplace_back("seed.testnet.bitcoin2x.org.");
-        vSeeds.emplace_back("seed2.testnet.bitcoin2x.org.");
-
-        // Base58 prefixes stay the testnet ones; bech32 addresses use their own prefix,
-        // so P2MR addresses look like tbtcx1z...
-        bech32_hrp = "tbtcx";
-    }
-};
-
-/**
  * Signet: test network with an additional consensus parameter (see BIP325).
  */
 class SigNetParams : public CChainParams {
@@ -633,6 +580,57 @@ public:
             .commitment_period = 629,
             .redownload_buffer_size = 15885, // 15885/629 = ~25.3 commitments
         };
+    }
+};
+
+/**
+ * BTCX testnet (btcxtest): a signet (BIP 325) of its own, with BIP 360 Pay-to-Merkle-Root and
+ * post-quantum signatures (P2MR leaf version 0xc2) active from block 1. Blocks must carry a
+ * signature from one of the two seed servers' block-signing keys (a 1-of-2 multisig challenge),
+ * so the chain is not exposed to hash-power attacks and stays small. Relaunched on 2026-12-04;
+ * the earlier btcxtest was a fork of Bitcoin testnet4. See docs/btcxtest.md.
+ */
+class CBTCXTestParams : public SigNetParams {
+    static SigNetOptions Options(const TestNetOptions& opts)
+    {
+        SigNetOptions o;
+        o.dep_opts = opts.dep_opts;
+        // OP_1 <btcx-seed1 key> <btcx-seed2 key> OP_2 OP_CHECKMULTISIG. Each key lives only on its
+        // server (infra/hetzner/remote/signet-key.py).
+        o.challenge = "512102acef62092c53321461f6dc4a4153901446d2cfa25d9271131f10f4843740a284210375652f3213e537faf30f61c6b3b2026f6cafb9b5267f1e881b3c425078e7143152ae"_hex_v_u8;
+        o.seeds = std::vector<std::string>{"seed.testnet.bitcoin2x.org.", "seed2.testnet.bitcoin2x.org."};
+        return o;
+    }
+
+public:
+    explicit CBTCXTestParams(const TestNetOptions& opts) : SigNetParams(Options(opts))
+    {
+        m_chain_type = ChainType::BTCXTEST;
+        consensus.P2MRHeight = 1;
+
+        // Own network magic (not derived from the challenge) and port.
+        pchMessageStart[0] = 0xf3;
+        pchMessageStart[1] = 0xb7;
+        pchMessageStart[2] = 0x58;
+        pchMessageStart[3] = 0xd2;
+        nDefaultPort = 19777;
+
+        // Own genesis block, so the chain can never be confused with Bitcoin's signet.
+        const char* genesis_msg = "bitcoin2x.org 04/Dec/2026 btcxtest signet: BIP 360 P2MR with post-quantum signatures";
+        const CScript genesis_script = CScript() << "000000000000000000000000000000000000000000000000000000000000000000"_hex << OP_CHECKSIG;
+        genesis = CreateGenesisBlock(genesis_msg, genesis_script, 1796342400, 9331662, 0x1e0377ae, 1, 50 * COIN);
+        consensus.hashGenesisBlock = genesis.GetHash();
+        assert(consensus.hashGenesisBlock == uint256{"000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5"});
+        assert(genesis.hashMerkleRoot == uint256{"81b8d67e3cedbf4f7824ac4c936ae1a1a4274e29458d95249b7279952ae47228"});
+
+        m_assumeutxo_data.clear();
+        vFixedSeeds.clear();
+        m_assumed_blockchain_size = 1;
+        m_assumed_chain_state_size = 1;
+
+        // Base58 prefixes stay the testnet ones; bech32 addresses use their own prefix,
+        // so P2MR addresses look like tbtcx1z...
+        bech32_hrp = "tbtcx";
     }
 };
 

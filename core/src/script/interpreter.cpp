@@ -431,16 +431,34 @@ static int64_t PQValidationWeight(pqc::Algo algo)
 
 /** BTCX: helper for OP_CHECKSIGPQ / OP_CHECKSIGPQVERIFY (P2MR leaf version 0xc2 only).
  *
+ * The public key element is a one-byte algorithm ID followed by the raw key (pqc::AlgoFromId).
  * Same structure as EvalChecksigTapscript: an empty signature makes the check fail without
- * failing the script; a non-empty invalid signature fails the script. Unlike tapscript, an
- * unknown public key size is an error (new algorithms get a new leaf version).
+ * failing the script; a non-empty invalid signature fails the script. An empty key element, or a
+ * known algorithm ID with the wrong key size, fails the script. An unknown algorithm ID succeeds
+ * (with a non-empty signature) like an unknown BIP 342 public key type, so new algorithms can be
+ * added by a soft fork; policy rejects it (SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE).
  */
-static bool EvalChecksigPQ(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
+static bool EvalChecksigPQ(const valtype& sig, const valtype& pubkey, ScriptExecutionData& execdata, script_verify_flags flags, const BaseSignatureChecker& checker, SigVersion sigversion, ScriptError* serror, bool& success)
 {
     assert(sigversion == SigVersion::P2MR_PQ);
-    const std::optional<pqc::Algo> algo{pqc::AlgoFromPubKeySize(pubkey.size())};
-    if (!algo) return set_error(serror, SCRIPT_ERR_PQ_PUBKEYTYPE);
+    if (pubkey.empty()) return set_error(serror, SCRIPT_ERR_PQ_PUBKEYTYPE);
+    const std::optional<pqc::Algo> algo{pqc::AlgoFromId(pubkey[0])};
     success = !sig.empty();
+    if (!algo) {
+        // Unknown algorithm ID: reserved for future soft forks.
+        if ((flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_PUBKEYTYPE) != 0) {
+            return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
+        }
+        if (success) {
+            assert(execdata.m_validation_weight_left_init);
+            execdata.m_validation_weight_left -= VALIDATION_WEIGHT_PER_SIGOP_PASSED;
+            if (execdata.m_validation_weight_left < 0) {
+                return set_error(serror, SCRIPT_ERR_TAPSCRIPT_VALIDATION_WEIGHT);
+            }
+        }
+        return true;
+    }
+    if (pubkey.size() != 1 + pqc::GetParams(*algo).pubkey_size) return set_error(serror, SCRIPT_ERR_PQ_PUBKEYTYPE);
     if (success) {
         assert(execdata.m_validation_weight_left_init);
         execdata.m_validation_weight_left -= PQValidationWeight(*algo);
@@ -1148,7 +1166,7 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                     const valtype& vchPubKey = stacktop(-1);
 
                     bool fSuccess = true;
-                    if (!EvalChecksigPQ(vchSig, vchPubKey, execdata, checker, sigversion, serror, fSuccess)) return false;
+                    if (!EvalChecksigPQ(vchSig, vchPubKey, execdata, flags, checker, sigversion, serror, fSuccess)) return false;
                     popstack(stack);
                     popstack(stack);
                     stack.push_back(fSuccess ? vchTrue : vchFalse);
@@ -1828,9 +1846,11 @@ template <class T>
 bool GenericTransactionSignatureChecker<T>::CheckPQSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror) const
 {
     assert(sigversion == SigVersion::P2MR_PQ);
-    const std::optional<pqc::Algo> algo{pqc::AlgoFromPubKeySize(pubkey.size())};
-    // The caller (EvalChecksigPQ) only calls this for known public key sizes.
-    assert(algo);
+    // pubkey is the script element: a one-byte algorithm ID, then the raw key. The caller
+    // (EvalChecksigPQ) only calls this for a known ID with the right key size.
+    assert(!pubkey.empty());
+    const std::optional<pqc::Algo> algo{pqc::AlgoFromId(pubkey[0])};
+    assert(algo && pubkey.size() == 1 + pqc::GetParams(*algo).pubkey_size);
     const size_t sig_size{pqc::GetParams(*algo).sig_size};
     // A signature is the raw post-quantum signature, optionally followed by a hash type byte,
     // exactly like BIP 340 signatures in BIP 342.
@@ -1845,7 +1865,7 @@ bool GenericTransactionSignatureChecker<T>::CheckPQSignature(std::span<const uns
     if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, hashtype, sigversion, *this->txdata, m_mdb)) {
         return set_error(serror, SCRIPT_ERR_PQ_SIG_HASHTYPE);
     }
-    if (!pqc::Verify(*algo, pubkey, sighash, sig)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+    if (!pqc::Verify(*algo, pubkey.subspan(1), sighash, sig)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
     return true;
 }
 

@@ -269,7 +269,10 @@ BOOST_AUTO_TEST_CASE(pq_leaf_signatures)
     seed[0] = 0x42;
     std::vector<unsigned char> pubkey, seckey;
     BOOST_REQUIRE(pqc::KeyGenFromSeed(pqc::Algo::ML_DSA_44, seed, pubkey, seckey));
-    const CScript leaf{CScript{} << pubkey << OP_CHECKSIGPQ};
+    // The key element is a one-byte algorithm ID followed by the raw key.
+    std::vector<unsigned char> key_element{static_cast<unsigned char>(pqc::Algo::ML_DSA_44)};
+    key_element.insert(key_element.end(), pubkey.begin(), pubkey.end());
+    const CScript leaf{CScript{} << key_element << OP_CHECKSIGPQ};
     const CScript other{CScript{} << OP_RETURN};
     ScriptError err;
 
@@ -323,12 +326,41 @@ BOOST_AUTO_TEST_CASE(pq_leaf_signatures)
         BOOST_CHECK_EQUAL(err, SCRIPT_ERR_EVAL_FALSE);
     }
     {
-        // A public key of an unknown size fails the script.
-        const CScript bad_leaf{CScript{} << std::vector<unsigned char>(33, 0x02) << OP_CHECKSIGPQ};
-        P2MRSpend s{bad_leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
+        // The first byte of the key element is the algorithm ID. A known ID with the wrong key size
+        // (for example a bare key with no ID in front) fails the script.
+        for (const auto& [id, size] : std::vector<std::pair<uint8_t, size_t>>{{1, 2592}, {1, 1311}, {2, 1312}, {3, 1312}, {3, 31}, {1, 0}, {2, 2593}}) {
+            std::vector<unsigned char> element{id};
+            element.resize(1 + size, 0x02);
+            const CScript bad_leaf{CScript{} << element << OP_CHECKSIGPQ};
+            P2MRSpend s{bad_leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
+            s.Stack().insert(s.Stack().begin(), std::vector<unsigned char>(64, 0x01));
+            BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
+            BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_PUBKEYTYPE);
+        }
+        // So does an empty key element.
+        const CScript empty_leaf{CScript{} << std::vector<unsigned char>{} << OP_CHECKSIGPQ};
+        P2MRSpend s{empty_leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
         s.Stack().insert(s.Stack().begin(), std::vector<unsigned char>(64, 0x01));
         BOOST_CHECK(!s.Verify(CONSENSUS_FLAGS, err));
         BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_PUBKEYTYPE);
+    }
+    {
+        // An unknown algorithm ID is reserved for soft forks: it succeeds with a non-empty signature
+        // under consensus rules (whatever the key size), fails with an empty one, and is non-standard.
+        for (const uint8_t id : {uint8_t{0}, uint8_t{4}, uint8_t{0xff}}) {
+            std::vector<unsigned char> element{id};
+            element.resize(33, 0x02);
+            const CScript future_leaf{CScript{} << element << OP_CHECKSIGPQ};
+            P2MRSpend s{future_leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
+            s.Stack().insert(s.Stack().begin(), std::vector<unsigned char>(64, 0x01));
+            BOOST_CHECK_MESSAGE(s.Verify(CONSENSUS_FLAGS, err), ScriptErrorString(err));
+            BOOST_CHECK(!s.Verify(STANDARD_SCRIPT_VERIFY_FLAGS, err));
+            BOOST_CHECK_EQUAL(err, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE);
+            P2MRSpend empty_sig{future_leaf, P2MR_LEAF_PQ_TAPSCRIPT, other};
+            empty_sig.Stack().insert(empty_sig.Stack().begin(), std::vector<unsigned char>{});
+            BOOST_CHECK(!empty_sig.Verify(CONSENSUS_FLAGS, err));
+            BOOST_CHECK_EQUAL(err, SCRIPT_ERR_EVAL_FALSE);
+        }
     }
     {
         // In a 0xc0 leaf, 0xbb is still OP_SUCCESS187: valid by consensus, non-standard.

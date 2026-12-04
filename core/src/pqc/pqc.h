@@ -12,8 +12,9 @@
 //!  - ML-DSA-87         (FIPS 204)  pk 2592 B, sk 4896 B, sig 4627 B  (NSA CNSA 2.0)
 //!  - SLH-DSA-SHA2-128s (FIPS 205)  pk   32 B, sk   64 B, sig 7856 B  (hash-based)
 //!
-//! In consensus the algorithm is selected by the public key length, so the
-//! three public key sizes must stay distinct.
+//! In consensus a public key is carried as a one-byte algorithm ID followed by
+//! the raw key (see AlgoFromId), so a new scheme with a colliding key size can be
+//! added later. The enum values below are those IDs.
 //!
 //! This header has no dependency on the rest of Bitcoin Core so it can be
 //! compiled and tested on its own.
@@ -45,6 +46,10 @@ struct AlgoParams {
 static constexpr size_t SEED_SIZE = 32;
 
 const AlgoParams& GetParams(Algo algo);
+//! The algorithm for a one-byte algorithm ID (the Algo value), or nullopt for an unknown ID.
+std::optional<Algo> AlgoFromId(uint8_t id);
+//! The algorithm whose raw public key has this size. Only a hint for user input: consensus uses
+//! AlgoFromId.
 std::optional<Algo> AlgoFromPubKeySize(size_t size);
 std::optional<Algo> AlgoFromName(std::string_view name);
 

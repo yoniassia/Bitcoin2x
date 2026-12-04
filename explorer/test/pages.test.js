@@ -103,7 +103,7 @@ describe('explorer pages', () => {
     assert.ok(t.includes(`${SPEND_WITNESS_SIZE.toLocaleString('en-US')} B in 3 items`));
     assert.ok(t.includes('ML-DSA-87 · 2,592 B · OP_CHECKSIGPQ'));
     assert.ok(t.includes('4,627 B (ML-DSA-87 signature size)'));
-    assert.match(t, /OP_PUSHDATA2 &lt;2592 bytes [0-9a-f]{16}…[0-9a-f]{16}&gt; OP_CHECKSIGPQ/);
+    assert.match(t, /OP_PUSHDATA2 &lt;2593 bytes [0-9a-f]{16}…[0-9a-f]{16}&gt; OP_CHECKSIGPQ/);
     assert.ok(t.includes('quantum-resistant output (BIP 360)'));
     assert.ok(t.includes(`href="/address/${P2MR_B.address}"`));
     assert.ok(t.includes('0.00020000 BTCX'), 'fee');

@@ -11,11 +11,7 @@ if info=$(btcx-cli getblockchaininfo 2>/dev/null); then
 else
   echo "btcxtest: node not responding"; systemctl status bitcoind@btcxtest --no-pager -n 5 | tail -6
 fi
-if systemctl is-enabled bitcoind@testnet4 >/dev/null 2>&1; then
-  t4-cli getblockchaininfo 2>/dev/null | jq -r '"testnet4: height \(.blocks), headers \(.headers), progress \(.verificationprogress*100|floor)%"' || echo "testnet4: not responding"
-  journalctl -u btcx-import --no-pager -n 3 -o cat 2>/dev/null | sed 's/^/  import: /'
-fi
-[[ -e /var/lib/bitcoin/.import-done ]] && echo "import: done"
+[[ -s /etc/btcx/signet-key.wif ]] && echo "block-signing key: $(python3 -I /opt/btcx/src/remote/signet-key.py 2>/dev/null)"
 if systemctl is-enabled btcx-miner >/dev/null 2>&1; then
   journalctl -u btcx-miner --no-pager -n 3 -o cat | sed 's/^/  miner: /'
 fi

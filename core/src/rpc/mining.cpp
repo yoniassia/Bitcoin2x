@@ -516,7 +516,7 @@ static RPCMethod getmininginfo()
     next.pushKV("target", GetTarget(next_index, chainman.GetConsensus().powLimit).GetHex());
     obj.pushKV("next", next);
 
-    if (chainman.GetParams().GetChainType() == ChainType::SIGNET) {
+    if (chainman.GetConsensus().signet_blocks) { // BTCX: btcxtest is a signet too
         const std::vector<uint8_t>& signet_challenge =
             chainman.GetConsensus().signet_challenge;
         obj.pushKV("signet_challenge", HexStr(signet_challenge));

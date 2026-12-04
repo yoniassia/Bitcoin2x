@@ -31,8 +31,8 @@ Every changed file is described in patches/README.md.
  src/pqc/mldsa/sign.h                                              |  64 ++
  src/pqc/mldsa/symmetric-shake.c                                   |  28 +
  src/pqc/mldsa/symmetric.h                                         |  34 +
- src/pqc/pqc.cpp                                                   | 296 +++++++
- src/pqc/pqc.h                                                     |  67 ++
+ src/pqc/pqc.cpp                                                   | 304 +++++++
+ src/pqc/pqc.h                                                     |  72 ++
  src/pqc/pqc_internal.h                                            |  46 +
  src/pqc/slhdsa/LICENSE                                            |   2 +
  src/pqc/slhdsa/LICENSES/0BSD.txt                                  |  12 +
@@ -68,7 +68,7 @@ Every changed file is described in patches/README.md.
  src/pqc/slhdsa/wotsx1.c                                           |  73 ++
  src/pqc/slhdsa/wotsx1.h                                           |  36 +
  src/pqc/test/acvp_vectors.h                                       | 506 +++++++++++
- 63 files changed, 7691 insertions(+)
+ 63 files changed, 7704 insertions(+)
 
 diff --git a/src/pqc/CMakeLists.txt b/src/pqc/CMakeLists.txt
 new file mode 100644
@@ -4211,10 +4211,10 @@ index 0000000000000000000000000000000000000000..cba12d1c2b36abfae43356d016e56e58
 +#endif
 diff --git a/src/pqc/pqc.cpp b/src/pqc/pqc.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..162c52b4a282c603d1a026d21da93232b3b6038f
+index 0000000000000000000000000000000000000000..a1cb5a1d34917db511b328fb8343caa964bbe30e
 --- /dev/null
 +++ b/src/pqc/pqc.cpp
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,304 @@
 +// Copyright (c) 2026 The Bitcoin2x developers
 +// Distributed under the MIT software license, see the accompanying
 +// file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -4356,6 +4356,14 @@ index 0000000000000000000000000000000000000000..162c52b4a282c603d1a026d21da93232
 +    // AlgoFromPubKeySize / AlgoFromName first.
 +    if (params == nullptr) std::abort();
 +    return *params;
++}
++
++std::optional<Algo> AlgoFromId(uint8_t id)
++{
++    for (const AlgoParams& params : ALL_PARAMS) {
++        if (static_cast<uint8_t>(params.algo) == id) return params.algo;
++    }
++    return std::nullopt;
 +}
 +
 +std::optional<Algo> AlgoFromPubKeySize(size_t size)
@@ -4513,10 +4521,10 @@ index 0000000000000000000000000000000000000000..162c52b4a282c603d1a026d21da93232
 +} // namespace pqc
 diff --git a/src/pqc/pqc.h b/src/pqc/pqc.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..7846c8c7c6721dafb9f5f36d2fa78003899cfce9
+index 0000000000000000000000000000000000000000..018f4870e136a01803c32f5ff12dcd296754bbbf
 --- /dev/null
 +++ b/src/pqc/pqc.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,72 @@
 +// Copyright (c) 2026 The Bitcoin2x developers
 +// Distributed under the MIT software license, see the accompanying
 +// file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -4531,8 +4539,9 @@ index 0000000000000000000000000000000000000000..7846c8c7c6721dafb9f5f36d2fa78003
 +//!  - ML-DSA-87         (FIPS 204)  pk 2592 B, sk 4896 B, sig 4627 B  (NSA CNSA 2.0)
 +//!  - SLH-DSA-SHA2-128s (FIPS 205)  pk   32 B, sk   64 B, sig 7856 B  (hash-based)
 +//!
-+//! In consensus the algorithm is selected by the public key length, so the
-+//! three public key sizes must stay distinct.
++//! In consensus a public key is carried as a one-byte algorithm ID followed by
++//! the raw key (see AlgoFromId), so a new scheme with a colliding key size can be
++//! added later. The enum values below are those IDs.
 +//!
 +//! This header has no dependency on the rest of Bitcoin Core so it can be
 +//! compiled and tested on its own.
@@ -4564,6 +4573,10 @@ index 0000000000000000000000000000000000000000..7846c8c7c6721dafb9f5f36d2fa78003
 +static constexpr size_t SEED_SIZE = 32;
 +
 +const AlgoParams& GetParams(Algo algo);
++//! The algorithm for a one-byte algorithm ID (the Algo value), or nullopt for an unknown ID.
++std::optional<Algo> AlgoFromId(uint8_t id);
++//! The algorithm whose raw public key has this size. Only a hint for user input: consensus uses
++//! AlgoFromId.
 +std::optional<Algo> AlgoFromPubKeySize(size_t size);
 +std::optional<Algo> AlgoFromName(std::string_view name);
 +

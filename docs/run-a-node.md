@@ -12,7 +12,7 @@ nodes. Running it again updates the node and keeps the chain data and any settin
 |---|---|---|
 | CPU | 1 vCPU | 2 or more |
 | Memory | 1 GB (the script adds swap below 3 GB) | 4 GB |
-| Disk | 15 GB with `BTCX_PRUNE=2000` | 60 GB for the full chain (about 35 GB today) |
+| Disk | 15 GB with `BTCX_PRUNE=2000` | 20 GB for the full chain (under 1 GB today) |
 | Network | TCP 19777 open inbound | |
 
 A full (unpruned) node also serves the history to new nodes, which is what the network needs most.
@@ -25,7 +25,7 @@ Options go in front of `bash`, for example `sudo BTCX_PRUNE=2000 bash`:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BTCX_RELEASE` | latest release | release tag to install, for example `btcx-v0.1.0` |
+| `BTCX_RELEASE` | latest release | release tag to install, for example `btcx-v0.2.0` |
 | `BTCX_BUILD` | `0` | `1` builds from source instead (20 to 60 minutes; needs about 1.5 GB of memory per job) |
 | `BTCX_REF` | `master` | branch or tag to build with `BTCX_BUILD=1` |
 | `BTCX_PRUNE` | unset (full chain) | keep only this many MB of blocks (550 or more) |
@@ -96,7 +96,7 @@ On any of them a 1 GB plan also works with `BTCX_PRUNE=2000`; the script adds sw
 ## Vercel, Cloudflare and other serverless platforms
 
 A node can't run on Vercel or Cloudflare (Workers, Pages, or Containers). A node is a long-running
-process that keeps a 35 GB database on disk and accepts inbound TCP connections on port 19777.
+process that keeps a database on disk and accepts inbound TCP connections on port 19777.
 Serverless functions stop after seconds or minutes, have no lasting disk, and only answer HTTP.
 Cloudflare Containers also lose their disk when they stop and don't take raw inbound TCP. These
 platforms suit the website and an explorer front end, which is how `bitcoin2x.org` is served,

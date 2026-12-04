@@ -4,7 +4,7 @@
 quantum attacks arrive first, it carries every honest balance forward on a quantum-safe chain. It runs
 two tracks ([the plan](https://bitcoin2x.org/plan/), [docs/plan-and-migration.md](docs/plan-and-migration.md)):
 
-1. **Track 1: upgrade Bitcoin (running).** The BTCX testnet, forked from Bitcoin testnet4, turns on
+1. **Track 1: upgrade Bitcoin (running).** The BTCX testnet, a signet of its own, turns on
    [BIP 360 Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)
    together with NIST post-quantum signatures (ML-DSA and SLH-DSA). Miners, wallets, exchanges and
    custodians can integrate and test quantum-safe outputs today, before the Bitcoin community has agreed
@@ -78,9 +78,9 @@ real integration data.
 |---|---|
 | BIP 360 P2MR consensus (v0.12.1) | Implemented in `core/`, tested against the BIP 360 test vectors |
 | Post-quantum leaf (0xc2, `OP_CHECKSIGPQ`) | Implemented; ML-DSA-44, ML-DSA-87, SLH-DSA-SHA2-128s pass the NIST ACVP vectors |
-| btcxtest chain parameters | Implemented; fork height 163,295 (fixed at launch) |
-| RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction` | Implemented |
-| Wallet holding post-quantum keys | Not yet; keys are passed to `signp2mrtransaction` |
+| btcxtest chain parameters | Implemented; a signet with its own genesis block, relaunched 2026-12-04 (it was a fork of testnet4) |
+| RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction`, PSBT `p2mrupdatepsbt` / `p2mrsignpsbt` / `p2mrfinalizepsbt` | Implemented |
+| Wallet holding post-quantum keys | Not yet; keys are passed to `signp2mrtransaction` or `p2mrsignpsbt` |
 | Block explorer and faucet | Implemented, tested against a mock node |
 | Website | Live at https://bitcoin2x.org |
 | Public btcxtest seed nodes | Running: `seed.testnet.bitcoin2x.org` and `seed2.testnet.bitcoin2x.org`, with the explorer and faucet at https://explorer.bitcoin2x.org ([status](https://bitcoin2x.org/status/)) |
@@ -98,19 +98,17 @@ real integration data.
 | [`explorer/`](explorer/) | Block explorer and testnet faucet (Node.js, zero dependencies) | [`explorer/README.md`](explorer/README.md) |
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build) | [`website/README.md`](website/README.md) |
 | [`docs/`](docs/) | Fork plan, node guide and specifications: [post-quantum leaf](docs/btcx-pq-leaf.md), [btcxtest network](docs/btcxtest.md) | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
-| [`contrib/`](contrib/) | `install-node.sh` (one-command node install), `import-parent-blocks.py` (copies testnet4 blocks into a btcxtest node) and `make-core-patch.sh` (writes `patches/`) | [`docs/run-a-node.md`](docs/run-a-node.md) |
+| [`contrib/`](contrib/) | `install-node.sh` (one-command node install) and `make-core-patch.sh` (writes `patches/`) | [`docs/run-a-node.md`](docs/run-a-node.md) |
 | [`infra/hetzner/`](infra/hetzner/) | Scripts that create and run the live testnet servers on Hetzner Cloud | [`infra/hetzner/README.md`](infra/hetzner/README.md) |
 | [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `btcx-testnet.yml` (deploys the testnet servers), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
 
 ## How BTCX works
 
 ```
-                    Bitcoin testnet4                                   BTCX (btcxtest)
-  genesis ── ... ── block 163,295 ──┬── 163,296 ── ... (testnet4 continues, unchanged)
-                                    │
-                                    └── 163,296 ── 163,297 ── ...   P2MR + post-quantum leaf active
-                                        (difficulty reset,            magic f3b758d2, port 19777
-                                         new network magic)           addresses tbtcx1z...
+  BTCX (btcxtest), a signet:
+  genesis ── block 1 ── block 2 ── ...     P2MR + post-quantum leaf active from block 1
+  (own, 2026-12-04)   each block signed by   magic f3b758d2, port 19777
+                      a seed server's key    addresses tbtcx1z...
 ```
 
 The BTCX node is Bitcoin Core with one new consensus deployment, `p2mr`. While it is inactive, the node
@@ -187,10 +185,12 @@ Full specification: [`docs/btcx-pq-leaf.md`](docs/btcx-pq-leaf.md).
 
 \* Median, one core, reference C code without AVX2.
 
-- **Which algorithm.** `OP_CHECKSIGPQ` picks the algorithm from the public key size. ML-DSA-87 is the
-  default because it is the CNSA 2.0 choice. SLH-DSA relies only on hash functions, so it is a hedge
+- **Which algorithm.** The key in a 0xc2 leaf is a one-byte algorithm ID followed by the raw key
+  (1 ML-DSA-44, 2 ML-DSA-87, 3 SLH-DSA-SHA2-128s). An unknown ID is reserved for a future soft fork, so
+  a new scheme can be added even if its key size matches an existing one. ML-DSA-87 is the default
+  everywhere (node, wallets, docs) because it is the CNSA 2.0 choice. SLH-DSA relies only on hash functions, so it is a hedge
   if lattice cryptography is weakened; its small key and large signature suit cold storage.
-- **Hybrid leaves.** `<x-only pk> OP_CHECKSIGVERIFY <ML-DSA pk> OP_CHECKSIGPQ` requires both a Schnorr
+- **Hybrid leaves.** `<x-only pk> OP_CHECKSIGVERIFY <ID || ML-DSA pk> OP_CHECKSIGPQ` requires both a Schnorr
   and a post-quantum signature, so coins stay safe if either scheme is broken.
 - **Sizes.** A single ML-DSA-87 input has a witness of about 7.3 kB, about 1.9 kvB after the witness
   discount, against 58 vB for a Taproot key path input. Block weight limits are unchanged.
@@ -210,16 +210,15 @@ Full description: [`docs/btcxtest.md`](docs/btcxtest.md).
 | | btcxtest |
 |---|---|
 | Flag | `-btcxtest` (or `-chain=btcxtest`) |
-| History | Bitcoin testnet4 up to height 163,295 (fixed at launch, 2026-12-03) |
-| First BTCX block | 163,296, mined at the new minimum difficulty |
-| Proof-of-work limit after the fork | `0x1e00ffff`, 256 times easier than testnet4, so CPUs can mine |
+| Kind | Signet: each block is signed by one of the two seed servers' keys (1-of-2 challenge) |
+| Genesis | Own block of 4 December 2026, `000003238ff1…4cade5` |
 | Network magic | `f3 b7 58 d2` |
 | Ports | P2P 19777, RPC 19776 |
 | Address prefix | `tbtcx` (P2MR: `tbtcx1z...`); Base58 prefixes as testnet |
 | Data directory | `~/.bitcoin/btcxtest/` (Bitcoin Core's data directory, own subdirectory) |
 | DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` |
-| P2MR and post-quantum leaf | Active from the first BTCX block |
-| Replay protection against testnet4 | Not yet |
+| P2MR and post-quantum leaf | Active from block 1 |
+| Size | Well under 1 GB |
 
 Regtest (`-regtest`) has P2MR active from block 0 and keeps the `bcrt` address prefix, so the upstream
 test suite runs unchanged. Mainnet, testnet3, testnet4 and signet never activate P2MR.
@@ -280,14 +279,14 @@ are kept to what the soft fork, the test network and its RPCs need; see
 
 - **Names.** The binaries, configuration file and data directory keep Bitcoin Core's names
   (`bitcoind`, `bitcoin-cli`, `bitcoin.conf`, `~/.bitcoin`). btcxtest data goes in
-  `~/.bitcoin/btcxtest/`, like `testnet4/`. Run the binaries from the build directory or install them
+  `~/.bitcoin/btcxtest/`, like `signet/`. Run the binaries from the build directory or install them
   under their own prefix so they never replace a mainnet Bitcoin Core.
 - **New RPCs** (category `btcx`): `pqkeygen`, `createp2mraddress` (builds a P2MR tree from
   post-quantum keys or leaf scripts, and pads a single leaf with an unspendable padding leaf derived from it, as in `integrations/SPEC.md`),
-  `signp2mrtransaction` (signs one P2MR input with post-quantum or Schnorr keys).
+  `signp2mrtransaction` (signs one P2MR input with post-quantum or Schnorr keys), and the PSBT roles
+  `p2mrupdatepsbt`, `p2mrsignpsbt` (works offline) and `p2mrfinalizepsbt` ([format](docs/btcx-pq-leaf.md#psbt)).
 - **Output type.** `decodescript`, `getrawtransaction` and `getblock` report P2MR outputs as
   `witness_v2_p2mr`. The wallet can send to P2MR addresses.
-- **Tools.** `contrib/import-parent-blocks.py` copies testnet4 blocks into a btcxtest node.
 
 Build options and test commands: [`docs/btcx-node.md`](docs/btcx-node.md).
 
@@ -356,8 +355,7 @@ Measured sizes from `feature_btcx_p2mr.py` (one P2MR input, one output):
 | SLH-DSA-SHA2-128s | 7,929 B | 2,065 vB |
 | Taproot key path, for comparison | 66 B | about 111 vB |
 
-Tested on the live btcxtest network: `contrib/import-parent-blocks.py` against a real testnet4 node
-(the seed node import), the explorer and faucet against a real node, and a faucet payment to an
+Tested on the live btcxtest network: the explorer and faucet against a real node, and a faucet payment to an
 ML-DSA-87 P2MR address spent with a post-quantum signature (the `verify` task in
 [`btcx-testnet.yml`](.github/workflows/btcx-testnet.yml)). Not yet tested: the Qt GUI.
 
@@ -424,7 +422,6 @@ Track 2 (lifeboat, a draft proposal; none of this is implemented yet):
 
 Near-term engineering work:
 
-- Replay protection between btcxtest and testnet4.
 - Descriptor wallet support for P2MR and post-quantum keys (`mr()` descriptors, PSBT fields).
 - Calibrate validation weights on more hardware, and use optimised (AVX2) ML-DSA code.
 - Reproducible release builds (Guix) for Linux, macOS and Windows.
@@ -440,7 +437,6 @@ Near-term engineering work:
   key path input. Without a change to the witness discount, fees for them will be high on Bitcoin.
 - **Vendored reference code** is not constant-time hardened for every platform, and ML-DSA-87 uses
   about 120 KB of stack for signing. Fine for a testnet, to be reviewed before any production use.
-- **Replay** between btcxtest and testnet4 is possible until replay protection lands.
 - **Name confusion.** The site and software say clearly that BTCX is not Bitcoin.
 
 ## Sources

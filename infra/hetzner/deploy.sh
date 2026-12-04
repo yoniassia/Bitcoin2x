@@ -8,11 +8,13 @@ source infra/hetzner/ssh.sh
 INVENTORY=${1:?usage: deploy.sh <inventory file>}
 
 push_files() { # ip
-  remote "$1" 'cloud-init status --wait >/dev/null 2>&1 || true; mkdir -p /opt/btcx/src/contrib; command -v rsync >/dev/null || (apt-get update -q && apt-get install -y -q rsync)'
+  remote "$1" 'cloud-init status --wait >/dev/null 2>&1 || true; mkdir -p /opt/btcx/src/core/contrib/signet /opt/btcx/src/core/test/functional; command -v rsync >/dev/null || (apt-get update -q && apt-get install -y -q rsync)'
   rsync -az --delete -e "ssh ${SSH_OPTS[*]}" dist/bin/ "root@$1:/opt/btcx/src/bin/"
   rsync -az --delete -e "ssh ${SSH_OPTS[*]}" infra/hetzner/remote/ "root@$1:/opt/btcx/src/remote/"
   rsync -az --delete -e "ssh ${SSH_OPTS[*]}" --exclude test/ --exclude data/ explorer/ "root@$1:/opt/btcx/src/explorer/"
-  rsync -az -e "ssh ${SSH_OPTS[*]}" contrib/import-parent-blocks.py "root@$1:/opt/btcx/src/contrib/"
+  # The signet miner (Bitcoin Core's contrib/signet/miner) and the test framework modules it imports.
+  rsync -az -e "ssh ${SSH_OPTS[*]}" core/contrib/signet/miner "root@$1:/opt/btcx/src/core/contrib/signet/"
+  rsync -az --delete -e "ssh ${SSH_OPTS[*]}" --exclude __pycache__ core/test/functional/test_framework/ "root@$1:/opt/btcx/src/core/test/functional/test_framework/"
 }
 
 mapfile -t lines < <(awk '$2 ~ /explorer/ {print; next} {rest = rest $0 "\n"} END {printf "%s", rest}' "$INVENTORY")

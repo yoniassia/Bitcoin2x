@@ -84,7 +84,7 @@ jobs:
         run: >
           build/test/functional/test_runner.py -j "$(nproc)" --quiet --combinedlogslen=4000
           --tmpdirprefix "${{ runner.temp }}"
-          feature_taproot.py feature_segwit.py feature_block.py feature_signet.py mempool_accept.py
+          feature_btcx_chain.py feature_taproot.py feature_segwit.py feature_block.py feature_signet.py mempool_accept.py
           rpc_psbt.py rpc_signer.py rpc_createmultisig.py rpc_decodescript.py rpc_validateaddress.py
           rpc_blockchain.py wallet_taproot.py wallet_basic.py mining_basic.py p2p_segwit.py
 
