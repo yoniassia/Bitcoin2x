@@ -23,9 +23,9 @@
   <ul>
     <li>Data comes from a BTCX full node through the <a href="https://github.com/yoniassia/Bitcoin2x/tree/master/explorer">open-source BTCX explorer</a>. Every view here has a JSON mirror under <code>/api</code> on the explorer server, with CORS enabled, so you can use it from your own tools.</li>
     <li><b>Quantum-resistant output (BIP 360)</b> marks a P2MR output: SegWit v2, scriptPubKey <code>OP_2 &lt;32-byte Merkle root&gt;</code>, address <code>tbtcx1z…</code>.</li>
-    <li><b>Quantum-safe spend</b> marks an input that spends P2MR through a post-quantum leaf (leaf version <code>0xc2</code>), with the algorithm read from the key size: ML-DSA-44, ML-DSA-87 or SLH-DSA-SHA2-128s.</li>
+    <li><b>Quantum-safe spend</b> marks an input that spends P2MR through a post-quantum leaf (leaf version <code>0xc2</code>), with the algorithm read from the ID byte in front of the key: ML-DSA-44, ML-DSA-87 or SLH-DSA-SHA2-128s.</li>
     <li>The node has no address index, so an address lookup shows its unspent outputs only.</li>
-    <li>BTCX started as a copy of Bitcoin testnet4. Blocks before the fork height are testnet4 history; BTCX rules apply from the first BTCX block on. See the <a href="/developers/#network">network parameters</a>.</li>
+    <li>The BTCX testnet is a signet: every block is signed by a seed server. It was relaunched with a new genesis block on 4 December 2026, so heights start again from 0. See the <a href="/developers/#network">network parameters</a>.</li>
   </ul>
 </section>
 <script src="/assets/explorer.js" defer></script>

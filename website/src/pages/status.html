@@ -18,7 +18,7 @@
   <h2 id="bitcoin">BIP 360 and BIP 361 on Bitcoin</h2>
   <table>
     <tr><th>Proposal</th><th>Status on Bitcoin</th><th>On BTCX testnet</th></tr>
-    <tr><td><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360</a> Pay-to-Merkle-Root</td><td>Draft; not activated</td><td>Active since the first BTCX block (163,296)</td></tr>
+    <tr><td><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360</a> Pay-to-Merkle-Root</td><td>Draft; not activated</td><td>Active since block 1 of the BTCX signet (relaunched 4 December 2026)</td></tr>
     <tr><td><a href="https://bips.dev/361/">BIP 361</a> legacy signature sunset</td><td>Draft; not activated</td><td>Sunset simulation planned</td></tr>
     <tr><td>Post-quantum signature opcodes</td><td>No BIP number yet</td><td>ML-DSA-87, ML-DSA-44 and SLH-DSA-SHA2-128s in P2MR leaves</td></tr>
   </table>
@@ -31,7 +31,7 @@
     <tr><td>Latest signed UTXO-set hash</td><td>None published yet. Hashes will be listed here with their height, signers and the <code>gettxoutsetinfo</code> output to compare against.</td></tr>
     <tr><td>Last fork drill</td><td>None yet. The first drill will run on the BTCX testnet; results will be posted here and in the <a href="/decisions/">decision log</a>.</td></tr>
     <tr><td>Signer group</td><td>Not formed. Size, threshold and notice period are <a href="/trigger/#open">open questions</a>.</td></tr>
-    <tr><td>Replay protection (testnet vs testnet4)</td><td>Not yet. Pre-fork coins can be replayed between btcxtest and testnet4. The lifeboat spec requires a fork ID in the signature hash.</td></tr>
+    <tr><td>Replay protection (testnet)</td><td>Not needed: the testnet has its own genesis block and shares no history. The lifeboat spec requires a fork ID in the signature hash.</td></tr>
     <tr><td>Trigger</td><td>Not fired. See the <a href="/trigger/">trigger rules</a>.</td></tr>
   </table>
 </section>

@@ -86,7 +86,7 @@
     api = null;
     statusEl.innerHTML =
       '<div class="placeholder x-offline"><strong>The explorer is coming online.</strong> ' +
-      "The BTCX testnet nodes are being started and are copying testnet4 history up to the fork. " +
+      "The BTCX testnet nodes are being started. " +
       "Live blocks will appear here on their own as soon as the explorer answers. This page checks again every 30 seconds.</div>";
     viewEl.innerHTML = "";
     clearTimeout(refreshTimer);
@@ -109,7 +109,7 @@
           (c.headers > c.height
             ? "It has " + num(c.height) + " of " + num(c.headers) + " blocks" + (pct != null ? " (" + pct.toFixed(1) + "% verified)" : "") + ". "
             : "It is connecting to peers and downloading block headers. ") +
-          "Older blocks are Bitcoin testnet4 history; BTCX blocks start after the fork height. This page refreshes every 30 seconds.</div>"
+          "This page refreshes every 30 seconds.</div>"
         : "") +
       '<p class="x-meta">Chain <code>' + esc(c.name) + "</code> · node " + esc(node.subversion) + " · " +
       num(node.connections) + " peers · difficulty " + esc(c.difficulty != null ? Number(c.difficulty).toPrecision(4) : "–") +

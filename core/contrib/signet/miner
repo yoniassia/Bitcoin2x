@@ -528,7 +528,9 @@ def do_calibrate(args):
     return 0
 
 def bitcoin_cli(basecmd, args, **kwargs):
-    cmd = basecmd + ["-signet"] + args
+    # BTCX: --cli may already name another signet-style chain (for example -btcxtest).
+    chain = [] if any(a == "-btcxtest" or a.startswith("-chain=") for a in basecmd) else ["-signet"]
+    cmd = basecmd + chain + args
     logging.debug("Calling bitcoin-cli: %r", cmd)
     out = subprocess.run(cmd, stdout=subprocess.PIPE, **kwargs, check=True).stdout
     if isinstance(out, bytes):

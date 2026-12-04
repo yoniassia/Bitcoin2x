@@ -99,7 +99,7 @@ for that cloud below. Ask the user before creating anything that costs money.
 ## Facts
 
 - OS: Ubuntu 22.04 or 24.04, x86-64 or ARM64.
-- Size: 1 vCPU / 1 GB / 20 GB disk minimum with \`BTCX_PRUNE=2000\`; 2+ vCPU / 4 GB / 60 GB for the full chain (about 35 GB).
+- Size: 1 vCPU / 1 GB / 20 GB disk minimum with \`BTCX_PRUNE=2000\`; 2+ vCPU / 4 GB / 20 GB for the full chain (under 1 GB today).
 - Firewall: allow inbound TCP 19777 (P2P) from anywhere. Never expose RPC (19776).
 - Install (downloads the release binaries from GitHub releases and checks their SHA256SUMS; run again to update):
 
@@ -110,7 +110,7 @@ for that cloud below. Ask the user before creating anything that costs money.
 - Seed nodes: ${SEEDS.map(([h, ip]) => `${h} (${ip})`).join(", ")}, port 19777.
 - Verify: \`btcx-cli getblockchaininfo\` shows \`"chain": "btcxtest"\` and \`blocks\` reaching the tip from https://explorer.bitcoin2x.org/api (field \`chain.height\`; fallback https://5-222-62-161.sslip.io/api); \`btcx-cli getconnectioncount\` is 2 or more; \`nc -vz <public IP> 19777\` connects from outside.
 - Oracle Cloud: its Ubuntu images block ports with iptables; the install script inserts an ACCEPT rule for 19777 before the REJECT rule. Also add an ingress rule in the subnet's security list.
-- Serverless platforms (Vercel, Cloudflare Workers/Containers) cannot run a node: it needs an always-on process, a persistent 35 GB disk and inbound TCP.
+- Serverless platforms (Vercel, Cloudflare Workers/Containers) cannot run a node: it needs an always-on process, a persistent disk and inbound TCP.
 
 ## Prompts by cloud
 

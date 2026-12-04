@@ -9,8 +9,9 @@
 //    version byte followed by the Merkle path, 32 bytes per level, so there is no internal
 //    key as in Taproot: depth = (control length - 1) / 32.
 //  - Leaf version 0xc0 is BIP 342 tapscript. Leaf version 0xc2 is the BTCX post-quantum
-//    tapscript, where 0xbb is OP_CHECKSIGPQ and 0xbc is OP_CHECKSIGPQVERIFY and the size
-//    of the pushed public key selects the algorithm.
+//    tapscript, where 0xbb is OP_CHECKSIGPQ and 0xbc is OP_CHECKSIGPQVERIFY. The pushed key
+//    element is a one-byte algorithm ID (1 ML-DSA-44, 2 ML-DSA-87, 3 SLH-DSA-SHA2-128s)
+//    followed by the raw public key.
 
 export const LEAF_TAPSCRIPT = 0xc0;
 export const LEAF_PQ = 0xc2;
@@ -19,14 +20,23 @@ export const OP_CHECKSIGPQVERIFY = 0xbc;
 export const P2MR_LABEL = 'quantum-resistant output (BIP 360)';
 
 export const PQ_ALGORITHMS = [
-  { name: 'ML-DSA-44', standard: 'FIPS 204', pubkeySize: 1312, sigSize: 2420 },
-  { name: 'ML-DSA-87', standard: 'FIPS 204', pubkeySize: 2592, sigSize: 4627 },
-  { name: 'SLH-DSA-SHA2-128s', standard: 'FIPS 205', pubkeySize: 32, sigSize: 7856 },
+  { id: 1, name: 'ML-DSA-44', standard: 'FIPS 204', pubkeySize: 1312, sigSize: 2420 },
+  { id: 2, name: 'ML-DSA-87', standard: 'FIPS 204', pubkeySize: 2592, sigSize: 4627 },
+  { id: 3, name: 'SLH-DSA-SHA2-128s', standard: 'FIPS 205', pubkeySize: 32, sigSize: 7856 },
 ];
 const ALGO_BY_PUBKEY = new Map(PQ_ALGORITHMS.map((a) => [a.pubkeySize, a]));
+const ALGO_BY_ID = new Map(PQ_ALGORITHMS.map((a) => [a.id, a]));
 const ALGO_BY_SIG = new Map(PQ_ALGORITHMS.map((a) => [a.sigSize, a]));
 
 export const algorithmForPubkeySize = (size) => ALGO_BY_PUBKEY.get(size)?.name ?? null;
+
+/** Algorithm of a 0xc2 key element (algorithm ID byte + raw key), or null if the ID is unknown or
+ *  the key has the wrong size for it. */
+export const algorithmForKeyElement = (bytes) => {
+  if (!bytes || bytes.length < 1) return null;
+  const a = ALGO_BY_ID.get(bytes[0]);
+  return a && bytes.length === 1 + a.pubkeySize ? a.name : null;
+};
 
 const BASE_NAMES = (() => {
   const n = new Array(256).fill(null);
@@ -212,8 +222,10 @@ export function analyzeP2MRSpend(witness, { prevoutIsP2MR = null } = {}) {
     dis.ops.forEach((op, i) => {
       if (op.opcode !== OP_CHECKSIGPQ && op.opcode !== OP_CHECKSIGPQVERIFY) return;
       const prev = dis.ops[i - 1];
-      const size = prev && prev.data !== undefined ? prev.data.length : null;
-      keys.push({ opcode: op.name, pubkeySize: size, algorithm: size === null ? null : algorithmForPubkeySize(size) });
+      const data = prev && prev.data !== undefined ? prev.data : null;
+      const algorithm = data === null ? null : algorithmForKeyElement(data);
+      // pubkeySize is the raw key size, without the algorithm ID byte.
+      keys.push({ opcode: op.name, pubkeySize: data === null ? null : Math.max(0, data.length - 1), algorithm });
     });
   }
   const algorithms = [...new Set(keys.map((k) => k.algorithm).filter(Boolean))];

@@ -82,7 +82,7 @@ Who decides: pre-announced independent m-of-n signer group. Node operators can a
 | Replay protection | Fork ID in sighash (matters if Bitcoin later adopts same P2MR rules) |
 | Network | New magic bytes, port, DNS seeds, address prefix; disconnect Bitcoin-chain peers after fork |
 | Difficulty | One-time reset at fork, then per-block ASERT |
-| Outputs/sigs | P2MR only; ML-DSA-44 default leaf, SLH-DSA fallback leaf |
+| Outputs/sigs | P2MR only; ML-DSA-87 default leaf (one default project-wide, decided 2026-12-04; was ML-DSA-44), SLH-DSA fallback leaf |
 | Block size | Re-sized for PQ sigs (~2.4 KB ML-DSA-44 to ~7.9 KB SLH-DSA-128s vs 64 B Schnorr) |
 | Legacy coins | Frozen; unlock by seed proof or commit-delay-reveal |
 

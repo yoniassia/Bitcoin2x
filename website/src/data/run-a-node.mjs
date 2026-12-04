@@ -20,7 +20,7 @@ const COMMON = (cloud, vm, firewall, extra = []) => [
   `2. Open the firewall. ${firewall} Allow SSH (TCP 22, from my IP if you can) and TCP 19777 inbound from 0.0.0.0/0 for BTCX peers.`,
   `3. SSH in as the default user and run:`,
   `   ${INSTALL_CMD}`,
-  `   It downloads the release binaries and checks their SHA256SUMS. Add BTCX_PRUNE=2000 before "bash" (sudo BTCX_PRUNE=2000 bash) on servers with less than 60 GB of disk (the full chain is about 35 GB; pruned it needs about 15 GB).`,
+  `   It downloads the release binaries and checks their SHA256SUMS. The full chain is under 1 GB today, so pruning is not needed; on very small disks add BTCX_PRUNE=2000 before "bash" (sudo BTCX_PRUNE=2000 bash).`,
   ...extra,
   `4. Verify. "btcx-cli getblockchaininfo" must show chain "btcxtest" and "blocks" rising towards the tip at ${EXPLORER_API} (field chain.height). "btcx-cli getconnectioncount" must be 2 or more, and "btcx-cli getpeerinfo" should list ${SEEDS.map(([, ip]) => ip + ":19777").join(" or ")}. From outside, "nc -vz <public IP> 19777" must connect.`,
   `5. Report back: the public IP, the SSH command, block height versus the explorer tip, peer count, whether port 19777 is reachable, and the monthly cost.`,
@@ -124,7 +124,7 @@ export const CLOUDS = [
     note: "Your own machine or any VPS running Ubuntu 22.04 or 24.04.",
     prompt: COMMON(
       "the Ubuntu server I give you SSH access to (ask me for the host and user)",
-      `Use the existing server. Check it runs Ubuntu 22.04 or 24.04 with at least 1 GB of memory and 20 GB of free disk (60 GB for the full chain, which is about 35 GB).`,
+      `Use the existing server. Check it runs Ubuntu 22.04 or 24.04 with at least 1 GB of memory and 20 GB of free disk (the full chain is under 1 GB today).`,
       `If the server is behind a router or a provider firewall, tell me to forward or allow TCP 19777 to it.`,
     ),
   },

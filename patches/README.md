@@ -8,7 +8,7 @@ v32.1 as fetched from GitHub and checks that the result is identical to `core/`,
 | Patch | What | Size |
 |---|---|---|
 | [`0001-btcx-post-quantum-library.patch`](0001-btcx-post-quantum-library.patch) | Adds `src/pqc/`: the post-quantum signature library. New files only. | 63 new files, 7,691 lines |
-| [`0002-btcx-bitcoin-core-changes.patch`](0002-btcx-bitcoin-core-changes.patch) | Everything else: BIP 360 P2MR, the post-quantum leaf `0xc2`, the btcxtest chain, three RPCs and their tests. | 48 upstream files changed (+491, -26), 5 new files |
+| [`0002-btcx-bitcoin-core-changes.patch`](0002-btcx-bitcoin-core-changes.patch) | Everything else: BIP 360 P2MR, the post-quantum leaf `0xc2`, the btcxtest signet, the RPCs (raw and PSBT signing), benches and tests. | 50 upstream files changed (+493, -26), 7 new files |
 
 Most of `0002` is new code and tests. Edits to upstream files are mostly one-line additions to
 `switch` statements and lists that must name the new chain, output type or deployment.
@@ -53,7 +53,7 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 
 | Files | Origin |
 |---|---|
-| `src/pqc/pqc.h`, `src/pqc/pqc.cpp`, `src/pqc/pqc_internal.h` | Written for BTCX: key generation from a seed, signing and verification for ML-DSA-44, ML-DSA-87 and SLH-DSA-SHA2-128s, chosen by key size |
+| `src/pqc/pqc.h`, `src/pqc/pqc.cpp`, `src/pqc/pqc_internal.h` | Written for BTCX: key generation from a seed, signing and verification for ML-DSA-44, ML-DSA-87 and SLH-DSA-SHA2-128s, and their one-byte algorithm IDs |
 | `src/pqc/mldsa/`, `src/pqc/slhdsa/` | Reference implementations (pq-crystals Dilithium and SPHINCS+), taken as [libbitcoinpqc](https://github.com/cryptoquick/libbitcoinpqc) vendors them. The few changes (FIPS 205 bit order, symbol prefixes so nothing clashes with other code) and the licences are listed in `src/pqc/README.md` |
 | `src/pqc/test/acvp_vectors.h` | NIST ACVP test vectors, used by `pqc_tests` |
 | `src/pqc/CMakeLists.txt`, `src/pqc/README.md`, `src/pqc/LICENSE.libbitcoinpqc` | Build, provenance and licence |
@@ -68,10 +68,9 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 | `src/script/interpreter.h` | `SCRIPT_VERIFY_P2MR` flag, `SigVersion::P2MR_PQ`, P2MR constants, `CheckPQSignature` in the signature checkers, `ComputeP2MRMerkleRoot` |
 | `src/script/script.h`, `src/script/script.cpp` | Opcodes `OP_CHECKSIGPQ` (0xbb) and `OP_CHECKSIGPQVERIFY` (0xbc), defined only in `0xc2` leaves, and their validation weights |
 | `src/script/script_error.h`, `src/script/script_error.cpp` | Seven new script errors for P2MR and post-quantum signatures |
-| `src/consensus/params.h` | Buried deployment `DEPLOYMENT_P2MR`, its height, and the fork height and parent proof-of-work limit for a chain forked from another |
+| `src/consensus/params.h` | Buried deployment `DEPLOYMENT_P2MR` and its height |
 | `src/deploymentinfo.cpp` | The deployment's name, `p2mr` |
 | `src/validation.cpp` | Enforce `SCRIPT_VERIFY_P2MR` in blocks once `p2mr` is active; before that, P2MR spends stay non-standard in the mempool |
-| `src/pow.cpp` | Difficulty resets to the new proof-of-work limit at the first block after the fork; the parent chain's limit applies up to the fork |
 | `src/policy/policy.h` | `SCRIPT_VERIFY_P2MR` added to the mandatory flags, so a failing P2MR spend is a consensus failure |
 | `src/policy/policy.cpp` | Standardness for P2MR witnesses: no annex, stack item limits per leaf version |
 
@@ -79,7 +78,7 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 
 | File | Change |
 |---|---|
-| `src/kernel/chainparams.cpp` | `CBTCXTestParams`: testnet4 up to the fork height, then P2MR active, magic `f3b758d2`, ports 19777/19778, prefix `tbtcx`, new proof-of-work limit, DNS seeds. Regtest activates `p2mr` at height 0. |
+| `src/kernel/chainparams.cpp` | `CBTCXTestParams`, a signet (BIP 325) with its own genesis block and a 1-of-2 block-signing challenge, P2MR active from height 1, magic `f3b758d2`, port 19777, prefix `tbtcx`, DNS seeds. Regtest activates `p2mr` at height 0. |
 | `src/kernel/chainparams.h`, `src/chainparams.cpp` | `CChainParams::BTCXTest()` and its construction from options |
 | `src/chainparamsbase.cpp` | The `-btcxtest` option, the `btcxtest` data subdirectory and the default RPC port |
 | `src/util/chaintype.h`, `src/util/chaintype.cpp` | `ChainType::BTCXTEST` and its name `btcxtest` |
@@ -93,17 +92,25 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 |---|---|
 | `src/script/solver.h`, `src/script/solver.cpp` | Output type `WITNESS_V2_P2MR` (`witness_v2_p2mr`) for 32-byte witness v2 programs |
 | `src/addresstype.cpp` | P2MR outputs decode to a witness v2 address, as before |
-| `src/script/sign.cpp` | The generic signer does not sign P2MR inputs (use `signp2mrtransaction`) |
-| `src/rpc/btcx.cpp` | New RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction` (category `btcx`) |
+| `src/script/sign.cpp` | The generic signer does not sign P2MR inputs (use `signp2mrtransaction` or the `p2mr*psbt` RPCs) |
+| `src/rpc/btcx.cpp` | New RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction`, and the PSBT roles `p2mrupdatepsbt`, `p2mrsignpsbt`, `p2mrfinalizepsbt` (category `btcx`) |
 | `src/rpc/register.h`, `src/rpc/client.cpp` | Register the RPCs and their JSON arguments |
-| `src/rpc/blockchain.cpp` | `getdeploymentinfo` lists `p2mr` |
+| `src/rpc/blockchain.cpp` | `getdeploymentinfo` lists `p2mr`; `getblockchaininfo` shows `signet_challenge` for btcxtest too |
+| `src/rpc/mining.cpp` | `getblocktemplate` requires the `signet` rule on btcxtest too |
 | `src/rpc/rawtransaction.cpp` | `decodescript` does not offer P2SH or P2WSH wrapping of a P2MR script |
 | `src/wallet/spend.cpp`, `src/wallet/scriptpubkeyman.cpp`, `src/wallet/feebumper.h` | `switch` cases for the new output type and sigversion |
+
+### Tools
+
+| File | Change |
+|---|---|
+| `contrib/signet/miner` | Do not add `-signet` when the `--cli` command already names a chain, so it mines btcxtest |
 
 ### Build
 
 | File | Change |
 |---|---|
+| `src/bench/pqc_verify.cpp`, `src/bench/CMakeLists.txt` | New: post-quantum verify and sign benches next to a BIP 340 verify, the basis of the validation weights |
 | `src/CMakeLists.txt` | Build `src/pqc/`, link it into consensus code, compile `rpc/btcx.cpp` |
 | `src/kernel/CMakeLists.txt` | Link the post-quantum objects into `libbitcoinkernel` |
 
@@ -114,6 +121,7 @@ The changes are kept to what the soft fork, the test network and its RPCs need:
 | `src/test/p2mr_tests.cpp`, `src/test/data/p2mr_construction.json` | New: all 7 official BIP 360 construction vectors (the JSON is copied from the BIPs repository), every P2MR spend rule, depth-zero trees, post-quantum spends and their errors |
 | `src/test/pqc_tests.cpp` | New: NIST ACVP vectors and key derivation for the three algorithms |
 | `test/functional/feature_btcx_p2mr.py` | New: end to end post-quantum spends with every algorithm, mixed trees, every failure path, and the soft-fork behaviour (an old node accepts a block an upgraded node rejects) |
+| `test/functional/feature_btcx_chain.py` | New: btcxtest genesis, signet challenge, P2MR from height 1, and that unsigned blocks are not mined |
 | `src/test/CMakeLists.txt`, `test/functional/test_runner.py` | Register the new tests |
 | `test/functional/test_framework/script.py` | The two new opcodes for the Python test framework |
 | `src/test/script_tests.cpp` | Names of the new script errors |
