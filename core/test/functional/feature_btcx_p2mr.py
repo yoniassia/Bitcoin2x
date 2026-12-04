@@ -67,11 +67,24 @@ class BTCXP2MRTest(BitcoinTestFramework):
         assert info["active"]
         assert not self.nodes[1].getdeploymentinfo()["deployments"]["p2mr"]["active"]
 
+        self.test_wallet_profile_vector()
         self.test_pq_spends()
         self.test_mixed_tree()
         self.test_failures()
         self.test_depth_zero()
         self.test_soft_fork()
+
+    def test_wallet_profile_vector(self):
+        """createp2mraddress matches the first single-key vector in integrations/vectors/btcx-wallet-vectors.json."""
+        self.log.info("createp2mraddress matches the wallet profile vector")
+        node = self.nodes[0]
+        key = node.pqkeygen("mldsa87", "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7")
+        tree = node.createp2mraddress([{"pubkey": key["pubkey"]}])
+        assert_equal(tree["leaves"][0]["leaf_hash"], "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1")
+        assert_equal(tree["leaves"][1]["script"], "6a20cb7a9dcd1430bba7aba6a5e51ce9ad38a83ee84739ef1c8f31e6f795e2ef844e")
+        assert_equal(tree["merkle_root"], "9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b")
+        assert_equal(tree["leaves"][0]["control_block"], "c3d3824859367cfaa96d0d143fbfb7a65231ea2ed5bdcccfd8a3c0288744f2c5dd")
+        assert_equal(tree["address"], "bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt")
 
     def test_pq_spends(self):
         node = self.nodes[0]
@@ -94,6 +107,11 @@ class BTCXP2MRTest(BitcoinTestFramework):
             # A single key is padded with an unspendable leaf so the tree is not depth zero.
             assert_equal(len(tree["leaves"]), 2)
             assert tree["leaves"][1]["padding"]
+            # The padding leaf is OP_RETURN <TaggedHash("BTCX/P2MRPad", key leaf hash)>, so the address
+            # depends only on the key (integrations/SPEC.md).
+            assert_equal(tree["leaves"][1]["script"],
+                         "6a20" + TaggedHash("BTCX/P2MRPad", bytes.fromhex(tree["leaves"][0]["leaf_hash"])).hex())
+            assert_equal(node.createp2mraddress([leaf])["address"], tree["address"])
             pq_leaf = tree["leaves"][0]
             assert_equal(pq_leaf["leaf_version"], 0xc2)
             assert_equal(pq_leaf["script"], key["leaf_script"])

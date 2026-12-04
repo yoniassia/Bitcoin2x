@@ -4,6 +4,9 @@ Adopted 2026-12-04 (author: Yoni Assia). The website presents this plan at https
 /migration/, /lifeboat/, /trigger/, /status/ and /decisions/. Changes to the plan go through a pull request
 to this file and an entry in the decision log (website/src/pages/decisions.html).
 
+Status (2026-12-04): track 1 (the testnet) is running. Track 2 (the lifeboat mainnet) is a plan and a
+[draft spec](lifeboat-mainnet-spec.md) only: it is not implemented and not running.
+
 ## Summary
 Bitcoin2x should present itself as two tracks: a testnet that helps Bitcoin upgrade itself, and a dormant "lifeboat" mainnet that carries Bitcoin's full ledger forward only if Bitcoin fails to migrate before quantum attacks start.
 

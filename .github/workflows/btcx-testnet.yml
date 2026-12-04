@@ -11,7 +11,8 @@ name: BTCX testnet (Hetzner)
 #   verify  pay faucet coins to an ML-DSA-87 P2MR address on the live network and spend them
 #   rekey   install the SSH key derived from the current token (after rotating it), via rescue mode
 #
-# Run it from the Actions tab, or push a change to infra/hetzner/task (one line: the task name).
+# Run it from the Actions tab, or merge a change to infra/hetzner/task (one line: the task name) into
+# master. Pushes to other branches never deploy.
 on:
   workflow_dispatch:
     inputs:
@@ -20,7 +21,7 @@ on:
         required: true
         default: status
   push:
-    branches: [master, 'claude/**']
+    branches: [master]
     paths: ['infra/hetzner/**', '.github/workflows/btcx-testnet.yml']
 
 permissions:
