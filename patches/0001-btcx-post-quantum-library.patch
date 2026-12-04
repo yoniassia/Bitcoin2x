@@ -1,8 +1,8 @@
-BTCX: post-quantum signature library (src/pqc/, new files only)
+BTCX 1/5: post-quantum signature library (src/pqc/, new files only)
 
 Applies to Bitcoin Core v32.1 (commit f0de87f040621468b956f01f526a43a010310501).
 Generated from core/ by contrib/make-core-patch.sh in the Bitcoin2x repository.
-Apply both patches in order: git apply 0001-btcx-post-quantum-library.patch 0002-btcx-bitcoin-core-changes.patch
+Apply all patches in order: git apply patches/0*.patch
 Every changed file is described in patches/README.md.
 
  src/pqc/CMakeLists.txt                                            |  86 ++

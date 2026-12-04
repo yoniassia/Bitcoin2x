@@ -86,7 +86,7 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
   </table>
 
   <h2 id="rpc">RPC</h2>
-  <p>The JSON-RPC interface is Bitcoin Core's, with these additions for P2MR. Run <code>bitcoin-cli -btcxtest help &lt;command&gt;</code> for arguments. Every change to Bitcoin Core is in one <a href="https://github.com/yoniassia/Bitcoin2x/tree/master/patches">patch against v32.1</a>.</p>
+  <p>The JSON-RPC interface is Bitcoin Core's, with these additions for P2MR. Run <code>bitcoin-cli -btcxtest help &lt;command&gt;</code> for arguments. Every change to Bitcoin Core is in <a href="https://github.com/yoniassia/Bitcoin2x/tree/master/patches">five patches against v32.1</a>, one per area, with the consensus change on its own.</p>
   <pre><code>pqkeygen                          # generate a post-quantum key pair (ML-DSA / SLH-DSA)
 createp2mraddress                 # build a P2MR address from one or more leaf keys
 signp2mrtransaction               # sign P2MR inputs of a raw transaction

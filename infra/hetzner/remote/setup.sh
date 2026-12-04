@@ -32,7 +32,6 @@ for b in bitcoind bitcoin-cli bitcoin-util; do
   fi
 done
 install -m 755 "$SRC/remote/btcx-cli" /usr/local/bin/btcx-cli
-install -m 755 "$SRC/remote/t4-cli" /usr/local/bin/t4-cli
 
 # RPC login for the explorer, kept across deploys.
 if has explorer; then
@@ -76,7 +75,7 @@ install -m 644 "$SRC/remote/systemd/btcx-miner.service" "$SRC/remote/systemd/btc
 if [[ ! -e $DATA/btcxtest/.signet ]]; then
   systemctl disable --now btcx-miner btcx-explorer btcx-import.timer btcx-import.service bitcoind@testnet4 2>/dev/null || true
   systemctl stop bitcoind@btcxtest 2>/dev/null || true
-  rm -f /etc/systemd/system/btcx-import.service /etc/systemd/system/btcx-import.timer "$DATA/.import-done"
+  rm -f /etc/systemd/system/btcx-import.service /etc/systemd/system/btcx-import.timer "$DATA/.import-done" /usr/local/bin/t4-cli
   rm -rf "$DATA/btcxtest" "$DATA/testnet4"
   install -d -o bitcoin -g bitcoin -m 750 "$DATA/btcxtest"
   touch "$DATA/btcxtest/.signet"
