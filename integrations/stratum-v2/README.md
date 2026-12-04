@@ -1,29 +1,37 @@
-# Stratum V2 reference (SRI): BTCX testnet and BIP 360 P2MR
+# Stratum V2 (SRI sv2-apps): P2MR coinbase payouts on BTCX
 
-**Status: works by configuration (untested).** There is no patch in this folder.
+**Status: tested end to end.** P2MR payouts already worked through `raw()` and
+regtest `addr()`; the patch adds btcxtest `tbtcx1…` addresses.
 
 | | |
 |---|---|
-| Upstream | [stratum-mining/stratum](https://github.com/stratum-mining/stratum) (MIT OR Apache-2.0) |
-| Checked at | `d027e53a` (3 Dec 2026) |
-| Draft upstream text | [PR.md](PR.md) |
+| Upstream | [stratum-mining/sv2-apps](https://github.com/stratum-mining/sv2-apps) (MIT OR Apache-2.0) |
+| Base commit | `d83a8673` (3 Dec 2026) |
+| Patch | [`patches/`](patches/) |
+| Draft upstream PR | [PR.md](PR.md) |
 
-The Stratum V2 protocol crates in this repository never parse payout
-addresses: a pool or job declarator hands them the coinbase outputs as
-serialized `TxOut`s (`coinbase_tx_outputs`). The pool and JDC applications
-(now in the separate `stratum-mining/sv2-apps` repository) build those outputs
-from a script set in their config. A BTCX P2MR payout should therefore be a
-config value, a raw script such as
+The SRI pool takes its payout as a descriptor in `coinbase_reward_script`.
+rust-bitcoin only knows Bitcoin's HRPs, so `addr(tbtcx1…)` failed. The patch
+decodes `tbtcx` segwit addresses (any witness version, including P2MR v2) and
+marks them not for mainnet. A new test checks the same P2MR output given as a
+`tbtcx1z…` address, a `bcrt1z…` address and `raw(5220…)` against the BTCX
+wallet profile vector. The protocol crates in stratum-mining/stratum never
+parse addresses, so they need no change.
 
-    52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b
+Templates come from the node over Bitcoin Core's IPC interface (Core 32 in
+BTCX's `core/`). Build BTCX with `-DENABLE_IPC=ON` and run `bitcoin-node
+-ipcbind=unix`; the pool's `[template_provider_type.BitcoinCoreIpc]` points at
+the node's data directory.
 
-(the vector address `tbtcx1znm729…` from
-[`vectors/btcx-wallet-vectors.json`](../vectors/btcx-wallet-vectors.json)),
-provided the app's config accepts raw scripts and not only addresses or
-descriptors it decodes itself. That has not been checked.
+End to end (CI, [`../tools/e2e/run_e2e.py`](../tools/e2e/run_e2e.py)): the SRI
+pool gets templates from a regtest BTCX `bitcoin-node` over IPC, the SRI
+translator connects to it, a stratum v1 client mines through the translator a
+block whose coinbase pays a P2MR address, the node accepts it, and the matured
+coinbase is spent with an ML-DSA-87 signature.
 
-What does need changing is the Template Provider: SRI talks to a Bitcoin Core
-fork with the Stratum V2 template interface (Sjors Provoost's `sv2` branch, now
-the IPC interface in Core 30+). BTCX's `core/` is based on Core with IPC, so the
-expected work is building BTCX with `-DENABLE_IPC=ON` and checking that
-templates carry the BTCX witness commitment. This has not been tested yet.
+    integrations/tools/apply.sh integrations/stratum-v2 /tmp/work
+    cd /tmp/work/sv2-apps/stratum-apps && cargo test --lib coinbase_output
+
+Example pool config line for btcxtest:
+
+    coinbase_reward_script = "addr(tbtcx1z…)"

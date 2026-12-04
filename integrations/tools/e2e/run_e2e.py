@@ -73,12 +73,16 @@ class RPC:
 
 
 class Node:
-    def __init__(self, bitcoind):
+    def __init__(self, bitcoind, extra_args=()):
         self.dir = tempfile.mkdtemp(prefix="btcx-e2e-")
+        # bitcoin-node (built with -DENABLE_IPC=ON) also serves the IPC socket Stratum V2 templates come from
+        self.ipc = os.path.basename(bitcoind) == "bitcoin-node"
+        if self.ipc:
+            extra_args = (*extra_args, "-ipcbind=unix")
         self.rpc_port, self.p2p_port = free_port(), free_port()
         self.proc = subprocess.Popen([bitcoind, "-regtest", f"-datadir={self.dir}", f"-rpcport={self.rpc_port}", f"-port={self.p2p_port}",
                                       f"-rpcuser={RPC_USER}", f"-rpcpassword={RPC_PASS}", "-server", "-listen=0", "-txindex",
-                                      "-fallbackfee=0.0001", "-printtoconsole=0"], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+                                      "-fallbackfee=0.0001", "-printtoconsole=0", *extra_args], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
         self.rpc = RPC(self.rpc_port)
         for _ in range(120):
             try:
@@ -260,6 +264,17 @@ def check_bitcoinjs(node, lib_dir):
     return {"address": info["address"], **node.accept_and_mine(signed)}
 
 
+def check_nbitcoin(node, tool):
+    """tool: the NBitcoinE2E binary (tools/e2e/nbitcoin) built against the patched NBitcoin."""
+    info = json.loads(subprocess.check_output([tool, "address", ROOT_SEED.hex()], text=True))
+    want = ref.single_key_p2mr(ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 11)).pubkey).address(ref.BTCX_REGTEST)
+    if info["address"] != want:
+        raise RuntimeError(f"NBitcoin address {info['address']} differs from the reference {want}")
+    txid, vout, sats, spk = node.fund(info["address"])
+    signed = subprocess.check_output([tool, "sign", ROOT_SEED.hex(), node.unsigned_spend(txid, vout, sats), str(sats)], text=True).split()[-1]
+    return {"address": info["address"], **node.accept_and_mine(signed)}
+
+
 # --- ckpool ----------------------------------------------------------------
 
 def sha256d(b):
@@ -379,6 +394,87 @@ def mine_via_stratum(node, port, username, t, k, proc, logpath):
     return {"payout": t.address(ref.BTCX_REGTEST), "block_height": blk["height"], "coinbase_p2mr_sat": sats, "matured_spend": spend}
 
 
+# Development keys from sv2-apps' config examples (the authority's secret key is public).
+SV2_DEV_KEYS = {
+    "static_private_key": "2Zdzjqd9c7EB4C9FBuqyDNzErruL4DNrJHoL5jhdE6QVArUTR8",
+    "certificate": "11HpWbvGUzBwSTTVZMX6Dc1bVAupxFfvzkFqWfcQzXwVWWeCFQ6rQTDtrNbv4ncSx11gBb1trRbuhuCuXNptqbQBHnyx4VJKULV9e4AWew",
+    "authority_public_key": "9auqWEzQDVyd2oe1JVGFLMLHZtCo2FFqZwtKA5gd9xbuEu7PH72",
+}
+
+
+def check_sv2(node, pool_bin, tproxy_bin):
+    """SRI pool (Stratum V2, templates over the node's IPC socket) paying a P2MR coinbase,
+    reached through the SRI translator by a stratum v1 miner."""
+    if not node.ipc:
+        raise RuntimeError("the Stratum V2 check needs bitcoin-node built with -DENABLE_IPC=ON (--bitcoind)")
+    k = ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 12))
+    t = ref.single_key_p2mr(k.pubkey)
+    payout = t.address(ref.BTCX_REGTEST)
+    work = tempfile.mkdtemp(prefix="btcx-sv2-")
+    pool_port, sv1_port = free_port(), free_port()
+    with open(os.path.join(work, "pool.toml"), "w") as f:
+        f.write("".join(f'{k_} = "{v}"\n' for k_, v in SV2_DEV_KEYS.items()) + f"""listen_address = "127.0.0.1:{pool_port}"
+coinbase_reward_script = "addr({payout})"
+server_id = 1
+pool_signature = "BTCX e2e"
+shares_per_minute = 6.0
+share_batch_size = 10
+
+[template_provider_type.BitcoinCoreIpc]
+version = 32
+network = "regtest"
+data_dir = "{node.dir}"
+fee_threshold = 100
+min_interval = 5
+""")
+    with open(os.path.join(work, "tproxy.toml"), "w") as f:
+        f.write(f"""downstream_address = "127.0.0.1"
+downstream_port = {sv1_port}
+max_supported_version = 2
+min_supported_version = 2
+downstream_extranonce2_size = 4
+verify_payout = false
+aggregate_channels = true
+supported_extensions = []
+
+[downstream_difficulty_config]
+min_individual_miner_hashrate = 100000.0
+shares_per_minute = 6.0
+enable_vardiff = false
+job_keepalive_interval_secs = 60
+
+[[upstreams]]
+address = "127.0.0.1"
+port = {pool_port}
+authority_pubkey = "{SV2_DEV_KEYS['authority_public_key']}"
+user_identity = "btcx-e2e"
+""")
+    logpath = os.path.join(work, "sv2.log")
+    log = open(logpath, "w")
+    pool = subprocess.Popen([pool_bin, "-c", os.path.join(work, "pool.toml")], stdout=log, stderr=subprocess.STDOUT)
+    tproxy = None
+    try:
+        for _ in range(60):   # the translator gives up if the pool is not listening yet
+            try:
+                socket.create_connection(("127.0.0.1", pool_port), timeout=1).close()
+                break
+            except OSError:
+                if pool.poll() is not None:
+                    raise RuntimeError("SRI pool exited: " + open(logpath).read()[-3000:])
+                time.sleep(0.5)
+        tproxy = subprocess.Popen([tproxy_bin, "-c", os.path.join(work, "tproxy.toml")], stdout=log, stderr=subprocess.STDOUT)
+        return mine_via_stratum(node, sv1_port, "btcx-e2e.worker", t, k, tproxy, logpath)
+    finally:
+        for p_ in (tproxy, pool):
+            if p_:
+                p_.terminate()
+                try:
+                    p_.wait(10)
+                except subprocess.TimeoutExpired:
+                    p_.kill()
+        log.close()
+
+
 def check_ckpool(node, ckpool_bin):
     k = ref.pq_keygen("mldsa87", ref.pq_hd_seed(ROOT_SEED, "mldsa87", 0, 0, 7))
     t = ref.single_key_p2mr(k.pubkey)
@@ -472,8 +568,11 @@ def main():
     ap.add_argument("--public-pool", help="public-pool checkout with the BTCX patch, built (npm run build)")
     ap.add_argument("--datum", help="datum_gateway binary built with the BTCX patch")
     ap.add_argument("--embit", help="embit src/ directory with the BTCX patches")
+    ap.add_argument("--sv2-pool", help="SRI pool_sv2 binary with the BTCX patch (needs --bitcoind pointing at bitcoin-node with IPC)")
+    ap.add_argument("--sv2-translator", help="SRI translator_sv2 binary")
+    ap.add_argument("--nbitcoin", help="NBitcoinE2E binary (tools/e2e/nbitcoin) built against the patched NBitcoin")
     a = ap.parse_args()
-    for k in ("bitcoind", "electrum", "bdk_example", "ckpool", "embit", "bitcoinjs", "public_pool", "datum"):
+    for k in ("bitcoind", "electrum", "bdk_example", "ckpool", "embit", "bitcoinjs", "public_pool", "datum", "nbitcoin", "sv2_pool", "sv2_translator"):
         if getattr(a, k):
             setattr(a, k, os.path.abspath(getattr(a, k)))
     node = Node(a.bitcoind)
@@ -487,6 +586,10 @@ def main():
         checks.append(("drongo", lambda: check_drongo(node, a.drongo_classpath)))
     if a.bitcoinjs:
         checks.append(("bitcoinjs", lambda: check_bitcoinjs(node, a.bitcoinjs)))
+    if a.sv2_pool:
+        checks.append(("stratum-v2", lambda: check_sv2(node, a.sv2_pool, a.sv2_translator)))
+    if a.nbitcoin:
+        checks.append(("nbitcoin", lambda: check_nbitcoin(node, a.nbitcoin)))
     if a.embit:
         checks.append(("embit", lambda: check_embit(node, a.embit)))
     if a.public_pool:

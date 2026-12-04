@@ -26,5 +26,5 @@ patches=("$dir"/patches/*.patch)
 if [ ${#patches[@]} -eq 0 ]; then
   echo "$NAME: no patches (scaffold only), checked out $BASE_COMMIT"; exit 0
 fi
-git -c user.name="${GIT_AUTHOR_NAME:-btcx}" -c user.email="${GIT_AUTHOR_EMAIL:-btcx@localhost}" am --quiet --3way "${patches[@]}"
+git -c user.name="${GIT_AUTHOR_NAME:-btcx}" -c user.email="${GIT_AUTHOR_EMAIL:-btcx@localhost}" am --quiet --3way --keep-cr "${patches[@]}"
 echo "$NAME: applied ${#patches[@]} patch(es) on $BASE_COMMIT in $work/$name (branch $BRANCH)"

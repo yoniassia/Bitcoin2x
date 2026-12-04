@@ -16,8 +16,8 @@ by hand (below).
 
 * **Tested end to end**: in CI, the integration derives a P2MR address, a real
   BTCX node funds it, the integration signs the post-quantum spend and the node
-  accepts and mines it (for ckpool: mines a block paying a P2MR address and
-  spends the coinbase).
+  accepts and mines it (for pools: the pool builds a block template paying a
+  P2MR address, a stratum miner solves it, and the matured coinbase is spent).
 * **Patch with unit tests**: applies upstream and passes its own tests plus new
   BTCX tests, but has not been run against a node.
 * **Proposal**: no code; README explains what would change and PR.md is the
@@ -31,9 +31,9 @@ by hand (below).
 | Electrum (+ ElectrumX) | [spesmilo/electrum](https://github.com/spesmilo/electrum), [spesmilo/electrumx](https://github.com/spesmilo/electrumx) | [electrum](electrum/) | Tested end to end (ElectrumX: patch, unit-checked) | not submitted yet ([draft](electrum/PR.md), [ElectrumX](electrum/electrumx/PR.md)) |
 | Sparrow (drongo) | [sparrowwallet/drongo](https://github.com/sparrowwallet/drongo), [sparrowwallet/sparrow](https://github.com/sparrowwallet/sparrow) | [sparrow](sparrow/) | drongo tested end to end; app patch not built | not submitted yet ([draft](sparrow/drongo/PR.md), [app](sparrow/PR.md)) |
 | BDK | [bitcoindevkit/bdk_wallet](https://github.com/bitcoindevkit/bdk_wallet) | [bdk](bdk/) | Crate and example wallet tested end to end; upstream is a proposal | not submitted yet ([draft](bdk/PR.md)) |
-| BlueWallet (bitcoinjs-lib) | [BlueWallet/BlueWallet](https://github.com/BlueWallet/BlueWallet), [bitcoinjs/bitcoinjs-lib](https://github.com/bitcoinjs/bitcoinjs-lib) | [bluewallet](bluewallet/) | bitcoinjs-lib patch with unit tests; app is a proposal | not submitted yet ([draft](bluewallet/bitcoinjs-lib/PR.md)) |
-| Specter (embit) | [cryptoadvance/specter-desktop](https://github.com/cryptoadvance/specter-desktop), [diybitcoinhardware/embit](https://github.com/diybitcoinhardware/embit) | [specter](specter/) | embit patch with unit tests | not submitted yet ([draft](specter/PR.md)) |
-| Wasabi | [WalletWasabi/WalletWasabi](https://github.com/WalletWasabi/WalletWasabi) | [wasabi](wasabi/) | Proposal | not submitted yet ([draft](wasabi/PR.md)) |
+| BlueWallet (bitcoinjs-lib) | [BlueWallet/BlueWallet](https://github.com/BlueWallet/BlueWallet), [bitcoinjs/bitcoinjs-lib](https://github.com/bitcoinjs/bitcoinjs-lib) | [bluewallet](bluewallet/) | bitcoinjs-lib tested end to end; app is a proposal | not submitted yet ([draft](bluewallet/bitcoinjs-lib/PR.md)) |
+| Specter (embit) | [cryptoadvance/specter-desktop](https://github.com/cryptoadvance/specter-desktop), [diybitcoinhardware/embit](https://github.com/diybitcoinhardware/embit) | [specter](specter/) | embit tested end to end | not submitted yet ([draft](specter/PR.md)) |
+| Wasabi | [WalletWasabi/WalletWasabi](https://github.com/WalletWasabi/WalletWasabi), [MetacoSA/NBitcoin](https://github.com/MetacoSA/NBitcoin) | [wasabi](wasabi/) | NBitcoin tested end to end; Wasabi app is a proposal | not submitted yet ([NBitcoin draft](wasabi/nbitcoin/PR.md), [app](wasabi/PR.md)) |
 | Nunchuk | [nunchuk-io/libnunchuk](https://github.com/nunchuk-io/libnunchuk) | [nunchuk](nunchuk/) | Proposal | not submitted yet ([draft](nunchuk/PR.md)) |
 | Blockstream Green | [Blockstream/gdk](https://github.com/Blockstream/gdk) | [blockstream-green](blockstream-green/) | Proposal | not submitted yet ([draft](blockstream-green/PR.md)) |
 | Liana | [wizardsardine/liana](https://github.com/wizardsardine/liana) | [liana](liana/) | Proposal (needs a P2MR miniscript descriptor) | not submitted yet ([draft](liana/PR.md)) |
@@ -43,9 +43,9 @@ by hand (below).
 | Project | Upstream | Folder | Status | Upstream PR |
 |---|---|---|---|---|
 | ckpool | [bitbucket.org/ckolivas/ckpool](https://bitbucket.org/ckolivas/ckpool) | [ckpool](ckpool/) | Tested end to end | not submitted yet ([draft](ckpool/PR.md)) |
-| public-pool | [benjamin-wilson/public-pool](https://github.com/benjamin-wilson/public-pool) | [public-pool](public-pool/) | Patch with unit tests | not submitted yet ([draft](public-pool/PR.md)) |
-| DATUM Gateway | [OCEAN-xyz/datum_gateway](https://github.com/OCEAN-xyz/datum_gateway) | [datum](datum/) | Patch with unit tests | not submitted yet ([draft](datum/PR.md)) |
-| Stratum V2 (SRI) | [stratum-mining/stratum](https://github.com/stratum-mining/stratum) | [stratum-v2](stratum-v2/) | Should work by configuration; untested | n/a |
+| public-pool | [benjamin-wilson/public-pool](https://github.com/benjamin-wilson/public-pool) | [public-pool](public-pool/) | Tested end to end | not submitted yet ([draft](public-pool/PR.md)) |
+| DATUM Gateway | [OCEAN-xyz/datum_gateway](https://github.com/OCEAN-xyz/datum_gateway) | [datum](datum/) | Tested end to end | not submitted yet ([draft](datum/PR.md)) |
+| Stratum V2 (SRI) | [stratum-mining/sv2-apps](https://github.com/stratum-mining/sv2-apps) | [stratum-v2](stratum-v2/) | Tested end to end (pool + translator, templates over the node's IPC) | not submitted yet ([draft](stratum-v2/PR.md)) |
 
 ## Using a patch
 
@@ -56,7 +56,8 @@ cd work/electrum && python -m pytest tests/test_p2mr.py
 
 Each folder's README has its build and test commands. The end-to-end harness
 is [tools/e2e/run_e2e.py](tools/e2e/run_e2e.py); it needs a BTCX `bitcoind`
-built from [core/](../core/).
+built from [core/](../core/), or `bitcoin-node` (built with `-DENABLE_IPC=ON`)
+for the Stratum V2 check.
 
 ## Submitting upstream
 

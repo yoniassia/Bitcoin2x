@@ -1,0 +1,684 @@
+From caa9be10b69373d3231d812b264724a5cb22c5b5 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 00:46:30 +0000
+Subject: [PATCH] Add BIP 360 P2MR addresses and script-path signing, and the
+ BTCX test networks
+
+P2MRAddress (witness v2, 32-byte program) behind a new Bech32Type.P2MR_ADDRESS that only networks registering an encoder parse; P2MR tree helpers, the script-path sighash and the BTCX wallet profile's HD and key-generation seeds; P2MRSingleKey with SignInput taking the post-quantum signer as a callback; SHAKE256; NBitcoin.Altcoins.BTCX (btcxtest and regtest). Tested against the BTCX wallet profile vectors.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ NBitcoin.Altcoins/AltcoinNetworkSets.cs       |   2 +
+ NBitcoin.Altcoins/BTCX.cs                     | 106 ++++++++++
+ NBitcoin.Tests/P2MRTests.cs                   | 113 +++++++++++
+ NBitcoin.Tests/P2MRVectors.cs                 |  27 +++
+ .../crypto/digests/ShakeDigest.cs             |  36 ++++
+ NBitcoin/NBitcoin.csproj                      |   1 +
+ NBitcoin/Network.cs                           |  30 +--
+ NBitcoin/P2MR.cs                              | 181 ++++++++++++++++++
+ NBitcoin/P2MRAddress.cs                       |  61 ++++++
+ 9 files changed, 542 insertions(+), 15 deletions(-)
+ create mode 100644 NBitcoin.Altcoins/BTCX.cs
+ create mode 100644 NBitcoin.Tests/P2MRTests.cs
+ create mode 100644 NBitcoin.Tests/P2MRVectors.cs
+ create mode 100644 NBitcoin/BouncyCastle/crypto/digests/ShakeDigest.cs
+ create mode 100644 NBitcoin/P2MR.cs
+ create mode 100644 NBitcoin/P2MRAddress.cs
+
+diff --git a/NBitcoin.Altcoins/AltcoinNetworkSets.cs b/NBitcoin.Altcoins/AltcoinNetworkSets.cs
+index 01fb7f8c..e436280f 100644
+--- a/NBitcoin.Altcoins/AltcoinNetworkSets.cs
++++ b/NBitcoin.Altcoins/AltcoinNetworkSets.cs
+@@ -45,6 +45,8 @@ namespace NBitcoin.Altcoins
+ 		public static Neblio Neblio { get; } = Neblio.Instance;
+ 		public static Triptourcoin Triptourcoin { get; } = Triptourcoin.Instance;
+ 		public static WAM WAM { get; } = WAM.Instance;
++		// BTCX (BIP 360 P2MR test network) has no mainnet, so it is not listed in GetAll().
++		public static BTCX BTCX { get; } = BTCX.Instance;
+ 
+ 		public static IEnumerable<INetworkSet> GetAll()
+ 		{
+diff --git a/NBitcoin.Altcoins/BTCX.cs b/NBitcoin.Altcoins/BTCX.cs
+new file mode 100644
+index 00000000..78075bda
+--- /dev/null
++++ b/NBitcoin.Altcoins/BTCX.cs
+@@ -0,0 +1,106 @@
++using System;
++using NBitcoin.DataEncoders;
++
++namespace NBitcoin.Altcoins
++{
++	/// <summary>
++	/// BTCX: the Bitcoin2x post-quantum test network (BIP 360 Pay-to-Merkle-Root outputs with
++	/// ML-DSA signatures through OP_CHECKSIGPQ). There is no BTCX mainnet: <see cref="NetworkSetBase.Mainnet"/> is null.
++	/// Testnet is btcxtest; Regtest is a BTCX node's regtest, which enforces P2MR from block 0 and
++	/// keeps Bitcoin's regtest prefixes. Addresses, base58 and BIP 32 versions are Bitcoin testnet's
++	/// except the bech32 prefix, tbtcx.
++	/// </summary>
++	// Reference: https://github.com/yoniassia/Bitcoin2x (core/src/kernel/chainparams.cpp, docs/btcxtest.md)
++	public class BTCX : NetworkSetBase
++	{
++		public static BTCX Instance { get; } = new();
++		public override string CryptoCode => "BTCX";
++
++		private BTCX() { }
++
++		protected override NetworkBuilder CreateMainnet() => null;
++
++		static NetworkBuilder Common(NetworkBuilder builder, string hrp)
++		{
++			var encoder = Encoders.Bech32(hrp);
++			return builder
++				.SetBase58Bytes(Base58Type.PUBKEY_ADDRESS, [111])
++				.SetBase58Bytes(Base58Type.SCRIPT_ADDRESS, [196])
++				.SetBase58Bytes(Base58Type.SECRET_KEY, [239])
++				.SetBase58Bytes(Base58Type.EXT_PUBLIC_KEY, [0x04, 0x35, 0x87, 0xCF])
++				.SetBase58Bytes(Base58Type.EXT_SECRET_KEY, [0x04, 0x35, 0x83, 0x94])
++				.SetBech32(Bech32Type.WITNESS_PUBKEY_ADDRESS, encoder)
++				.SetBech32(Bech32Type.WITNESS_SCRIPT_ADDRESS, encoder)
++				.SetBech32(Bech32Type.TAPROOT_ADDRESS, encoder)
++				.SetBech32(Bech32Type.P2MR_ADDRESS, encoder);
++		}
++
++		protected override NetworkBuilder CreateTestnet()
++		{
++			var builder = new NetworkBuilder()
++				.SetName("btcx-test")
++				.AddAlias("btcx-testnet")
++				.AddAlias("btcxtest")
++				.SetConsensus(new Consensus
++				{
++					SubsidyHalvingInterval = 210000,
++					MajorityEnforceBlockUpgrade = 51,
++					MajorityRejectBlockOutdated = 75,
++					MajorityWindow = 100,
++					PowLimit = new Target(new uint256("000000ffff000000000000000000000000000000000000000000000000000000")),
++					PowTargetTimespan = TimeSpan.FromSeconds(14 * 24 * 60 * 60),
++					PowTargetSpacing = TimeSpan.FromSeconds(10 * 60),
++					PowAllowMinDifficultyBlocks = true,
++					PowNoRetargeting = false,
++					RuleChangeActivationThreshold = 1512,
++					MinerConfirmationWindow = 2016,
++					CoinbaseMaturity = 100,
++					SupportSegwit = true,
++					SupportTaproot = true,
++				})
++				.SetMagic(0xd258b7f3)
++				.SetPort(19777)
++				.SetRPCPort(19776)
++				.SetGenesis(BTCXTEST_GENESIS)
++				.AddDNSSeeds([
++					new DNSSeedData("seed.testnet.bitcoin2x.org", "seed.testnet.bitcoin2x.org"),
++					new DNSSeedData("seed2.testnet.bitcoin2x.org", "seed2.testnet.bitcoin2x.org"),
++				]);
++			return Common(builder, "tbtcx");
++		}
++
++		protected override NetworkBuilder CreateRegtest()
++		{
++			var builder = new NetworkBuilder()
++				.SetName("btcx-reg")
++				.AddAlias("btcx-regtest")
++				.SetConsensus(new Consensus
++				{
++					SubsidyHalvingInterval = 150,
++					MajorityEnforceBlockUpgrade = 750,
++					MajorityRejectBlockOutdated = 950,
++					MajorityWindow = 1000,
++					PowLimit = new Target(new uint256("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")),
++					PowTargetTimespan = TimeSpan.FromSeconds(14 * 24 * 60 * 60),
++					PowTargetSpacing = TimeSpan.FromSeconds(10 * 60),
++					PowAllowMinDifficultyBlocks = true,
++					PowNoRetargeting = true,
++					RuleChangeActivationThreshold = 108,
++					MinerConfirmationWindow = 144,
++					CoinbaseMaturity = 100,
++					SupportSegwit = true,
++					SupportTaproot = true,
++				})
++				.SetMagic(0xDAB5BFFA)
++				.SetPort(18444)
++				.SetRPCPort(18443)
++				.SetGenesis(REGTEST_GENESIS);
++			return Common(builder, "bcrt");
++		}
++
++		// Bitcoin testnet4's genesis block (btcxtest shares its history up to the fork height).
++		const string BTCXTEST_GENESIS = "0100000000000000000000000000000000000000000000000000000000000000000000004e7b2b9128fe0291db0693af2ae418b767e657cd407e80cb1434221eaea7a07a046f3566ffff001dbb0c78170101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff5504ffff001d01044c4c30332f4d61792f323032342030303030303030303030303030303030303030303165626435386332343439373062336161396437383362623030313031316662653865613865393865303065ffffffff0100f2052a010000002321000000000000000000000000000000000000000000000000000000000000000000ac00000000";
++		// Bitcoin regtest's genesis block.
++		const string REGTEST_GENESIS = "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f20020000000101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000";
++	}
++}
+diff --git a/NBitcoin.Tests/P2MRTests.cs b/NBitcoin.Tests/P2MRTests.cs
+new file mode 100644
+index 00000000..056a42d7
+--- /dev/null
++++ b/NBitcoin.Tests/P2MRTests.cs
+@@ -0,0 +1,113 @@
++using System;
++using System.Linq;
++using NBitcoin.Altcoins;
++using NBitcoin.DataEncoders;
++using Newtonsoft.Json.Linq;
++using Xunit;
++
++namespace NBitcoin.Tests
++{
++	// Checks NBitcoin's BIP 360 P2MR support against the BTCX wallet profile vectors
++	// (integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x).
++	public class P2MRTests
++	{
++		static byte[] H(string hex) => Encoders.Hex.DecodeData(hex);
++		static string X(byte[] b) => Encoders.Hex.EncodeData(b);
++		static string X(uint256 u) => Encoders.Hex.EncodeData(u.ToBytes());
++
++		[Fact]
++		[Trait("UnitTest", "UnitTest")]
++		public void HDSeedMatchesVectors()
++		{
++			foreach (var v in P2MRVectors.HD)
++			{
++				var seed = P2MR.HDSeed(H(v.root), (P2MR.Algorithm)v.algo, v.a, v.c, v.i);
++				Assert.Equal(v.seed, X(seed));
++			}
++		}
++
++		[Fact]
++		[Trait("UnitTest", "UnitTest")]
++		public void KeyGenSeedMatchesVector()
++		{
++			var xi = P2MR.KeyGenSeed(P2MR.Algorithm.MLDSA44, H(P2MRVectors.MLDSA44_pq_seed));
++			Assert.Equal(P2MRVectors.MLDSA44KeyGenSeed, X(xi));
++		}
++
++		[Fact]
++		[Trait("UnitTest", "UnitTest")]
++		public void SingleKeyTemplateMatchesVector()
++		{
++			var k = new P2MRSingleKey(H(P2MRVectors.MLDSA44PubKey));
++			Assert.Equal(P2MR.Algorithm.MLDSA44, k.Algorithm);
++			Assert.Equal(P2MRVectors.MLDSA44_leaf_hash, X(k.LeafHash));
++			Assert.Equal(P2MRVectors.MLDSA44_padding_script, X(k.PaddingScript.ToBytes()));
++			Assert.Equal(P2MRVectors.MLDSA44_merkle_root, X(k.MerkleRoot));
++			Assert.Equal(P2MRVectors.MLDSA44_script_pubkey, X(k.ScriptPubKey.ToBytes()));
++			Assert.Equal(P2MRVectors.MLDSA44_control_block, X(k.ControlBlock));
++			Assert.True(P2MR.IsP2MR(k.ScriptPubKey));
++			Assert.Equal(k.MerkleRoot, P2MR.RootFromControlBlock(k.ControlBlock, k.LeafHash));
++			Assert.Equal(1 + 2 + 1312 + 1, k.LeafScript.Length); // OP_PUSHDATA2, length, key, OP_CHECKSIGPQ
++		}
++
++		[Fact]
++		[Trait("UnitTest", "UnitTest")]
++		public void AddressesRoundTripOnBTCXNetworks()
++		{
++			var k = new P2MRSingleKey(H(P2MRVectors.MLDSA44PubKey));
++			var nets = new[] { (BTCX.Instance.Testnet, P2MRVectors.MLDSA44_address_btcxtest), (BTCX.Instance.Regtest, P2MRVectors.MLDSA44_address_regtest) };
++			foreach (var (net, expected) in nets)
++			{
++				Assert.Equal(expected, k.GetAddress(net).ToString());
++				var parsed = BitcoinAddress.Create(expected, net);
++				var p2mr = Assert.IsType<P2MRAddress>(parsed);
++				Assert.Equal(k.MerkleRoot, p2mr.MerkleRoot);
++				Assert.Equal(k.ScriptPubKey, parsed.ScriptPubKey);
++			}
++			Assert.Same(BTCX.Instance.Testnet, Network.GetNetwork("btcxtest"));
++			Assert.ThrowsAny<FormatException>(() => BitcoinAddress.Create(P2MRVectors.MLDSA44_address_btcxtest, Network.TestNet));
++		}
++
++		[Fact]
++		[Trait("UnitTest", "UnitTest")]
++		public void SignatureHashMatchesVectors()
++		{
++			var cases = JArray.Parse(P2MRVectors.SighashJson);
++			Assert.NotEmpty(cases);
++			foreach (var c in cases)
++			{
++				var t = c["tx"];
++				var tx = Network.RegTest.CreateTransaction();
++				tx.Version = (uint)t["version"];
++				tx.LockTime = new LockTime((uint)t["locktime"]);
++				foreach (var i in t["vin"])
++					tx.Inputs.Add(new TxIn(new OutPoint(uint256.Parse((string)i["txid"]), (uint)i["vout"])) { Sequence = (uint)i["sequence"] });
++				foreach (var o in t["vout"])
++					tx.Outputs.Add(new TxOut(Money.Satoshis((long)o["value"]), new Script(H((string)o["script_pubkey"]))));
++				var spent = c["spent"].Select(o => new TxOut(Money.Satoshis((long)o["value"]), new Script(H((string)o["script_pubkey"])))).ToArray();
++				var hash = P2MR.SignatureHash(tx, (int)c["index"], spent, new uint256(H((string)c["leaf_hash"])), (TaprootSigHash)(int)c["hash_type"]);
++				Assert.Equal((string)c["sighash"], X(hash));
++			}
++		}
++
++		[Fact]
++		[Trait("UnitTest", "UnitTest")]
++		public void SignInputBuildsP2MRWitness()
++		{
++			var k = new P2MRSingleKey(H(P2MRVectors.MLDSA44PubKey));
++			var tx = Network.RegTest.CreateTransaction();
++			tx.Inputs.Add(new TxIn(new OutPoint(uint256.One, 0)));
++			tx.Outputs.Add(new TxOut(Money.Satoshis(90_000), k.ScriptPubKey));
++			var spent = new[] { new TxOut(Money.Satoshis(100_000), k.ScriptPubKey) };
++			byte[] signed = null;
++			k.SignInput(tx, 0, spent, msg => { signed = msg; return new byte[2420]; });
++			Assert.Equal(P2MR.SignatureHash(tx, 0, spent, k.LeafHash).ToBytes(), signed);
++			var w = tx.Inputs[0].WitScript.Pushes.ToArray();
++			Assert.Equal(3, w.Length);
++			Assert.Equal(2420, w[0].Length);
++			Assert.Equal(k.LeafScript.ToBytes(), w[1]);
++			Assert.Equal(k.ControlBlock, w[2]);
++			Assert.Equal(986, k.InputVirtualSize());
++		}
++	}
++}
+diff --git a/NBitcoin.Tests/P2MRVectors.cs b/NBitcoin.Tests/P2MRVectors.cs
+new file mode 100644
+index 00000000..04dc5157
+--- /dev/null
++++ b/NBitcoin.Tests/P2MRVectors.cs
+@@ -0,0 +1,27 @@
++// Generated from integrations/vectors/btcx-wallet-vectors.json (yoniassia/Bitcoin2x), BTCX wallet profile draft v1
++namespace NBitcoin.Tests
++{
++	static class P2MRVectors
++	{
++		public const string MLDSA44PubKey = "6f5b90dc73b470a638598f08f72d86e3901dd2caabd2714f06d1c44a5ebf8440804c5621c20a58e59823c5f16cd2e23743c6da0c795ca292f3e6f1c3161249d87af11dbb5b57b6d59c7d0b5aea9702a793111bc8d66fe60018a5a16157735ceafd6efec4523a14a5b1636a202b19520ac063867c3c49e02dc767d122ab71b84d7681b9b76209c1a286ad7ce98236c77e8fd995b09c31abfca20fa02395c05365cab47702ddc4783574461091d33cd2a77a00b676c89952a63ad0381d74be1dd7ecb1e476ca48b61a083cc271111969cbe7c552045046b14529296f74b7ec186ca3ead7bacc95bd742bb5d7918f1b390f7a57f9af198b4dd7cd1543c5e5ab9d7669da07ca107191b1d87480a9ace88a1736a831738ec93825202c41073c0618f3821fe1a4bd0a5fdae8f4b3d68d7959136b1c4af810a3fb2d7b725acf6edad56b9156f16f29e32beaedac347944ed603a747043825f44b479ec3e6c2cef0752ee98e4c2472f5df31d478263162cede976f8424a5eebf2322ce5f40304f68a4f50b700645887cc0d68710f60081bf57261db5ce604c6b3e9d94decbd4357bbab7585680958a35d240673b209b4d66fa4f9612fbc726a35edd5513ff062925ecf148c69271dbe1f039b93e2f520fe55e89a5b6d6e1988f96ba88d72cfc0dc9dd932a7284d2df72b036e7851a7a2bec77e324ca22e70d3897fbcb162cd48fffc42176fdd591f498f41f6185f140bd9be4b059a3d10220192e46b7e3c32b9144d2644b9ad7c372c2d1751e12e1d43931458952806fb4d3fe6177b1c9d5a7cdb974b4066af8ef83bced1c37a9d4c2403c67bb6b8abaa49041b6f71ada9c1281d584baf499751cb133581d59c112d45144d69ac2daf2be536113c00fdc806e2150ce7455c0fafd726dcfae43b82f6ad0730fc8692e4c9f4c0aa7899f119c3f77ff10e1ace9f0e1eed770c75b883d64aa84396c200c46c6889a992985654e4c9d26e61b95e1b69f894317103ba4a4e6cc2db43c1d6c62890c39163683d3a4690bb885cd18f85ac5f2f7d5dddfc4c7c618ca137826cb3bd3a32807e770982efcde748eb58826057723f43243f07c5cc4c962725cefbbad36314cadab6686e2e3b11601357f9f2685c65f976c2aa15393a9d74677506ff62b587184b26e1f8da92a2b103aec4c0708220c4aea7ffb48a7841c464cd1f32a1b0fb6762a1e40d308655de67729f6d69eb36f8f13a9eb9bbffe988bb3c6b540eb821015707376307dac235f13b47921a35dbfa6db2d97ca63c36611a66f90e5c017a3dabbfa26aa15f39ae19acd63fad7a29bbf2d73f1913aa00da33c3b33c9c51bdbcab8a8dfe87f8e72112bd2d2199179b2ec2dc9bdef51746780791d7b79148b59f074a7676177478cc219a216344ec18008b931c3d290f6d6760e338024770e6807c54136058cc7b8675e158e0ec16db67c4b0d2fcadd243184f78846a6cbef2e0f9b2895c3cd672d90ab0c8ac0e95c9418542b1f69146144a0daa1fd64e423a3c361b5fa9cf3add59f7dfb79adb4a1c761e1e2d070555e1615170bb8f3a2e2407a854a8b4beae2ea8a54cd25e0e299227df86a7dd35458bc954393e0eca9954139a7e030c027010aa0d569bb5bb0e1fb287bcc50be2cf1acd7d304a73f9c17a2a901909cead9dc65cc597e29dc7e757fd339e3120d92926f3d995984b0546f68be28acccf57ed44fd94f571f46039bb0af91948c2a4fd67e6d98fd5859003e9f08140abc7259c9d45ae11c36671595126fe8b23c42f2e825a766f39859d7c6d15e912234307213a077e1e9a15ea5211a1229b582d1d237b2bfdbc4d7ca4f8ca4ad3b4032b274a2863c698";
++		public const string MLDSA44KeyGenSeed = "3f13020957df3e5457562b82580f591474a8095ba7d9e28ec005b61ca23612e8";
++		public const string MLDSA44_pq_seed = "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12";
++		public const string MLDSA44_leaf_hash = "70f12a2adaa36e0b17115176cf6cbbc4886036db7573bda1f59a120903e260fa";
++		public const string MLDSA44_padding_script = "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5";
++		public const string MLDSA44_merkle_root = "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48";
++		public const string MLDSA44_script_pubkey = "5220e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48";
++		public const string MLDSA44_control_block = "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78";
++		public const string MLDSA44_address_btcxtest = "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7";
++		public const string MLDSA44_address_regtest = "bcrt1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqvq9a8d";
++		public const string MLDSA44_root_seed = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
++		public static readonly (string root, int algo, uint a, uint c, uint i, string seed)[] HD = new[] {
++			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 2, 0u, 0u, 0u, "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7"),
++			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 2, 0u, 0u, 1u, "23428659e00f0eeffd9bf4e6569cb03e6b1e07a36654767ecf9fb83c1ea13afb"),
++			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 2, 0u, 1u, 0u, "8e4059539f67fedd8cdfa50fa9d30a3f91145e41214f63efb94ebd5bfff4d587"),
++			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 1, 0u, 0u, 0u, "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12"),
++			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 1, 0u, 0u, 1u, "517800d6ecfbdc1c764c5c611792d89921da141607ea3fa731a68fd72d77c150"),
++			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 1, 0u, 1u, 0u, "cf055574cc6d83da9a63eb722f6cdb134eca66c1121a296956bcc1a27f87eeb8"),
++		};
++		public const string SighashJson = @"[{""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 0, ""sighash"": ""0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 1, ""sighash"": ""01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 2, ""sighash"": ""bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 3, ""sighash"": ""a743cf84b1071e8c2cc559e1cf5ad781b4ebf167209a3d230e8e8012fe163437""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 129, ""sighash"": ""974cca36a559476a68ceda0dddf164cdee7c6f61ea1eb5428b2938cf775c7aeb""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 130, ""sighash"": ""9e5f1f4c7f88b31446e29f09ba52408390f155bb19647711244118eb79d40c07""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 131, ""sighash"": ""e572ab3d0f503f10cdf47f190b13f244cc3dfe3f068c2a367c958b12b04e6cd6""}]";
++	}
++}
+diff --git a/NBitcoin/BouncyCastle/crypto/digests/ShakeDigest.cs b/NBitcoin/BouncyCastle/crypto/digests/ShakeDigest.cs
+new file mode 100644
+index 00000000..8e12d435
+--- /dev/null
++++ b/NBitcoin/BouncyCastle/crypto/digests/ShakeDigest.cs
+@@ -0,0 +1,36 @@
++using System;
++
++namespace NBitcoin.BouncyCastle.Crypto.Digests
++{
++	/// <summary>
++	/// SHAKE128/SHAKE256 extendable-output functions (FIPS 202), on top of <see cref="KeccakDigest"/>.
++	/// Port of BouncyCastle's ShakeDigest (MIT licence), reduced to what NBitcoin needs.
++	/// </summary>
++	internal class ShakeDigest : KeccakDigest
++	{
++		public ShakeDigest(int bitLength) : base(bitLength == 128 || bitLength == 256 ? bitLength : throw new ArgumentException(bitLength + " not supported for SHAKE", nameof(bitLength)))
++		{
++		}
++
++		public override string AlgorithmName => "SHAKE" + fixedOutputLength;
++
++		/// <summary>Finish absorbing and write <paramref name="outLen"/> bytes of output.</summary>
++		public int OutputFinal(byte[] output, int outOff, int outLen)
++		{
++			if (!squeezing)
++				AbsorbBits(0x0F, 4);
++			Squeeze(output, outOff, (long)outLen * 8);
++			Reset();
++			return outLen;
++		}
++
++		public static byte[] Shake256(byte[] data, int outLen)
++		{
++			var d = new ShakeDigest(256);
++			d.BlockUpdate(data, 0, data.Length);
++			var o = new byte[outLen];
++			d.OutputFinal(o, 0, outLen);
++			return o;
++		}
++	}
++}
+diff --git a/NBitcoin/NBitcoin.csproj b/NBitcoin/NBitcoin.csproj
+index 78ca4977..4df6af32 100644
+--- a/NBitcoin/NBitcoin.csproj
++++ b/NBitcoin/NBitcoin.csproj
+@@ -71,6 +71,7 @@
+     <Compile Include="BouncyCastle\crypto\digests\Sha256Digest.cs"></Compile>
+     <Compile Include="BouncyCastle\crypto\digests\KeccakDigest.cs"></Compile>
+     <Compile Include="BouncyCastle\crypto\digests\Sha3Digest.cs"></Compile>
++    <Compile Include="BouncyCastle\crypto\digests\ShakeDigest.cs"></Compile>
+     <Compile Include="BouncyCastle\crypto\digests\GeneralDigest.cs"></Compile>
+     <Compile Include="BouncyCastle\crypto\util\Pack.cs"></Compile>
+   </ItemGroup>
+diff --git a/NBitcoin/Network.cs b/NBitcoin/Network.cs
+index ec058228..8e7efed2 100644
+--- a/NBitcoin/Network.cs
++++ b/NBitcoin/Network.cs
+@@ -144,7 +144,9 @@ namespace NBitcoin
+ 		WITNESS_PUBKEY_ADDRESS,
+ 		WITNESS_SCRIPT_ADDRESS,
+ 		TAPROOT_ADDRESS,
+-		BLINDED_ADDRESS
++		BLINDED_ADDRESS,
++		/// <summary>BIP 360 Pay-to-Merkle-Root (witness v2)</summary>
++		P2MR_ADDRESS
+ 	}
+ 
+ 	public partial class Network
+@@ -165,7 +167,7 @@ namespace NBitcoin
+ 
+ 		public Bech32Encoder? GetBech32Encoder(Bech32Type type, bool throws)
+ 		{
+-			var encoder = bech32Encoders[(int)type];
++			var encoder = (int)type < bech32Encoders.Length ? bech32Encoders[(int)type] : null;
+ 			if (encoder == null && throws)
+ 				throw Bech32NotSupported(type);
+ 			return encoder;
+@@ -884,14 +886,10 @@ namespace NBitcoin
+ 			foreach (var kv in builder._Bech32Prefixes)
+ 			{
+ 				var index = (int)kv.Key;
+-				if (index < bech32Encoders.Count)
+-				{
+-					bech32Encoders[index] = kv.Value;
+-				}
+-				else
+-				{
+-					bech32Encoders.Add(kv.Value);
+-				}
++				// keep each encoder at the index of its Bech32Type, even if lower types are unset
++				while (bech32Encoders.Count <= index)
++					bech32Encoders.Add(null);
++				bech32Encoders[index] = kv.Value;
+ 			}
+ 			network.bech32Encoders = bech32Encoders.ToArray();
+ 
+@@ -1090,6 +1088,8 @@ namespace NBitcoin
+ 						candidate = new BitcoinWitScriptAddress(str.ToLowerInvariant(), bytes, this);
+ 					if (witVersion == 1 && bytes.Length == 32 && type == Bech32Type.TAPROOT_ADDRESS)
+ 						candidate = new TaprootAddress(str.ToLowerInvariant(), bytes, this);
++					if (witVersion == 2 && bytes.Length == 32 && type == Bech32Type.P2MR_ADDRESS)
++						candidate = new P2MRAddress(str.ToLowerInvariant(), bytes, this);
+ 					if (candidate != null && targetType.GetTypeInfo().IsAssignableFrom((candidate.GetType().GetTypeInfo())))
+ 						return candidate;
+ 				}
+@@ -1376,11 +1376,11 @@ namespace NBitcoin
+ 			}
+ 		}
+ 
+-		public Money GetReward(int nHeight)
+-		{
+-			if (nHeight < 0)
+-				throw new ArgumentOutOfRangeException(nameof(nHeight), "Height can't be negative");
+-			long nSubsidy = new Money(50 * Money.COIN);
++		public Money GetReward(int nHeight)
++		{
++			if (nHeight < 0)
++				throw new ArgumentOutOfRangeException(nameof(nHeight), "Height can't be negative");
++			long nSubsidy = new Money(50 * Money.COIN);
+ 			int halvings = nHeight / consensus.SubsidyHalvingInterval;
+ 
+ 			// Force block reward to zero when right shift is undefined.
+diff --git a/NBitcoin/P2MR.cs b/NBitcoin/P2MR.cs
+new file mode 100644
+index 00000000..c6c9b01d
+--- /dev/null
++++ b/NBitcoin/P2MR.cs
+@@ -0,0 +1,181 @@
++#nullable enable
++using NBitcoin.BouncyCastle.Crypto.Digests;
++using NBitcoin.Crypto;
++using System;
++using System.Collections.Generic;
++using System.Linq;
++
++namespace NBitcoin
++{
++	/// <summary>
++	/// BIP 360 Pay-to-Merkle-Root helpers, and the single-key post-quantum template of the
++	/// BTCX wallet profile (draft v1, https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md).
++	/// NBitcoin has no post-quantum signature code: signing takes a delegate that produces an
++	/// ML-DSA signature (pure mode, empty context) over the 32-byte signature hash.
++	/// </summary>
++	public static class P2MR
++	{
++		public const byte LeafVersionTapscript = 0xc0;
++		/// <summary>BTCX post-quantum tapscript leaf version, which adds OP_CHECKSIGPQ.</summary>
++		public const byte LeafVersionPQ = 0xc2;
++		public const byte OP_CHECKSIGPQ = 0xbb;
++
++		public enum Algorithm : byte
++		{
++			MLDSA44 = 0x01,
++			MLDSA87 = 0x02,
++		}
++
++		public static int PubKeySize(Algorithm algo) => algo == Algorithm.MLDSA44 ? 1312 : 2592;
++		public static int SignatureSize(Algorithm algo) => algo == Algorithm.MLDSA44 ? 2420 : 4627;
++
++		public static Algorithm AlgorithmFromPubKey(byte[] pubkey)
++		{
++			if (pubkey is null)
++				throw new ArgumentNullException(nameof(pubkey));
++			if (pubkey.Length == 1312)
++				return Algorithm.MLDSA44;
++			if (pubkey.Length == 2592)
++				return Algorithm.MLDSA87;
++			throw new ArgumentException($"Unsupported post-quantum public key size {pubkey.Length}", nameof(pubkey));
++		}
++
++		public static byte[] TaggedHash(string tag, byte[] data)
++		{
++			var t = Hashes.SHA256(System.Text.Encoding.ASCII.GetBytes(tag));
++			return Hashes.SHA256(t.Concat(t).Concat(data).ToArray());
++		}
++
++		static byte[] CompactSize(int n)
++		{
++			if (n < 0xfd)
++				return new[] { (byte)n };
++			if (n <= 0xffff)
++				return new[] { (byte)0xfd, (byte)n, (byte)(n >> 8) };
++			return new byte[] { 0xfe }.Concat(Utils.ToBytes((uint)n, true)).ToArray();
++		}
++
++		public static uint256 LeafHash(byte[] script, byte leafVersion)
++		{
++			return new uint256(TaggedHash("TapLeaf", new[] { (byte)(leafVersion & 0xfe) }.Concat(CompactSize(script.Length)).Concat(script).ToArray()));
++		}
++
++		public static uint256 BranchHash(uint256 a, uint256 b)
++		{
++			var x = a.ToBytes();
++			var y = b.ToBytes();
++			var first = BytesComparer.Instance.Compare(x, y) < 0;
++			return new uint256(TaggedHash("TapBranch", (first ? x.Concat(y) : y.Concat(x)).ToArray()));
++		}
++
++		/// <summary>The Merkle root committed to by a P2MR control block for a leaf.</summary>
++		public static uint256 RootFromControlBlock(byte[] controlBlock, uint256 leafHash)
++		{
++			if (controlBlock is null || controlBlock.Length < 1 || (controlBlock.Length - 1) % 32 != 0 || controlBlock.Length > 1 + 32 * 128)
++				throw new FormatException("Invalid P2MR control block size");
++			if ((controlBlock[0] & 1) != 1)
++				throw new FormatException("P2MR control block parity bit must be 1");
++			var k = leafHash;
++			for (int i = 1; i < controlBlock.Length; i += 32)
++				k = BranchHash(k, new uint256(controlBlock.Skip(i).Take(32).ToArray()));
++			return k;
++		}
++
++		public static Script ScriptPubKey(uint256 merkleRoot) => new Script(OpcodeType.OP_2, Op.GetPushOp(merkleRoot.ToBytes()));
++
++		public static bool IsP2MR(Script scriptPubKey)
++		{
++			var b = scriptPubKey.ToBytes(true);
++			return b.Length == 34 && b[0] == (byte)OpcodeType.OP_2 && b[1] == 0x20;
++		}
++
++		/// <summary>BTCX/PQHD/v1: hash-only derivation of the 32-byte key seed for (account, change, index).</summary>
++		public static byte[] HDSeed(byte[] rootSeed, Algorithm algo, uint account, uint change, uint index)
++		{
++			if (rootSeed is null || rootSeed.Length < 16 || rootSeed.Length > 64)
++				throw new ArgumentException("Root seed must be 16 to 64 bytes", nameof(rootSeed));
++			var msg = CompactSize(rootSeed.Length).Concat(rootSeed).Concat(new[] { (byte)algo })
++				.Concat(Utils.ToBytes(account, true)).Concat(Utils.ToBytes(change, true)).Concat(Utils.ToBytes(index, true));
++			return TaggedHash("BTCX/PQHD/v1", msg.ToArray());
++		}
++
++		/// <summary>The ML-DSA KeyGen seed (xi) for a 32-byte key seed, as the BTCX node's pqkeygen.</summary>
++		public static byte[] KeyGenSeed(Algorithm algo, byte[] seed)
++		{
++			if (seed is null || seed.Length != 32)
++				throw new ArgumentException("Seed must be 32 bytes", nameof(seed));
++			var msg = System.Text.Encoding.ASCII.GetBytes("BTCX/pqc/keygen/v1").Concat(new[] { (byte)algo }).Concat(seed).ToArray();
++			return ShakeDigest.Shake256(msg, 32);
++		}
++
++		/// <summary>
++		/// The BIP 341 signature message with the BIP 342 extension for a P2MR leaf.
++		/// <paramref name="spentOutputs"/> are the outputs spent by every input, in order.
++		/// </summary>
++		public static uint256 SignatureHash(Transaction tx, int inputIndex, TxOut[] spentOutputs, uint256 leafHash, TaprootSigHash sigHash = TaprootSigHash.Default)
++		{
++			var precomputed = tx.PrecomputeTransactionData(spentOutputs);
++			return tx.GetSignatureHashTaproot(precomputed, new TaprootExecutionData(inputIndex, leafHash) { SigHash = sigHash });
++		}
++	}
++
++	/// <summary>
++	/// The BTCX single-key P2MR output: a two-leaf tree with the post-quantum key leaf
++	/// (<c>&lt;pubkey&gt; OP_CHECKSIGPQ</c>, version 0xc2) and an unspendable padding leaf
++	/// derived from it, so the address is a function of the public key alone.
++	/// </summary>
++	public class P2MRSingleKey
++	{
++		public P2MRSingleKey(byte[] pubkey)
++		{
++			Algorithm = P2MR.AlgorithmFromPubKey(pubkey);
++			PubKey = pubkey;
++			LeafScript = new Script(Op.GetPushOp(pubkey), (OpcodeType)P2MR.OP_CHECKSIGPQ);
++			LeafHash = P2MR.LeafHash(LeafScript.ToBytes(true), P2MR.LeafVersionPQ);
++			PaddingScript = new Script(OpcodeType.OP_RETURN, Op.GetPushOp(P2MR.TaggedHash("BTCX/P2MRPad", LeafHash.ToBytes())));
++			PaddingHash = P2MR.LeafHash(PaddingScript.ToBytes(true), P2MR.LeafVersionTapscript);
++			MerkleRoot = P2MR.BranchHash(LeafHash, PaddingHash);
++			ScriptPubKey = P2MR.ScriptPubKey(MerkleRoot);
++			ControlBlock = new[] { (byte)(P2MR.LeafVersionPQ | 1) }.Concat(PaddingHash.ToBytes()).ToArray();
++		}
++
++		public P2MR.Algorithm Algorithm { get; }
++		public byte[] PubKey { get; }
++		public Script LeafScript { get; }
++		public uint256 LeafHash { get; }
++		public Script PaddingScript { get; }
++		public uint256 PaddingHash { get; }
++		public uint256 MerkleRoot { get; }
++		public Script ScriptPubKey { get; }
++		public byte[] ControlBlock { get; }
++
++		public P2MRAddress GetAddress(Network network) => new P2MRAddress(MerkleRoot, network);
++
++		/// <summary>
++		/// Sign input <paramref name="inputIndex"/> (which must spend this output) and set its witness
++		/// <c>[signature, leaf script, control block]</c>. <paramref name="sign"/> returns the ML-DSA
++		/// signature of the 32-byte message.
++		/// </summary>
++		public void SignInput(Transaction tx, int inputIndex, TxOut[] spentOutputs, Func<byte[], byte[]> sign, TaprootSigHash sigHash = TaprootSigHash.Default)
++		{
++			if (spentOutputs[inputIndex].ScriptPubKey != ScriptPubKey)
++				throw new ArgumentException("The input does not spend this P2MR output", nameof(inputIndex));
++			var msg = P2MR.SignatureHash(tx, inputIndex, spentOutputs, LeafHash, sigHash);
++			var sig = sign(msg.ToBytes());
++			if (sigHash != TaprootSigHash.Default)
++				sig = sig.Concat(new[] { (byte)sigHash }).ToArray();
++			tx.Inputs[inputIndex].WitScript = new WitScript(new[] { sig, LeafScript.ToBytes(true), ControlBlock }, true);
++		}
++
++		/// <summary>Approximate vsize of one input spending this output.</summary>
++		public int InputVirtualSize()
++		{
++			var leaf = LeafScript.Length;
++			var sig = P2MR.SignatureSize(Algorithm);
++			int cs(int n) => n < 0xfd ? 1 : 3;
++			var witness = 1 + cs(sig) + sig + cs(leaf) + leaf + 1 + 33;
++			return 41 + (witness + 3) / 4;
++		}
++	}
++}
++#nullable disable
+diff --git a/NBitcoin/P2MRAddress.cs b/NBitcoin/P2MRAddress.cs
+new file mode 100644
+index 00000000..82c0d829
+--- /dev/null
++++ b/NBitcoin/P2MRAddress.cs
+@@ -0,0 +1,61 @@
++#nullable enable
++using NBitcoin.DataEncoders;
++using System;
++
++namespace NBitcoin
++{
++	/// <summary>
++	/// A BIP 360 Pay-to-Merkle-Root address (witness version 2, 32-byte program: the Merkle root
++	/// of a script tree). P2MR has no key path, so every spend is a script path spend.
++	/// Only networks that enforce BIP 360 (such as BTCX's btcxtest) define this address type.
++	/// </summary>
++	public class P2MRAddress : BitcoinAddress, IBech32Data
++	{
++		public static new P2MRAddress Create(string bech32, Network expectedNetwork)
++		{
++			if (bech32 is null)
++				throw new ArgumentNullException(nameof(bech32));
++			if (expectedNetwork is null)
++				throw new ArgumentNullException(nameof(expectedNetwork));
++			bech32 = bech32.ToLowerInvariant();
++			if (expectedNetwork.GetBech32Encoder(Bech32Type.P2MR_ADDRESS, false) is Bech32Encoder encoder)
++			{
++				var decoded = encoder.Decode(bech32, out var v);
++				if (v == 2 && decoded.Length == 32)
++					return new P2MRAddress(bech32, decoded, expectedNetwork);
++				throw new FormatException("Invalid P2MRAddress");
++			}
++			throw expectedNetwork.Bech32NotSupported(Bech32Type.P2MR_ADDRESS);
++		}
++
++		internal P2MRAddress(string str, byte[] merkleRoot, Network network) : base(str, network)
++		{
++			if (merkleRoot is null || merkleRoot.Length != 32)
++				throw new FormatException("Invalid P2MRAddress");
++			_MerkleRoot = new uint256(merkleRoot);
++		}
++
++		/// <summary>The address for a script tree with this Merkle root (in internal byte order).</summary>
++		public P2MRAddress(uint256 merkleRoot, Network network) :
++			base(Network.CreateBech32(Bech32Type.P2MR_ADDRESS, NotNull(merkleRoot).ToBytes(), 2, network), network)
++		{
++			_MerkleRoot = merkleRoot;
++		}
++
++		static uint256 NotNull(uint256? v) => v ?? throw new ArgumentNullException(nameof(merkleRoot));
++#pragma warning disable IDE1006
++		static readonly string merkleRoot = "merkleRoot";
++#pragma warning restore IDE1006
++
++		readonly uint256 _MerkleRoot;
++		public uint256 MerkleRoot => _MerkleRoot;
++
++		protected override Script GeneratePaymentScript()
++		{
++			return new Script(OpcodeType.OP_2, Op.GetPushOp(_MerkleRoot.ToBytes()));
++		}
++
++		public Bech32Type Type => Bech32Type.P2MR_ADDRESS;
++	}
++}
++#nullable disable
+-- 
+2.43.0
+
