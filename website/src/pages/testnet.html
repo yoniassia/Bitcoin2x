@@ -41,6 +41,7 @@
   <ul>
     <li>Never send real bitcoin to a BTCX address, and never import mainnet keys.</li>
     <li>Expect resets. Don't build anything that depends on testnet history surviving.</li>
+    <li>There is no replay protection against Bitcoin testnet4 yet. A transaction that spends only pre-fork coins is valid on both networks, so a spend on one can be copied to the other.</li>
     <li>Be generous: return faucet coins you don't need.</li>
     <li>Report anything odd, especially consensus failures, through the <a href="/community/#security">security process</a>.</li>
   </ul>

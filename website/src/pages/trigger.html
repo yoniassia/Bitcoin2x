@@ -18,7 +18,7 @@
     <li><h3>Find the first bad block</h3><p>Identify the first block that contains a transaction attributed to key recovery.</p></li>
     <li><h3>Fork at the block before it</h3><p>The fork height is the block before that one, chosen by a published method anyone can re-run on their own node.</p></li>
     <li><h3>Sign</h3><p>Several independent maintainers sign the fork height and the UTXO-set hash at that height.</p></li>
-    <li><h3>Give notice</h3><p>A public notice goes out before activation, so operators, miners and exchanges can check and prepare.</p></li>
+    <li><h3>Give notice</h3><p>A public notice goes out before activation, so operators, miners and exchanges can check and prepare. <span class="tag warn">Open question</span> The minimum notice period is not set yet.</p></li>
   </ol>
 
   <h2 id="signers">Who decides</h2>
@@ -27,6 +27,14 @@
     <li><b>Node operators can always override</b> with their own flag: set or refuse a fork height regardless of what the signers publish.</li>
     <li><b>Software never activates from a remote signal alone.</b> A signed release sets the height; an operator installs it, or not.</li>
   </ul>
+
+  <h2 id="open">Still open</h2>
+  <ul>
+    <li>The signer group's size (n) and threshold (m), and who the signers are.</li>
+    <li>The minimum notice period between the signed announcement and activation.</li>
+    <li>Whether a missed Bitcoin post-quantum deadline alone, without evidence of key recovery, can trigger the fork.</li>
+  </ul>
+  <p>These are tracked on <a href="/plan/#open">the plan</a>. Comment on <a href="https://github.com/yoniassia/Bitcoin2x/issues">GitHub</a>.</p>
 
   <h2>What the trigger is not</h2>
   <ul>
