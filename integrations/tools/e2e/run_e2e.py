@@ -314,42 +314,49 @@ def parse_legacy_coinbase(b):
 def mine_via_stratum(node, port, username, t, k, proc, logpath):
     """Take a job from a stratum v1 server, check its coinbase pays the P2MR output t,
     solve and submit the block, then spend the matured coinbase with key k."""
-    sock = None
-    for _ in range(60):
+    # A server can accept a connection before it has a block template and then drop
+    # the client (ckpool does this while its stratifier starts), so reconnect until
+    # a job arrives or the deadline passes.
+    en1 = en2size = job = None
+    deadline = time.time() + 60
+    while job is None and time.time() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError("stratum server exited: " + open(logpath).read()[-2000:])
         try:
             sock = socket.create_connection(("127.0.0.1", port), timeout=5)
-            break
         except OSError:
-            if proc.poll() is not None:
-                raise RuntimeError("stratum server exited: " + open(logpath).read()[-2000:])
             time.sleep(0.5)
-    if sock is None:
-        raise RuntimeError("stratum server did not open its port")
-    sock.sendall((json.dumps({"id": 1, "method": "mining.subscribe", "params": ["btcx-e2e/1"]}) + "\n" +
-                  json.dumps({"id": 2, "method": "mining.authorize", "params": [username, "x"]}) + "\n").encode())
-    en1 = en2size = job = None
-    buf = b""
-    deadline = time.time() + 60
-    sock.settimeout(2)
-    while job is None and time.time() < deadline:
-        try:
-            chunk = sock.recv(65536)
-        except (socket.timeout, TimeoutError):
-            if proc.poll() is not None:
-                break
             continue
-        if not chunk:
-            break
-        buf += chunk
-        while b"\n" in buf and job is None:
-            line, buf = buf.split(b"\n", 1)
-            if not line.strip():
-                continue
-            m = json.loads(line)
-            if m.get("id") == 1 and m.get("result"):
-                en1, en2size = m["result"][1], m["result"][2]
-            elif m.get("method") == "mining.notify":
-                job = m["params"]
+        en1 = en2size = None
+        try:
+            sock.sendall((json.dumps({"id": 1, "method": "mining.subscribe", "params": ["btcx-e2e/1"]}) + "\n" +
+                          json.dumps({"id": 2, "method": "mining.authorize", "params": [username, "x"]}) + "\n").encode())
+            buf = b""
+            sock.settimeout(2)
+            while job is None and time.time() < deadline:
+                try:
+                    chunk = sock.recv(65536)
+                except (socket.timeout, TimeoutError):
+                    if proc.poll() is not None:
+                        break
+                    continue
+                if not chunk:
+                    break
+                buf += chunk
+                while b"\n" in buf and job is None:
+                    line, buf = buf.split(b"\n", 1)
+                    if not line.strip():
+                        continue
+                    m = json.loads(line)
+                    if m.get("id") == 1 and m.get("result"):
+                        en1, en2size = m["result"][1], m["result"][2]
+                    elif m.get("method") == "mining.notify":
+                        job = m["params"]
+        except OSError:
+            pass
+        if job is None:
+            sock.close()
+            time.sleep(0.5)
     if job is None or en1 is None:
         logs = open(logpath).read()[-4000:]
         raise RuntimeError(f"no stratum job within 60 s (subscribed: {en1 is not None}); server log:\n{logs}")
