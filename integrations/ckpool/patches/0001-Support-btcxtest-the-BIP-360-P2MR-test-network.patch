@@ -1,4 +1,4 @@
-From d898beeedffe2685f0595cf8443abba5695dd638 Mon Sep 17 00:00:00 2001
+From 38a94036403440aeaf7e82f52dd2374cbfbad40f Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:54:21 +0000
 Subject: [PATCH] Support btcxtest, the BIP 360 (P2MR) test network
@@ -110,7 +110,7 @@ index 28a7136..e607358 100644
  			LOGNOTICE("No valid donation address found");
  	}
 diff --git a/test/validate_address.c b/test/validate_address.c
-index b1bbe0e..49bf59e 100644
+index b1bbe0e..bb145ae 100644
 --- a/test/validate_address.c
 +++ b/test/validate_address.c
 @@ -167,6 +167,32 @@ int main(void)
@@ -120,10 +120,10 @@ index b1bbe0e..49bf59e 100644
 +	/* BIP 360 P2MR (witness v2) on btcxtest and regtest, both directions. */
 +	{
 +		const char *addrs[] = {
-+			"tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc",
-+			"bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt",
++			"tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s",
++			"bcrt1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqghplqr",
 +		};
-+		const char *spk = "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b";
++		const char *spk = "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6";
 +		char back[96], hex[2 * 34 + 1];
 +		unsigned int i;
 +

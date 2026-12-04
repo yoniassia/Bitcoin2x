@@ -57,7 +57,11 @@ fn single_key_vectors() {
         assert_eq!(hex::encode(seed), c["pq_seed"].as_str().unwrap());
         let k = PqKey::from_seed(a, seed);
         assert_eq!(sha(&k.pubkey), c["pubkey_sha256"].as_str().unwrap());
-        let t = SingleKeyP2mr::new(&k.pubkey).unwrap();
+        let t = SingleKeyP2mr::with_algo(a, &k.pubkey).unwrap();
+        assert_eq!(c["algorithm_id"].as_u64().unwrap() as u8, a.id());
+        assert_eq!(hex::encode(&t.leaf_script.as_bytes()[..4]), c["leaf_script_prefix"].as_str().unwrap());
+        assert_eq!(sha(t.leaf_script.as_bytes()), c["leaf_script_sha256"].as_str().unwrap());
+        assert_eq!(parse_key_element(&t.leaf_script.as_bytes()[3..t.leaf_script.len() - 1]).unwrap(), (a, &k.pubkey[..]));
         assert_eq!(t.leaf_hash.to_string(), c["leaf_hash"].as_str().unwrap());
         assert_eq!(hex::encode(t.padding_script.as_bytes()), c["padding_script"].as_str().unwrap());
         assert_eq!(hex::encode(t.merkle_root), c["merkle_root"].as_str().unwrap());
@@ -67,6 +71,28 @@ fn single_key_vectors() {
         assert_eq!(address_to_script(&t.address(&BTCXTEST), &BTCXTEST).unwrap(), t.script_pubkey);
         assert!(address_to_script(&t.address(&BTCXTEST), &BTCX_REGTEST).is_err());
     }
+}
+
+#[test]
+fn key_elements() {
+    let k = PqKey::from_seed(Algo::MlDsa44, [0u8; 32]);
+    let e = key_element(Algo::MlDsa44, &k.pubkey).unwrap();
+    assert_eq!(e[0], 0x01);
+    assert!(key_element(Algo::MlDsa87, &k.pubkey).is_err());
+    let mut wrong = e.clone();
+    wrong[0] = 0x02;
+    assert_eq!(parse_key_element(&wrong), Err(Error::BadKeyElement));
+    wrong[0] = 0x7f;
+    assert_eq!(parse_key_element(&wrong), Err(Error::UnknownAlgorithm(0x7f)));
+    assert_eq!(parse_key_element(&[]), Err(Error::BadKeyElement));
+}
+
+#[test]
+fn network_constants() {
+    let v = vectors();
+    assert_eq!(BTCXTEST.genesis, v["network"]["genesis"].as_str().unwrap());
+    assert_eq!(BTCXTEST.signet_challenge, v["network"]["signet_challenge"].as_str().unwrap());
+    assert_eq!(BTCXTEST.p2mr_height as u64, v["network"]["p2mr_height"].as_u64().unwrap());
 }
 
 #[test]

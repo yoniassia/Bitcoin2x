@@ -1,4 +1,4 @@
-From caa9be10b69373d3231d812b264724a5cb22c5b5 Mon Sep 17 00:00:00 2001
+From a653b139a6adae0f3246eeb7fc4bfeb86d9d1652 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 00:46:30 +0000
 Subject: [PATCH] Add BIP 360 P2MR addresses and script-path signing, and the
@@ -9,15 +9,15 @@ P2MRAddress (witness v2, 32-byte program) behind a new Bech32Type.P2MR_ADDRESS t
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  NBitcoin.Altcoins/AltcoinNetworkSets.cs       |   2 +
- NBitcoin.Altcoins/BTCX.cs                     | 106 ++++++++++
- NBitcoin.Tests/P2MRTests.cs                   | 113 +++++++++++
- NBitcoin.Tests/P2MRVectors.cs                 |  27 +++
- .../crypto/digests/ShakeDigest.cs             |  36 ++++
+ NBitcoin.Altcoins/BTCX.cs                     | 108 +++++++++
+ NBitcoin.Tests/P2MRTests.cs                   | 123 ++++++++++
+ NBitcoin.Tests/P2MRVectors.cs                 |  28 +++
+ .../crypto/digests/ShakeDigest.cs             |  36 +++
  NBitcoin/NBitcoin.csproj                      |   1 +
  NBitcoin/Network.cs                           |  30 +--
- NBitcoin/P2MR.cs                              | 181 ++++++++++++++++++
- NBitcoin/P2MRAddress.cs                       |  61 ++++++
- 9 files changed, 542 insertions(+), 15 deletions(-)
+ NBitcoin/P2MR.cs                              | 213 ++++++++++++++++++
+ NBitcoin/P2MRAddress.cs                       |  61 +++++
+ 9 files changed, 587 insertions(+), 15 deletions(-)
  create mode 100644 NBitcoin.Altcoins/BTCX.cs
  create mode 100644 NBitcoin.Tests/P2MRTests.cs
  create mode 100644 NBitcoin.Tests/P2MRVectors.cs
@@ -40,10 +40,10 @@ index 01fb7f8c..e436280f 100644
  		{
 diff --git a/NBitcoin.Altcoins/BTCX.cs b/NBitcoin.Altcoins/BTCX.cs
 new file mode 100644
-index 00000000..78075bda
+index 00000000..acd070c9
 --- /dev/null
 +++ b/NBitcoin.Altcoins/BTCX.cs
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,108 @@
 +using System;
 +using NBitcoin.DataEncoders;
 +
@@ -93,10 +93,12 @@ index 00000000..78075bda
 +					MajorityEnforceBlockUpgrade = 51,
 +					MajorityRejectBlockOutdated = 75,
 +					MajorityWindow = 100,
-+					PowLimit = new Target(new uint256("000000ffff000000000000000000000000000000000000000000000000000000")),
++					// btcxtest is a BIP 325 signet: blocks carry the seed servers' signatures, and the
++					// proof-of-work limit is signet's.
++					PowLimit = new Target(new uint256("00000377ae000000000000000000000000000000000000000000000000000000")),
 +					PowTargetTimespan = TimeSpan.FromSeconds(14 * 24 * 60 * 60),
 +					PowTargetSpacing = TimeSpan.FromSeconds(10 * 60),
-+					PowAllowMinDifficultyBlocks = true,
++					PowAllowMinDifficultyBlocks = false,
 +					PowNoRetargeting = false,
 +					RuleChangeActivationThreshold = 1512,
 +					MinerConfirmationWindow = 2016,
@@ -144,18 +146,18 @@ index 00000000..78075bda
 +			return Common(builder, "bcrt");
 +		}
 +
-+		// Bitcoin testnet4's genesis block (btcxtest shares its history up to the fork height).
-+		const string BTCXTEST_GENESIS = "0100000000000000000000000000000000000000000000000000000000000000000000004e7b2b9128fe0291db0693af2ae418b767e657cd407e80cb1434221eaea7a07a046f3566ffff001dbb0c78170101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff5504ffff001d01044c4c30332f4d61792f323032342030303030303030303030303030303030303030303165626435386332343439373062336161396437383362623030313031316662653865613865393865303065ffffffff0100f2052a010000002321000000000000000000000000000000000000000000000000000000000000000000ac00000000";
++		// btcxtest's own signet genesis block (4 Dec 2026), 000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5.
++		const string BTCXTEST_GENESIS = "0100000000000000000000000000000000000000000000000000000000000000000000002872e42a9579729b24958d45294e27a4a1e16a934cac24784fbfed3c7ed6b8818002126bae77031ece638e000101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff5d04ffff001d01044c54626974636f696e32782e6f72672030342f4465632f32303236206274637874657374207369676e65743a20424950203336302050324d52207769746820706f73742d7175616e74756d207369676e617475726573ffffffff0100f2052a010000002321000000000000000000000000000000000000000000000000000000000000000000ac00000000";
 +		// Bitcoin regtest's genesis block.
 +		const string REGTEST_GENESIS = "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f20020000000101000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000";
 +	}
 +}
 diff --git a/NBitcoin.Tests/P2MRTests.cs b/NBitcoin.Tests/P2MRTests.cs
 new file mode 100644
-index 00000000..056a42d7
+index 00000000..c4d958a8
 --- /dev/null
 +++ b/NBitcoin.Tests/P2MRTests.cs
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,123 @@
 +using System;
 +using System.Linq;
 +using NBitcoin.Altcoins;
@@ -205,7 +207,16 @@ index 00000000..056a42d7
 +			Assert.Equal(P2MRVectors.MLDSA44_control_block, X(k.ControlBlock));
 +			Assert.True(P2MR.IsP2MR(k.ScriptPubKey));
 +			Assert.Equal(k.MerkleRoot, P2MR.RootFromControlBlock(k.ControlBlock, k.LeafHash));
-+			Assert.Equal(1 + 2 + 1312 + 1, k.LeafScript.Length); // OP_PUSHDATA2, length, key, OP_CHECKSIGPQ
++			Assert.Equal(1 + 2 + 1 + 1312 + 1, k.LeafScript.Length); // OP_PUSHDATA2, length, ID, key, OP_CHECKSIGPQ
++			Assert.Equal(P2MRVectors.MLDSA44_leaf_script_prefix, X(k.LeafScript.ToBytes().Take(4).ToArray()));
++			var element = k.LeafScript.ToOps().First().PushData;
++			var parsed = P2MR.ParseKeyElement(element);
++			Assert.Equal(P2MR.Algorithm.MLDSA44, parsed.algo);
++			Assert.Equal(k.PubKey, parsed.pubkey);
++			element[0] = (byte)P2MR.Algorithm.MLDSA87;
++			Assert.Throws<ArgumentException>(() => P2MR.ParseKeyElement(element));
++			element[0] = 0x7f;
++			Assert.Throws<ArgumentException>(() => P2MR.ParseKeyElement(element));
 +		}
 +
 +		[Fact]
@@ -223,6 +234,7 @@ index 00000000..056a42d7
 +				Assert.Equal(k.ScriptPubKey, parsed.ScriptPubKey);
 +			}
 +			Assert.Same(BTCX.Instance.Testnet, Network.GetNetwork("btcxtest"));
++			Assert.Equal(uint256.Parse("000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5"), BTCX.Instance.Testnet.GenesisHash);
 +			Assert.ThrowsAny<FormatException>(() => BitcoinAddress.Create(P2MRVectors.MLDSA44_address_btcxtest, Network.TestNet));
 +		}
 +
@@ -271,11 +283,11 @@ index 00000000..056a42d7
 +}
 diff --git a/NBitcoin.Tests/P2MRVectors.cs b/NBitcoin.Tests/P2MRVectors.cs
 new file mode 100644
-index 00000000..04dc5157
+index 00000000..0b548d78
 --- /dev/null
 +++ b/NBitcoin.Tests/P2MRVectors.cs
-@@ -0,0 +1,27 @@
-+// Generated from integrations/vectors/btcx-wallet-vectors.json (yoniassia/Bitcoin2x), BTCX wallet profile draft v1
+@@ -0,0 +1,28 @@
++// Generated from integrations/vectors/btcx-wallet-vectors.json (yoniassia/Bitcoin2x), BTCX wallet profile draft v2
 +namespace NBitcoin.Tests
 +{
 +	static class P2MRVectors
@@ -283,13 +295,14 @@ index 00000000..04dc5157
 +		public const string MLDSA44PubKey = "6f5b90dc73b470a638598f08f72d86e3901dd2caabd2714f06d1c44a5ebf8440804c5621c20a58e59823c5f16cd2e23743c6da0c795ca292f3e6f1c3161249d87af11dbb5b57b6d59c7d0b5aea9702a793111bc8d66fe60018a5a16157735ceafd6efec4523a14a5b1636a202b19520ac063867c3c49e02dc767d122ab71b84d7681b9b76209c1a286ad7ce98236c77e8fd995b09c31abfca20fa02395c05365cab47702ddc4783574461091d33cd2a77a00b676c89952a63ad0381d74be1dd7ecb1e476ca48b61a083cc271111969cbe7c552045046b14529296f74b7ec186ca3ead7bacc95bd742bb5d7918f1b390f7a57f9af198b4dd7cd1543c5e5ab9d7669da07ca107191b1d87480a9ace88a1736a831738ec93825202c41073c0618f3821fe1a4bd0a5fdae8f4b3d68d7959136b1c4af810a3fb2d7b725acf6edad56b9156f16f29e32beaedac347944ed603a747043825f44b479ec3e6c2cef0752ee98e4c2472f5df31d478263162cede976f8424a5eebf2322ce5f40304f68a4f50b700645887cc0d68710f60081bf57261db5ce604c6b3e9d94decbd4357bbab7585680958a35d240673b209b4d66fa4f9612fbc726a35edd5513ff062925ecf148c69271dbe1f039b93e2f520fe55e89a5b6d6e1988f96ba88d72cfc0dc9dd932a7284d2df72b036e7851a7a2bec77e324ca22e70d3897fbcb162cd48fffc42176fdd591f498f41f6185f140bd9be4b059a3d10220192e46b7e3c32b9144d2644b9ad7c372c2d1751e12e1d43931458952806fb4d3fe6177b1c9d5a7cdb974b4066af8ef83bced1c37a9d4c2403c67bb6b8abaa49041b6f71ada9c1281d584baf499751cb133581d59c112d45144d69ac2daf2be536113c00fdc806e2150ce7455c0fafd726dcfae43b82f6ad0730fc8692e4c9f4c0aa7899f119c3f77ff10e1ace9f0e1eed770c75b883d64aa84396c200c46c6889a992985654e4c9d26e61b95e1b69f894317103ba4a4e6cc2db43c1d6c62890c39163683d3a4690bb885cd18f85ac5f2f7d5dddfc4c7c618ca137826cb3bd3a32807e770982efcde748eb58826057723f43243f07c5cc4c962725cefbbad36314cadab6686e2e3b11601357f9f2685c65f976c2aa15393a9d74677506ff62b587184b26e1f8da92a2b103aec4c0708220c4aea7ffb48a7841c464cd1f32a1b0fb6762a1e40d308655de67729f6d69eb36f8f13a9eb9bbffe988bb3c6b540eb821015707376307dac235f13b47921a35dbfa6db2d97ca63c36611a66f90e5c017a3dabbfa26aa15f39ae19acd63fad7a29bbf2d73f1913aa00da33c3b33c9c51bdbcab8a8dfe87f8e72112bd2d2199179b2ec2dc9bdef51746780791d7b79148b59f074a7676177478cc219a216344ec18008b931c3d290f6d6760e338024770e6807c54136058cc7b8675e158e0ec16db67c4b0d2fcadd243184f78846a6cbef2e0f9b2895c3cd672d90ab0c8ac0e95c9418542b1f69146144a0daa1fd64e423a3c361b5fa9cf3add59f7dfb79adb4a1c761e1e2d070555e1615170bb8f3a2e2407a854a8b4beae2ea8a54cd25e0e299227df86a7dd35458bc954393e0eca9954139a7e030c027010aa0d569bb5bb0e1fb287bcc50be2cf1acd7d304a73f9c17a2a901909cead9dc65cc597e29dc7e757fd339e3120d92926f3d995984b0546f68be28acccf57ed44fd94f571f46039bb0af91948c2a4fd67e6d98fd5859003e9f08140abc7259c9d45ae11c36671595126fe8b23c42f2e825a766f39859d7c6d15e912234307213a077e1e9a15ea5211a1229b582d1d237b2bfdbc4d7ca4f8ca4ad3b4032b274a2863c698";
 +		public const string MLDSA44KeyGenSeed = "3f13020957df3e5457562b82580f591474a8095ba7d9e28ec005b61ca23612e8";
 +		public const string MLDSA44_pq_seed = "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12";
-+		public const string MLDSA44_leaf_hash = "70f12a2adaa36e0b17115176cf6cbbc4886036db7573bda1f59a120903e260fa";
-+		public const string MLDSA44_padding_script = "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5";
-+		public const string MLDSA44_merkle_root = "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48";
-+		public const string MLDSA44_script_pubkey = "5220e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48";
-+		public const string MLDSA44_control_block = "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78";
-+		public const string MLDSA44_address_btcxtest = "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7";
-+		public const string MLDSA44_address_regtest = "bcrt1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqvq9a8d";
++		public const string MLDSA44_leaf_script_prefix = "4d210501";
++		public const string MLDSA44_leaf_hash = "20ac3ace585042bb2b428c64168ddf11f3dddecfda922c7e6f6149aea3c36157";
++		public const string MLDSA44_padding_script = "6a206c2fd4ee6ea9e00ab0de932580554e3a1e8942cd5732e12d55a4348315596366";
++		public const string MLDSA44_merkle_root = "ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759";
++		public const string MLDSA44_script_pubkey = "5220ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759";
++		public const string MLDSA44_control_block = "c3d80d2a356fa5c3011e55c20e0642088933950dcbc3c38344f0394defe0e32bf9";
++		public const string MLDSA44_address_btcxtest = "tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g";
++		public const string MLDSA44_address_regtest = "bcrt1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavs807n9m";
 +		public const string MLDSA44_root_seed = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 +		public static readonly (string root, int algo, uint a, uint c, uint i, string seed)[] HD = new[] {
 +			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 2, 0u, 0u, 0u, "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7"),
@@ -299,7 +312,7 @@ index 00000000..04dc5157
 +			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 1, 0u, 0u, 1u, "517800d6ecfbdc1c764c5c611792d89921da141607ea3fa731a68fd72d77c150"),
 +			("00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", 1, 0u, 1u, 0u, "cf055574cc6d83da9a63eb722f6cdb134eca66c1121a296956bcc1a27f87eeb8"),
 +		};
-+		public const string SighashJson = @"[{""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 0, ""sighash"": ""0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 1, ""sighash"": ""01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 2, ""sighash"": ""bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 3, ""sighash"": ""a743cf84b1071e8c2cc559e1cf5ad781b4ebf167209a3d230e8e8012fe163437""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 129, ""sighash"": ""974cca36a559476a68ceda0dddf164cdee7c6f61ea1eb5428b2938cf775c7aeb""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 130, ""sighash"": ""9e5f1f4c7f88b31446e29f09ba52408390f155bb19647711244118eb79d40c07""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1"", ""hash_type"": 131, ""sighash"": ""e572ab3d0f503f10cdf47f190b13f244cc3dfe3f068c2a367c958b12b04e6cd6""}]";
++		public const string SighashJson = @"[{""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2"", ""hash_type"": 0, ""sighash"": ""9dacd2169719f6e7d4906c7e093ee4af0e24ce8f4d857eeab32a8f262cec0fcf""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2"", ""hash_type"": 1, ""sighash"": ""43d9fd24222628f45f4b6c77c357c9b5d71aa14be4ab108fd1214f12396560a2""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2"", ""hash_type"": 2, ""sighash"": ""189aa154f18ae725ccf46b2ec6495b40970492e28a0142a2293d67ca92eb4667""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2"", ""hash_type"": 3, ""sighash"": ""55e1c6e02a7f53fd5e772c959a28c794b44c11d7ac78dfb36db29694c089b678""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2"", ""hash_type"": 129, ""sighash"": ""b44843fb01138d76e8542e220fb8a915057bbeefabb1f72a82c8edb66e9aa2c0""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2"", ""hash_type"": 130, ""sighash"": ""3e0a6292fc1493b6df137edd2f79050f3f20d433bd5885aa2706a47cc6799abe""}, {""tx"": {""version"": 2, ""locktime"": 0, ""vin"": [{""txid"": ""1111111111111111111111111111111111111111111111111111111111111111"", ""vout"": 0, ""sequence"": 4294967293}, {""txid"": ""2222222222222222222222222222222222222222222222222222222222222222"", ""vout"": 3, ""sequence"": 4294967295}], ""vout"": [{""value"": 99950000, ""script_pubkey"": ""0014abababababababababababababababababababab""}, {""value"": 1000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}]}, ""spent"": [{""value"": 100000000, ""script_pubkey"": ""52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6""}, {""value"": 5000, ""script_pubkey"": ""5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd""}], ""index"": 0, ""leaf_hash"": ""3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2"", ""hash_type"": 131, ""sighash"": ""41541d5baa05f397b34e4911329abacbbf4b2333ece6980302d26622c127fdbb""}]";
 +	}
 +}
 diff --git a/NBitcoin/BouncyCastle/crypto/digests/ShakeDigest.cs b/NBitcoin/BouncyCastle/crypto/digests/ShakeDigest.cs
@@ -427,10 +440,10 @@ index ec058228..8e7efed2 100644
  			// Force block reward to zero when right shift is undefined.
 diff --git a/NBitcoin/P2MR.cs b/NBitcoin/P2MR.cs
 new file mode 100644
-index 00000000..c6c9b01d
+index 00000000..ce8b80ee
 --- /dev/null
 +++ b/NBitcoin/P2MR.cs
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,213 @@
 +#nullable enable
 +using NBitcoin.BouncyCastle.Crypto.Digests;
 +using NBitcoin.Crypto;
@@ -462,6 +475,33 @@ index 00000000..c6c9b01d
 +		public static int PubKeySize(Algorithm algo) => algo == Algorithm.MLDSA44 ? 1312 : 2592;
 +		public static int SignatureSize(Algorithm algo) => algo == Algorithm.MLDSA44 ? 2420 : 4627;
 +
++		/// <summary>The key as OP_CHECKSIGPQ pops it: the algorithm ID byte, then the raw public key.</summary>
++		public static byte[] KeyElement(Algorithm algo, byte[] pubkey)
++		{
++			if (pubkey is null || pubkey.Length != PubKeySize(algo))
++				throw new ArgumentException($"{algo} public key must be {PubKeySize(algo)} bytes", nameof(pubkey));
++			var e = new byte[1 + pubkey.Length];
++			e[0] = (byte)algo;
++			Buffer.BlockCopy(pubkey, 0, e, 1, pubkey.Length);
++			return e;
++		}
++
++		/// <summary>The algorithm and raw key of a leaf's key element. The ID decides; a known ID with the wrong key size is invalid.</summary>
++		public static (Algorithm algo, byte[] pubkey) ParseKeyElement(byte[] element)
++		{
++			if (element is null || element.Length == 0)
++				throw new ArgumentException("Empty post-quantum key element", nameof(element));
++			var algo = (Algorithm)element[0];
++			if (algo != Algorithm.MLDSA44 && algo != Algorithm.MLDSA87)
++				throw new ArgumentException($"Unknown post-quantum algorithm ID {element[0]}", nameof(element));
++			if (element.Length - 1 != PubKeySize(algo))
++				throw new ArgumentException($"{algo} key element has a {element.Length - 1} byte key", nameof(element));
++			var pk = new byte[element.Length - 1];
++			Buffer.BlockCopy(element, 1, pk, 0, pk.Length);
++			return (algo, pk);
++		}
++
++		/// <summary>Guess the algorithm of a raw key the wallet made itself, from its size. Keys read from a leaf carry their ID (<see cref="ParseKeyElement"/>).</summary>
 +		public static Algorithm AlgorithmFromPubKey(byte[] pubkey)
 +		{
 +			if (pubkey is null)
@@ -554,16 +594,21 @@ index 00000000..c6c9b01d
 +
 +	/// <summary>
 +	/// The BTCX single-key P2MR output: a two-leaf tree with the post-quantum key leaf
-+	/// (<c>&lt;pubkey&gt; OP_CHECKSIGPQ</c>, version 0xc2) and an unspendable padding leaf
++	/// (<c>&lt;algorithm id || pubkey&gt; OP_CHECKSIGPQ</c>, version 0xc2) and an unspendable padding leaf
 +	/// derived from it, so the address is a function of the public key alone.
 +	/// </summary>
 +	public class P2MRSingleKey
 +	{
-+		public P2MRSingleKey(byte[] pubkey)
++		/// <summary>The output of a key the wallet made itself; the algorithm follows from the key size.</summary>
++		public P2MRSingleKey(byte[] pubkey) : this(P2MR.AlgorithmFromPubKey(pubkey), pubkey)
 +		{
-+			Algorithm = P2MR.AlgorithmFromPubKey(pubkey);
++		}
++
++		public P2MRSingleKey(P2MR.Algorithm algorithm, byte[] pubkey)
++		{
++			Algorithm = algorithm;
 +			PubKey = pubkey;
-+			LeafScript = new Script(Op.GetPushOp(pubkey), (OpcodeType)P2MR.OP_CHECKSIGPQ);
++			LeafScript = new Script(Op.GetPushOp(P2MR.KeyElement(Algorithm, pubkey)), (OpcodeType)P2MR.OP_CHECKSIGPQ);
 +			LeafHash = P2MR.LeafHash(LeafScript.ToBytes(true), P2MR.LeafVersionPQ);
 +			PaddingScript = new Script(OpcodeType.OP_RETURN, Op.GetPushOp(P2MR.TaggedHash("BTCX/P2MRPad", LeafHash.ToBytes())));
 +			PaddingHash = P2MR.LeafHash(PaddingScript.ToBytes(true), P2MR.LeafVersionTapscript);

@@ -1,4 +1,4 @@
-# BTCX wallet integration profile (draft v1)
+# BTCX wallet integration profile (draft v2)
 
 What a wallet, library or pool needs to send to, receive to and spend from
 BIP 360 Pay-to-Merkle-Root (P2MR) outputs with post-quantum keys on the BTCX
@@ -15,19 +15,25 @@ against those vectors, and CI checks the reference against a real BTCX node.
 **Status: draft.** Anything below may change before a BIP is written. Nothing
 here is part of BIP 360.
 
+**v2 (4 Dec 2026)** follows two node changes. The key push in a 0xc2 leaf is now
+`algorithm ID || public key`, so every address and vector changed. btcxtest was
+relaunched as a BIP 325 signet with its own genesis block. v1 addresses and the
+earlier testnet4-based btcxtest (and its coins) are gone.
+
 ## 1. Network: btcxtest
 
 | | |
 |---|---|
 | Name / CLI flag | `btcxtest` (`bitcoind -btcxtest`) |
-| Genesis block | Bitcoin testnet4's, `00000000da84f2ba…0da8bf043` |
-| Shared history | testnet4 up to height 163,295; first BTCX block 163,296 |
+| Chain | BIP 325 signet with its own genesis block; P2MR and the post-quantum leaf from height 1 |
+| Genesis block | `000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5` (header in the vectors file) |
+| Signet challenge | `OP_1 <key1> <key2> OP_2 OP_CHECKMULTISIG` (the two BTCX seed servers), `512102acef…3152ae` |
 | P2P magic | `f3 b7 58 d2` |
 | Ports | P2P 19777, RPC 19776 |
 | Bech32 HRP | `tbtcx` (P2MR addresses start `tbtcx1z`) |
 | Base58, WIF, BIP 32 version bytes | Bitcoin testnet's (`m`/`n`, `2`, `tpub`/`tprv`) |
 | BIP 44 coin type | 1 |
-| Proof-of-work limit | `0x1d00ffff` up to the fork, `0x1e00ffff` from it |
+| Proof-of-work limit | signet's, `0x1e0377ae` |
 | DNS seeds | `seed.testnet.bitcoin2x.org`, `seed2.testnet.bitcoin2x.org` |
 
 Regtest on a BTCX node keeps Bitcoin's regtest values (HRP `bcrt`) and enforces
@@ -42,8 +48,9 @@ A P2MR output commits to a script tree with no key path. The single-key
 template is a tree of exactly two leaves:
 
 1. **Key leaf**, version `0xc2` (BTCX post-quantum tapscript):
-   `<pq_pubkey> OP_CHECKSIGPQ` (`0xbb`), the push being minimal
-   (`OP_PUSHDATA2` for ML-DSA keys).
+   `<algo_id || pq_pubkey> OP_CHECKSIGPQ` (`0xbb`): one push of the one-byte
+   algorithm ID followed by the raw public key, minimal (`OP_PUSHDATA2` for
+   ML-DSA keys). For ML-DSA-87 the leaf is `4d 2110 02 <2592-byte key> bb`.
 2. **Padding leaf**, version `0xc0`:
    `OP_RETURN <TaggedHash("BTCX/P2MRPad", key_leaf_hash)>` (a 32-byte push).
 
@@ -66,13 +73,17 @@ on a BTCX node returns the same address; the e2e test checks this.
 
 ## 3. Keys
 
-Algorithms (selected by public key size, as in consensus):
+Algorithms, selected by the ID byte in front of the key (consensus fails a known
+ID with the wrong key size; an unknown ID is reserved for soft forks and is
+non-standard, so wallets must not use one):
 
-| Name | Standard | Public key | Signature | Default |
-|---|---|---|---|---|
-| `mldsa87` | FIPS 204 ML-DSA-87, CNSA 2.0 | 2592 B | 4627 B | yes |
-| `mldsa44` | FIPS 204 ML-DSA-44 | 1312 B | 2420 B | |
-| `slhdsa128s` | FIPS 205 SLH-DSA-SHA2-128s | 32 B | 7856 B | not in wallet profile v1 |
+| ID | Name | Standard | Public key | Signature | Default |
+|---|---|---|---|---|---|
+| `0x02` | `mldsa87` | FIPS 204 ML-DSA-87, CNSA 2.0 | 2592 B | 4627 B | yes, the only default |
+| `0x01` | `mldsa44` | FIPS 204 ML-DSA-44 | 1312 B | 2420 B | |
+| `0x03` | `slhdsa128s` | FIPS 205 SLH-DSA-SHA2-128s | 32 B | 7856 B | not in wallet profile v2 |
+
+When reading a leaf, take the algorithm from the ID, never from the key size.
 
 A key is generated from a 32-byte seed exactly as the node's `pqkeygen`:
 
@@ -109,7 +120,7 @@ signatures byte-identical to the node's.
 
 | Input | Witness | vsize |
 |---|---|---|
-| ML-DSA-87 single key | about 7.26 kB | about 1,857 vB per input (1,899 vB for a 1-in, 1-out transaction) |
+| ML-DSA-87 single key | about 7.27 kB | about 1,858 vB per input (1,899 vB for a 1-in, 1-out transaction) |
 | ML-DSA-44 single key | about 3.77 kB | about 986 vB |
 | Taproot key path, for comparison | 66 B | 57.5 vB |
 
@@ -118,7 +129,13 @@ the real witness size.
 
 ## 6. What is not specified yet
 
-PSBT fields for P2MR leaves and post-quantum keys, output descriptors
+Output descriptors
 (`p2mr(...)`), multi-key and hybrid (Schnorr + PQ) templates, hardware-wallet
-key export, and SLH-DSA in wallets. Proposals welcome in
+key export, and SLH-DSA in wallets. PSBT support exists on the node as
+proprietary `btcx` input records (type `0xFC`): subtype `0x00` maps a control
+block to `leaf_script || leaf_version`, subtype `0x01` maps
+`leaf_hash || SHA256(key element)` to a signature, with the
+`p2mrupdatepsbt` / `p2mrsignpsbt` / `p2mrfinalizepsbt` RPCs
+([docs/btcx-pq-leaf.md#psbt](../docs/btcx-pq-leaf.md#psbt)); the wallet ports
+here do not read or write those records yet. Proposals welcome in
 [GitHub issues](https://github.com/yoniassia/Bitcoin2x/issues).

@@ -12,9 +12,10 @@ network wiring only.**
 
 ## drongo (working)
 
-* `Network.BTCXTEST`: HRP `tbtcx`, testnet4 genesis header and checkpoints (all
-  pre-fork, so testnet4's file is valid as is), proof-of-work limit
-  `0x1e00ffff`, `isP2MREnforced()`.
+* `Network.BTCXTEST`: HRP `tbtcx`, the btcxtest signet's genesis header (no
+  checkpoints yet: like regtest it anchors at genesis until the chain completes
+  a difficulty period), signet's proof-of-work limit `0x1e0377ae`,
+  `isP2MREnforced()`.
 * `P2MRAddress` and `ScriptType.P2MR` (address-only type, like P2A), parsed
   from witness v2 bech32m addresses; P2MR input size for fee estimation.
 * `Transaction.hashForTaprootSignature(..., leafVersion, ...)`: the script path

@@ -3,7 +3,7 @@
 Hi Con,
 
 This small patch lets ckpool run against btcxtest, a public test network that
-shares Bitcoin testnet4's history up to height 163,295 and then enforces
+is a BIP 325 signet with its own genesis block and enforces
 BIP 360 (Pay-to-Merkle-Root, witness v2) plus a post-quantum signature check.
 It exists so pools and miners can try quantum-resistant payout outputs before
 any Bitcoin soft fork. Coins have no value. Node: https://github.com/yoniassia/Bitcoin2x

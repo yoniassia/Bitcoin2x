@@ -2,8 +2,8 @@
 
 ## What
 
-`NETWORK=btcxtest` runs public-pool against a BTCX node. btcxtest shares
-Bitcoin testnet4's history up to height 163,295 and then enforces BIP 360
+`NETWORK=btcxtest` runs public-pool against a BTCX node. btcxtest is a
+BIP 325 signet with its own genesis block that enforces BIP 360
 (Pay-to-Merkle-Root, witness v2) plus post-quantum signatures, so miners can
 try quantum-resistant payout addresses before any soft fork. Coins have no
 value. Node and spec: https://github.com/yoniassia/Bitcoin2x

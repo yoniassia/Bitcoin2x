@@ -1,4 +1,4 @@
-From bc8f37ab48ee3da026b4b2030345e1c46c94e0a8 Mon Sep 17 00:00:00 2001
+From 016c1c20bc2081769b43aaf72788c5ad4af2dd02 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 00:00:48 +0000
 Subject: [PATCH 2/2] Add payments.p2mr (BIP 360 Pay-to-Merkle-Root)
@@ -712,7 +712,7 @@ index 0000000..8e6dc7f
 +  return Object.assign(o, a);
 +}
 diff --git a/test/btcxtest.spec.ts b/test/btcxtest.spec.ts
-index 2192045..a35023a 100644
+index 41437ca..ac155a4 100644
 --- a/test/btcxtest.spec.ts
 +++ b/test/btcxtest.spec.ts
 @@ -20,3 +20,96 @@ describe('btcxtest', () => {
@@ -814,20 +814,20 @@ index 2192045..a35023a 100644
 +});
 diff --git a/test/fixtures/p2mr.json b/test/fixtures/p2mr.json
 new file mode 100644
-index 0000000..5bcdf10
+index 0000000..7c1a134
 --- /dev/null
 +++ b/test/fixtures/p2mr.json
 @@ -0,0 +1,307 @@
 +{
-+  "comment": "BTCX wallet profile draft v1 vectors (yoniassia/Bitcoin2x integrations/vectors), ML-DSA-44 key, root seed 00000000, path 0/0/0",
-+  "leaf_script": "4d20056f5b90dc73b470a638598f08f72d86e3901dd2caabd2714f06d1c44a5ebf8440804c5621c20a58e59823c5f16cd2e23743c6da0c795ca292f3e6f1c3161249d87af11dbb5b57b6d59c7d0b5aea9702a793111bc8d66fe60018a5a16157735ceafd6efec4523a14a5b1636a202b19520ac063867c3c49e02dc767d122ab71b84d7681b9b76209c1a286ad7ce98236c77e8fd995b09c31abfca20fa02395c05365cab47702ddc4783574461091d33cd2a77a00b676c89952a63ad0381d74be1dd7ecb1e476ca48b61a083cc271111969cbe7c552045046b14529296f74b7ec186ca3ead7bacc95bd742bb5d7918f1b390f7a57f9af198b4dd7cd1543c5e5ab9d7669da07ca107191b1d87480a9ace88a1736a831738ec93825202c41073c0618f3821fe1a4bd0a5fdae8f4b3d68d7959136b1c4af810a3fb2d7b725acf6edad56b9156f16f29e32beaedac347944ed603a747043825f44b479ec3e6c2cef0752ee98e4c2472f5df31d478263162cede976f8424a5eebf2322ce5f40304f68a4f50b700645887cc0d68710f60081bf57261db5ce604c6b3e9d94decbd4357bbab7585680958a35d240673b209b4d66fa4f9612fbc726a35edd5513ff062925ecf148c69271dbe1f039b93e2f520fe55e89a5b6d6e1988f96ba88d72cfc0dc9dd932a7284d2df72b036e7851a7a2bec77e324ca22e70d3897fbcb162cd48fffc42176fdd591f498f41f6185f140bd9be4b059a3d10220192e46b7e3c32b9144d2644b9ad7c372c2d1751e12e1d43931458952806fb4d3fe6177b1c9d5a7cdb974b4066af8ef83bced1c37a9d4c2403c67bb6b8abaa49041b6f71ada9c1281d584baf499751cb133581d59c112d45144d69ac2daf2be536113c00fdc806e2150ce7455c0fafd726dcfae43b82f6ad0730fc8692e4c9f4c0aa7899f119c3f77ff10e1ace9f0e1eed770c75b883d64aa84396c200c46c6889a992985654e4c9d26e61b95e1b69f894317103ba4a4e6cc2db43c1d6c62890c39163683d3a4690bb885cd18f85ac5f2f7d5dddfc4c7c618ca137826cb3bd3a32807e770982efcde748eb58826057723f43243f07c5cc4c962725cefbbad36314cadab6686e2e3b11601357f9f2685c65f976c2aa15393a9d74677506ff62b587184b26e1f8da92a2b103aec4c0708220c4aea7ffb48a7841c464cd1f32a1b0fb6762a1e40d308655de67729f6d69eb36f8f13a9eb9bbffe988bb3c6b540eb821015707376307dac235f13b47921a35dbfa6db2d97ca63c36611a66f90e5c017a3dabbfa26aa15f39ae19acd63fad7a29bbf2d73f1913aa00da33c3b33c9c51bdbcab8a8dfe87f8e72112bd2d2199179b2ec2dc9bdef51746780791d7b79148b59f074a7676177478cc219a216344ec18008b931c3d290f6d6760e338024770e6807c54136058cc7b8675e158e0ec16db67c4b0d2fcadd243184f78846a6cbef2e0f9b2895c3cd672d90ab0c8ac0e95c9418542b1f69146144a0daa1fd64e423a3c361b5fa9cf3add59f7dfb79adb4a1c761e1e2d070555e1615170bb8f3a2e2407a854a8b4beae2ea8a54cd25e0e299227df86a7dd35458bc954393e0eca9954139a7e030c027010aa0d569bb5bb0e1fb287bcc50be2cf1acd7d304a73f9c17a2a901909cead9dc65cc597e29dc7e757fd339e3120d92926f3d995984b0546f68be28acccf57ed44fd94f571f46039bb0af91948c2a4fd67e6d98fd5859003e9f08140abc7259c9d45ae11c36671595126fe8b23c42f2e825a766f39859d7c6d15e912234307213a077e1e9a15ea5211a1229b582d1d237b2bfdbc4d7ca4f8ca4ad3b4032b274a2863c698bb",
++  "comment": "BTCX wallet profile draft v2 vectors (yoniassia/Bitcoin2x integrations/vectors), ML-DSA-44 key, root seed 00000000, path 0/0/0",
++  "leaf_script": "4d2105016f5b90dc73b470a638598f08f72d86e3901dd2caabd2714f06d1c44a5ebf8440804c5621c20a58e59823c5f16cd2e23743c6da0c795ca292f3e6f1c3161249d87af11dbb5b57b6d59c7d0b5aea9702a793111bc8d66fe60018a5a16157735ceafd6efec4523a14a5b1636a202b19520ac063867c3c49e02dc767d122ab71b84d7681b9b76209c1a286ad7ce98236c77e8fd995b09c31abfca20fa02395c05365cab47702ddc4783574461091d33cd2a77a00b676c89952a63ad0381d74be1dd7ecb1e476ca48b61a083cc271111969cbe7c552045046b14529296f74b7ec186ca3ead7bacc95bd742bb5d7918f1b390f7a57f9af198b4dd7cd1543c5e5ab9d7669da07ca107191b1d87480a9ace88a1736a831738ec93825202c41073c0618f3821fe1a4bd0a5fdae8f4b3d68d7959136b1c4af810a3fb2d7b725acf6edad56b9156f16f29e32beaedac347944ed603a747043825f44b479ec3e6c2cef0752ee98e4c2472f5df31d478263162cede976f8424a5eebf2322ce5f40304f68a4f50b700645887cc0d68710f60081bf57261db5ce604c6b3e9d94decbd4357bbab7585680958a35d240673b209b4d66fa4f9612fbc726a35edd5513ff062925ecf148c69271dbe1f039b93e2f520fe55e89a5b6d6e1988f96ba88d72cfc0dc9dd932a7284d2df72b036e7851a7a2bec77e324ca22e70d3897fbcb162cd48fffc42176fdd591f498f41f6185f140bd9be4b059a3d10220192e46b7e3c32b9144d2644b9ad7c372c2d1751e12e1d43931458952806fb4d3fe6177b1c9d5a7cdb974b4066af8ef83bced1c37a9d4c2403c67bb6b8abaa49041b6f71ada9c1281d584baf499751cb133581d59c112d45144d69ac2daf2be536113c00fdc806e2150ce7455c0fafd726dcfae43b82f6ad0730fc8692e4c9f4c0aa7899f119c3f77ff10e1ace9f0e1eed770c75b883d64aa84396c200c46c6889a992985654e4c9d26e61b95e1b69f894317103ba4a4e6cc2db43c1d6c62890c39163683d3a4690bb885cd18f85ac5f2f7d5dddfc4c7c618ca137826cb3bd3a32807e770982efcde748eb58826057723f43243f07c5cc4c962725cefbbad36314cadab6686e2e3b11601357f9f2685c65f976c2aa15393a9d74677506ff62b587184b26e1f8da92a2b103aec4c0708220c4aea7ffb48a7841c464cd1f32a1b0fb6762a1e40d308655de67729f6d69eb36f8f13a9eb9bbffe988bb3c6b540eb821015707376307dac235f13b47921a35dbfa6db2d97ca63c36611a66f90e5c017a3dabbfa26aa15f39ae19acd63fad7a29bbf2d73f1913aa00da33c3b33c9c51bdbcab8a8dfe87f8e72112bd2d2199179b2ec2dc9bdef51746780791d7b79148b59f074a7676177478cc219a216344ec18008b931c3d290f6d6760e338024770e6807c54136058cc7b8675e158e0ec16db67c4b0d2fcadd243184f78846a6cbef2e0f9b2895c3cd672d90ab0c8ac0e95c9418542b1f69146144a0daa1fd64e423a3c361b5fa9cf3add59f7dfb79adb4a1c761e1e2d070555e1615170bb8f3a2e2407a854a8b4beae2ea8a54cd25e0e299227df86a7dd35458bc954393e0eca9954139a7e030c027010aa0d569bb5bb0e1fb287bcc50be2cf1acd7d304a73f9c17a2a901909cead9dc65cc597e29dc7e757fd339e3120d92926f3d995984b0546f68be28acccf57ed44fd94f571f46039bb0af91948c2a4fd67e6d98fd5859003e9f08140abc7259c9d45ae11c36671595126fe8b23c42f2e825a766f39859d7c6d15e912234307213a077e1e9a15ea5211a1229b582d1d237b2bfdbc4d7ca4f8ca4ad3b4032b274a2863c698bb",
 +  "leaf_version": 194,
-+  "padding_script": "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5",
-+  "merkle_root": "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
-+  "script_pubkey": "5220e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
-+  "control_block": "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78",
-+  "address_btcxtest": "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7",
-+  "address_regtest": "bcrt1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqvq9a8d",
++  "padding_script": "6a206c2fd4ee6ea9e00ab0de932580554e3a1e8942cd5732e12d55a4348315596366",
++  "merkle_root": "ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759",
++  "script_pubkey": "5220ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759",
++  "control_block": "c3d80d2a356fa5c3011e55c20e0642088933950dcbc3c38344f0394defe0e32bf9",
++  "address_btcxtest": "tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g",
++  "address_regtest": "bcrt1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavs807n9m",
 +  "sighash": [
 +    {
 +      "tx": {
@@ -852,14 +852,14 @@ index 0000000..5bcdf10
 +          },
 +          {
 +            "value": 1000,
-+            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +          }
 +        ]
 +      },
 +      "spent": [
 +        {
 +          "value": 100000000,
-+          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +        },
 +        {
 +          "value": 5000,
@@ -867,9 +867,9 @@ index 0000000..5bcdf10
 +        }
 +      ],
 +      "index": 0,
-+      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +      "hash_type": 0,
-+      "sighash": "0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20"
++      "sighash": "9dacd2169719f6e7d4906c7e093ee4af0e24ce8f4d857eeab32a8f262cec0fcf"
 +    },
 +    {
 +      "tx": {
@@ -894,14 +894,14 @@ index 0000000..5bcdf10
 +          },
 +          {
 +            "value": 1000,
-+            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +          }
 +        ]
 +      },
 +      "spent": [
 +        {
 +          "value": 100000000,
-+          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +        },
 +        {
 +          "value": 5000,
@@ -909,9 +909,9 @@ index 0000000..5bcdf10
 +        }
 +      ],
 +      "index": 0,
-+      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +      "hash_type": 1,
-+      "sighash": "01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8"
++      "sighash": "43d9fd24222628f45f4b6c77c357c9b5d71aa14be4ab108fd1214f12396560a2"
 +    },
 +    {
 +      "tx": {
@@ -936,14 +936,14 @@ index 0000000..5bcdf10
 +          },
 +          {
 +            "value": 1000,
-+            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +          }
 +        ]
 +      },
 +      "spent": [
 +        {
 +          "value": 100000000,
-+          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +        },
 +        {
 +          "value": 5000,
@@ -951,9 +951,9 @@ index 0000000..5bcdf10
 +        }
 +      ],
 +      "index": 0,
-+      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +      "hash_type": 2,
-+      "sighash": "bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b"
++      "sighash": "189aa154f18ae725ccf46b2ec6495b40970492e28a0142a2293d67ca92eb4667"
 +    },
 +    {
 +      "tx": {
@@ -978,14 +978,14 @@ index 0000000..5bcdf10
 +          },
 +          {
 +            "value": 1000,
-+            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +          }
 +        ]
 +      },
 +      "spent": [
 +        {
 +          "value": 100000000,
-+          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +        },
 +        {
 +          "value": 5000,
@@ -993,9 +993,9 @@ index 0000000..5bcdf10
 +        }
 +      ],
 +      "index": 0,
-+      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +      "hash_type": 3,
-+      "sighash": "a743cf84b1071e8c2cc559e1cf5ad781b4ebf167209a3d230e8e8012fe163437"
++      "sighash": "55e1c6e02a7f53fd5e772c959a28c794b44c11d7ac78dfb36db29694c089b678"
 +    },
 +    {
 +      "tx": {
@@ -1020,14 +1020,14 @@ index 0000000..5bcdf10
 +          },
 +          {
 +            "value": 1000,
-+            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +          }
 +        ]
 +      },
 +      "spent": [
 +        {
 +          "value": 100000000,
-+          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +        },
 +        {
 +          "value": 5000,
@@ -1035,9 +1035,9 @@ index 0000000..5bcdf10
 +        }
 +      ],
 +      "index": 0,
-+      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +      "hash_type": 129,
-+      "sighash": "974cca36a559476a68ceda0dddf164cdee7c6f61ea1eb5428b2938cf775c7aeb"
++      "sighash": "b44843fb01138d76e8542e220fb8a915057bbeefabb1f72a82c8edb66e9aa2c0"
 +    },
 +    {
 +      "tx": {
@@ -1062,14 +1062,14 @@ index 0000000..5bcdf10
 +          },
 +          {
 +            "value": 1000,
-+            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +          }
 +        ]
 +      },
 +      "spent": [
 +        {
 +          "value": 100000000,
-+          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +        },
 +        {
 +          "value": 5000,
@@ -1077,9 +1077,9 @@ index 0000000..5bcdf10
 +        }
 +      ],
 +      "index": 0,
-+      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +      "hash_type": 130,
-+      "sighash": "9e5f1f4c7f88b31446e29f09ba52408390f155bb19647711244118eb79d40c07"
++      "sighash": "3e0a6292fc1493b6df137edd2f79050f3f20d433bd5885aa2706a47cc6799abe"
 +    },
 +    {
 +      "tx": {
@@ -1104,14 +1104,14 @@ index 0000000..5bcdf10
 +          },
 +          {
 +            "value": 1000,
-+            "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++            "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +          }
 +        ]
 +      },
 +      "spent": [
 +        {
 +          "value": 100000000,
-+          "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++          "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +        },
 +        {
 +          "value": 5000,
@@ -1119,13 +1119,12 @@ index 0000000..5bcdf10
 +        }
 +      ],
 +      "index": 0,
-+      "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++      "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +      "hash_type": 131,
-+      "sighash": "e572ab3d0f503f10cdf47f190b13f244cc3dfe3f068c2a367c958b12b04e6cd6"
++      "sighash": "41541d5baa05f397b34e4911329abacbbf4b2333ece6980302d26622c127fdbb"
 +    }
 +  ]
 +}
-\ No newline at end of file
 diff --git a/ts_src/payments/bip341.ts b/ts_src/payments/bip341.ts
 index 5e6b4e7..488162d 100644
 --- a/ts_src/payments/bip341.ts

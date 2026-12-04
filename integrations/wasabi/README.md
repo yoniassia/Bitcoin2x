@@ -43,7 +43,7 @@ spend with BouncyCastle as the signer, and the node accepts and mines it.
 
 Still to do in Wasabi itself: network selection (`Network` in the config file
 and the backend/indexer URL), a P2MR receive-address type with a post-quantum
-keystore, and fee estimation with the real witness size (about 1,857 vB per
+keystore, and fee estimation with the real witness size (about 1,858 vB per
 ML-DSA-87 input). Wasabi needs its own backend (indexer and coordinator), so
 this has to wait for a BTCX deployment of it.
 

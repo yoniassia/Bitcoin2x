@@ -3,7 +3,7 @@
 `addr_2_output_script()` now accepts:
 
 * `tbtcx1…` addresses, from btcxtest, the public BIP 360 test network
-  (testnet4 history to height 163,295, then P2MR and post-quantum signatures,
+  (a BIP 325 signet with P2MR and post-quantum signatures,
   https://github.com/yoniassia/Bitcoin2x). Before, the `tb` prefix check chose
   the `tb` HRP and decoding failed.
 * witness v2 programs of 32 bytes (BIP 360 Pay-to-Merkle-Root).

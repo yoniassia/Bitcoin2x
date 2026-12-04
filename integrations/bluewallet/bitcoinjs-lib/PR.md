@@ -1,8 +1,8 @@
 # Add networks.btcxtest (BIP 360 P2MR test network)
 
 Adds a network object for btcxtest, a public test network that enforces BIP 360
-(Pay-to-Merkle-Root, witness v2) and post-quantum signatures on top of testnet4
-history: testnet version bytes with bech32 HRP `tbtcx`. Details:
+(Pay-to-Merkle-Root, witness v2) and post-quantum signatures (a BIP 325
+signet): testnet version bytes with bech32 HRP `tbtcx`. Details:
 https://github.com/yoniassia/Bitcoin2x
 
 P2MR addresses (`tbtcx1z…`) already work through the future-segwit path; the

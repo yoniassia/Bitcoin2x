@@ -1,4 +1,4 @@
-From b2142375a3b622701aac9ba2403416729f0374e7 Mon Sep 17 00:00:00 2001
+From d55302a56ec6df15d971f64cbfb17b9efbe46f1b Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 00:47:04 +0000
 Subject: [PATCH] Accept btcxtest (tbtcx) segwit addresses in
@@ -12,7 +12,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 75 insertions(+), 1 deletion(-)
 
 diff --git a/stratum-apps/src/config_helpers/coinbase_output/mod.rs b/stratum-apps/src/config_helpers/coinbase_output/mod.rs
-index f876f5ff..f51c8367 100644
+index f876f5ff..52deb295 100644
 --- a/stratum-apps/src/config_helpers/coinbase_output/mod.rs
 +++ b/stratum-apps/src/config_helpers/coinbase_output/mod.rs
 @@ -8,6 +8,33 @@ use miniscript::{
@@ -76,11 +76,11 @@ index f876f5ff..f51c8367 100644
 +        // BTCX wallet profile vector (ML-DSA-44 single key), integrations/vectors in
 +        // yoniassia/Bitcoin2x: the same P2MR output as a btcxtest address, a regtest
 +        // address and a raw script.
-+        let spk = "5220e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48";
++        let spk = "5220ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759";
 +        for desc in [
-+            "addr(tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7)",
-+            "addr(TBTCX1ZUARCE0WE6N06K6LQSTA8WTMNNH2QZAHFMQUCQGAKWQDET3G4DAYQXY7HN7)",
-+            "addr(bcrt1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqvq9a8d)",
++            "addr(tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g)",
++            "addr(TBTCX1ZHFHVUEYMFL4WM5SCY8UM6L095CUXEUGTGZDSDXD2Z8J3HPPAZAVSDT9E3G)",
++            "addr(bcrt1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavs807n9m)",
 +            &format!("raw({spk})"),
 +        ] {
 +            let out = CoinbaseRewardScript::from_descriptor(desc).unwrap();
@@ -88,7 +88,7 @@ index f876f5ff..f51c8367 100644
 +        }
 +        assert!(
 +            !CoinbaseRewardScript::from_descriptor(
-+                "addr(tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7)"
++                "addr(tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g)"
 +            )
 +            .unwrap()
 +            .ok_for_mainnet()

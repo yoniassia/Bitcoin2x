@@ -1,4 +1,4 @@
-From f8bbc6a134269903651782d510fa6deb9a94c0c1 Mon Sep 17 00:00:00 2001
+From c2848a90a77f4d6f51eb4d6da4143fd739875538 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 23:58:01 +0000
 Subject: [PATCH 2/2] Add embit.p2mr: single-key post-quantum P2MR outputs and
@@ -15,18 +15,18 @@ pass a precomputed leaf hash. Tests use the shared BTCX wallet vectors.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- src/embit/p2mr.py        | 166 ++++++++++++++++++++++++
+ src/embit/p2mr.py        | 186 +++++++++++++++++++++++++
  src/embit/transaction.py |  13 +-
- tests/tests/test_p2mr.py | 274 ++++++++++++++++++++++++++++++++++++++-
- 3 files changed, 447 insertions(+), 6 deletions(-)
+ tests/tests/test_p2mr.py | 285 ++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 478 insertions(+), 6 deletions(-)
  create mode 100644 src/embit/p2mr.py
 
 diff --git a/src/embit/p2mr.py b/src/embit/p2mr.py
 new file mode 100644
-index 0000000..9fc49ba
+index 0000000..86478d4
 --- /dev/null
 +++ b/src/embit/p2mr.py
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,186 @@
 +"""BIP 360 Pay-to-Merkle-Root (P2MR) with post-quantum keys, as used on the
 +BTCX test network (btcxtest).
 +
@@ -34,7 +34,7 @@ index 0000000..9fc49ba
 +https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md):
 +
 +* the single-key template: a two-leaf tree with a post-quantum key leaf
-+  (leaf version 0xc2, ``<pubkey> OP_CHECKSIGPQ``) and a padding leaf derived
++  (leaf version 0xc2, ``<algo_id || pubkey> OP_CHECKSIGPQ``) and a padding leaf derived
 +  from it, so the address is a function of the public key alone;
 +* hash-only HD derivation of post-quantum key seeds from the BIP 32 root seed;
 +* the BIP 341/342 script path signature message for the key leaf;
@@ -55,7 +55,7 @@ index 0000000..9fc49ba
 +OP_CHECKSIGPQ = 0xBB
 +OP_RETURN = 0x6A
 +
-+# name: (algo id in key derivation, public key size, signature size)
++# name: (algorithm ID in leaves and key derivation, public key size, signature size)
 +ALGOS = {
 +    "mldsa44": (0x01, 1312, 2420),
 +    "mldsa87": (0x02, 2592, 4627),
@@ -91,9 +91,28 @@ index 0000000..9fc49ba
 +    return hashes.tagged_hash("TapBranch", a + b if a < b else b + a)
 +
 +
-+def pq_leaf_script(pubkey):
-+    algo_from_pubkey(pubkey)
-+    return _push(pubkey) + bytes([OP_CHECKSIGPQ])
++def pq_key_element(algo, pubkey):
++    """The key as OP_CHECKSIGPQ pops it: the algorithm ID byte, then the raw public key."""
++    algo_id, pklen, _ = ALGOS[algo]
++    if len(pubkey) != pklen:
++        raise ValueError("%s public key must be %d bytes" % (algo, pklen))
++    return bytes([algo_id]) + pubkey
++
++
++def parse_pq_key_element(elem):
++    """(algorithm, raw public key) of a leaf's key element. The ID decides; a known
++    ID with the wrong key size is invalid."""
++    for name, (algo_id, pklen, _) in ALGOS.items():
++        if elem and elem[0] == algo_id:
++            if len(elem) - 1 != pklen:
++                raise ValueError("%s key element has a %d-byte key" % (name, len(elem) - 1))
++            return name, elem[1:]
++    raise ValueError("unknown post-quantum algorithm ID")
++
++
++def pq_leaf_script(pubkey, algo=None):
++    """``<algo_id || pubkey> OP_CHECKSIGPQ``; algo defaults to the one the key size implies."""
++    return _push(pq_key_element(algo or algo_from_pubkey(pubkey), pubkey)) + bytes([OP_CHECKSIGPQ])
 +
 +
 +def padding_leaf_script(key_leaf_hash):
@@ -103,9 +122,10 @@ index 0000000..9fc49ba
 +class SingleKeyP2MR:
 +    """The BTCX single-key P2MR output for a post-quantum public key."""
 +
-+    def __init__(self, pubkey):
++    def __init__(self, pubkey, algo=None):
++        self.algo = algo or algo_from_pubkey(pubkey)
 +        self.pubkey = pubkey
-+        self.leaf_script = pq_leaf_script(pubkey)
++        self.leaf_script = pq_leaf_script(pubkey, self.algo)
 +        self.leaf_hash = tapleaf_hash(self.leaf_script, LEAF_PQ_TAPSCRIPT)
 +        self.padding_script = padding_leaf_script(self.leaf_hash)
 +        self.padding_hash = tapleaf_hash(self.padding_script, LEAF_TAPSCRIPT)
@@ -176,7 +196,7 @@ index 0000000..9fc49ba
 +def sign_input(tx, input_index, script_pubkeys, values, key, sighash_type=SIGHASH.DEFAULT):
 +    """Sign a single-key P2MR input and set its witness. `script_pubkeys` and
 +    `values` describe every input's spent output, as for taproot."""
-+    t = SingleKeyP2MR(key.pubkey)
++    t = SingleKeyP2MR(key.pubkey, key.algo)
 +    if script_pubkeys[input_index] != t.script_pubkey():
 +        raise ValueError("input does not pay to this key's P2MR output")
 +    msg = sighash(tx, input_index, script_pubkeys, values, t.leaf_hash, sighash_type)
@@ -190,7 +210,7 @@ index 0000000..9fc49ba
 +def input_vsize(algo=DEFAULT_ALGO):
 +    """Approximate vsize of one single-key input (outpoint, sequence and witness)."""
 +    _, pklen, siglen = ALGOS[algo]
-+    leaf = len(_push(b"\x00" * pklen)) + 1
++    leaf = len(_push(b"\x00" * (1 + pklen))) + 1
 +    witness = 1 + len(compact.to_bytes(siglen)) + siglen + len(compact.to_bytes(leaf)) + leaf + 1 + 33
 +    return 41 + (witness + 3) // 4
 diff --git a/src/embit/transaction.py b/src/embit/transaction.py
@@ -228,7 +248,7 @@ index 2301021..2ae1ae2 100644
              h.update(
                  b"\xff\xff\xff\xff"
 diff --git a/tests/tests/test_p2mr.py b/tests/tests/test_p2mr.py
-index d0c796f..5d0970a 100644
+index 37f0327..680d049 100644
 --- a/tests/tests/test_p2mr.py
 +++ b/tests/tests/test_p2mr.py
 @@ -1,8 +1,18 @@
@@ -249,15 +269,15 @@ index d0c796f..5d0970a 100644
 +    HAVE_MLDSA = False
 +
  # From integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x
- ROOT = bytes.fromhex("9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b")
- ADDR = "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc"
-@@ -27,3 +37,265 @@ class P2MRTest(TestCase):
+ ROOT = bytes.fromhex("1c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6")
+ ADDR = "tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s"
+@@ -27,3 +37,276 @@ class P2MRTest(TestCase):
          sc = script.address_to_scriptpubkey("tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9")
          self.assertEqual(sc.script_type(), "p2wpkh")
          self.assertEqual(sc.address(NETWORKS["btcxtest"]), "tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9")
 +
 +
-+# Subsets of integrations/vectors/btcx-wallet-vectors.json (BTCX wallet profile draft v1)
++# Subsets of integrations/vectors/btcx-wallet-vectors.json (BTCX wallet profile draft v2)
 +SINGLE_KEY = [
 +    {
 +        "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -269,14 +289,16 @@ index d0c796f..5d0970a 100644
 +        ],
 +        "pq_seed": "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7",
 +        "pubkey_sha256": "6fbc63a26781c8b8036c01089374ba82856b8ad5c4836e0c97f68eef98b77c36",
-+        "leaf_script_sha256": "b110b4730b1b84f77ce4d89c114d850c672399cd1e579f2579b984f4d127396d",
-+        "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
-+        "padding_script": "6a20cb7a9dcd1430bba7aba6a5e51ce9ad38a83ee84739ef1c8f31e6f795e2ef844e",
-+        "merkle_root": "9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b",
-+        "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b",
-+        "control_block": "c3d3824859367cfaa96d0d143fbfb7a65231ea2ed5bdcccfd8a3c0288744f2c5dd",
-+        "address_btcxtest": "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc",
-+        "address_regtest": "bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt"
++        "algorithm_id": 2,
++        "leaf_script_prefix": "4d210a02",
++        "leaf_script_sha256": "3fe84347cbe75839dbc9ac3a142e45928ffa3fe0dff8da22d360b709ba3e0eee",
++        "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
++        "padding_script": "6a20f00533306d9f7a4d1dee28e4a8b99d1804f2897edaf7c549a06d79fca7dd9cf4",
++        "merkle_root": "1c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6",
++        "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6",
++        "control_block": "c3e2a2ecb958ca5cb2e304e7bce59a34037d44e098061a4245cbd81680ae38fe78",
++        "address_btcxtest": "tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s",
++        "address_regtest": "bcrt1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqghplqr"
 +    },
 +    {
 +        "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -288,14 +310,16 @@ index d0c796f..5d0970a 100644
 +        ],
 +        "pq_seed": "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12",
 +        "pubkey_sha256": "850bd03f1e0f19b9eaa8c81ab3f9606465811ea4f4f9cfeec82090cba74f8b1c",
-+        "leaf_script_sha256": "5e0850353e558efd44e06090c50d60ebd12d0306252eec9cec28fa38937305b0",
-+        "leaf_hash": "70f12a2adaa36e0b17115176cf6cbbc4886036db7573bda1f59a120903e260fa",
-+        "padding_script": "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5",
-+        "merkle_root": "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
-+        "script_pubkey": "5220e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
-+        "control_block": "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78",
-+        "address_btcxtest": "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7",
-+        "address_regtest": "bcrt1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqvq9a8d"
++        "algorithm_id": 1,
++        "leaf_script_prefix": "4d210501",
++        "leaf_script_sha256": "da94fa51fa6dd37b366d7ab9ea4d277a3261ad43c5b7ec80a9bbc43d87d41d72",
++        "leaf_hash": "20ac3ace585042bb2b428c64168ddf11f3dddecfda922c7e6f6149aea3c36157",
++        "padding_script": "6a206c2fd4ee6ea9e00ab0de932580554e3a1e8942cd5732e12d55a4348315596366",
++        "merkle_root": "ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759",
++        "script_pubkey": "5220ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759",
++        "control_block": "c3d80d2a356fa5c3011e55c20e0642088933950dcbc3c38344f0394defe0e32bf9",
++        "address_btcxtest": "tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g",
++        "address_regtest": "bcrt1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavs807n9m"
 +    },
 +    {
 +        "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -307,14 +331,16 @@ index d0c796f..5d0970a 100644
 +        ],
 +        "pq_seed": "23428659e00f0eeffd9bf4e6569cb03e6b1e07a36654767ecf9fb83c1ea13afb",
 +        "pubkey_sha256": "05916fa8e11730430c8075f21719ae45e977d68d61f5ff2019d4208faaa120c0",
-+        "leaf_script_sha256": "e3b8bbc3e5bac5adfd11de6694982e4e81864bd27214e47036d47d3260e1df99",
-+        "leaf_hash": "a3cce90a921aa7c114be3afe29e6cad19e30caf31cf14b550c807d820b4dcb62",
-+        "padding_script": "6a20e108cfe910a13717d9f47cc083a958efc8cde5c3cd27ebad693a4a487b7ae9e4",
-+        "merkle_root": "076149f689bd37afe3464b5c2213f4bd30f4ce92e839ef08ce7c3f2d56000044",
-+        "script_pubkey": "5220076149f689bd37afe3464b5c2213f4bd30f4ce92e839ef08ce7c3f2d56000044",
-+        "control_block": "c362ba12cac0839a3bee6130c0aa4c02788253bea9fd519447aeebed24c3f9a61e",
-+        "address_btcxtest": "tbtcx1zqas5na5fh5m6lc6xfdwzyyl5h5c0fn5jaqu77zxw0slj64sqqpzqvwew7p",
-+        "address_regtest": "bcrt1zqas5na5fh5m6lc6xfdwzyyl5h5c0fn5jaqu77zxw0slj64sqqpzqx2zy2j"
++        "algorithm_id": 2,
++        "leaf_script_prefix": "4d210a02",
++        "leaf_script_sha256": "a8f70dc44e039a0a75b2118e5f5ff0db321cdce348f99db480fb66b57affc7fd",
++        "leaf_hash": "5403dc4b1192630a222a73b1914b398eef65bc0f90c3656b5fc8a85d96600ef1",
++        "padding_script": "6a203bfcd2cacc7be5669efcbea704db69d898f1f126a32aeed5026c3b1148c753f1",
++        "merkle_root": "20f1859e45448643e8452c4d33c2edc7159ddc4db519e982d815cbe32d6f8389",
++        "script_pubkey": "522020f1859e45448643e8452c4d33c2edc7159ddc4db519e982d815cbe32d6f8389",
++        "control_block": "c3f8ef9996c8a84d122b98e1c6eab5522aa88af74b5b617b0310af9af6c9171de2",
++        "address_btcxtest": "tbtcx1zyrcct8j9gjry86z993xn8shdcu2emhzdk5v7nqkczh97xtt0swysl6q9sw",
++        "address_regtest": "bcrt1zyrcct8j9gjry86z993xn8shdcu2emhzdk5v7nqkczh97xtt0swys47m0ya"
 +    },
 +    {
 +        "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -326,14 +352,16 @@ index d0c796f..5d0970a 100644
 +        ],
 +        "pq_seed": "8e4059539f67fedd8cdfa50fa9d30a3f91145e41214f63efb94ebd5bfff4d587",
 +        "pubkey_sha256": "8afb55f66b2d64beca39338478a21bae2dba33e06c0c40d9edec32b4188c52b7",
-+        "leaf_script_sha256": "f23777e6833c295bfe58067cd1a38a9d1f5ce04c3c86d86fb4bcf7e9aca8f4d5",
-+        "leaf_hash": "231dc409cc4a9c072a56d984378919d3afd7a06551410f0d7a5a477498a744c3",
-+        "padding_script": "6a207892f2cb316b5928e10df31518dbf54c12bb90110448fead871498eb5e68173b",
-+        "merkle_root": "a1425660b85f46f14c0ca913c1a9252d37856517fb9ed829af626ac927df541b",
-+        "script_pubkey": "5220a1425660b85f46f14c0ca913c1a9252d37856517fb9ed829af626ac927df541b",
-+        "control_block": "c3d449f92c0b58d6acc9adc637dfe808cacbf6d74d5f62102a7b41822bcba61b8e",
-+        "address_btcxtest": "tbtcx1z59p9vc9ctar0znqv4yfur2f995mc2eghlw0ds2d0vf4vjf7l2sds8yfdfk",
-+        "address_regtest": "bcrt1z59p9vc9ctar0znqv4yfur2f995mc2eghlw0ds2d0vf4vjf7l2sdsdqj8a9"
++        "algorithm_id": 2,
++        "leaf_script_prefix": "4d210a02",
++        "leaf_script_sha256": "3f252e798f2f99b7c6bc07d87a795c810c62c676225256c909669dc7196da4d3",
++        "leaf_hash": "4313909b784128ddba3ae08f028b529e5acecab9282a2698180d8cb5329bb5d9",
++        "padding_script": "6a200b4d5ef55cfd134226836ceb3c261fdd34f9e23ca888c04829ac8af2d1a27aba",
++        "merkle_root": "81b08310b13a11871967876656971e888cba6c8af01e8aed77187277ccb22b89",
++        "script_pubkey": "522081b08310b13a11871967876656971e888cba6c8af01e8aed77187277ccb22b89",
++        "control_block": "c360b688779dde63c356ec59c95cd6c2c2bcb61ff9c653070980b64b38a36ef1bd",
++        "address_btcxtest": "tbtcx1zsxcgxy938ggcwxt8san9d9c73zxt5my27q0g4mthrpe80n9j9wysyk7kjv",
++        "address_regtest": "bcrt1zsxcgxy938ggcwxt8san9d9c73zxt5my27q0g4mthrpe80n9j9wyswj9uxl"
 +    }
 +]
 +SIGHASH = [
@@ -360,14 +388,14 @@ index d0c796f..5d0970a 100644
 +                },
 +                {
 +                    "value": 1000,
-+                    "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                    "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +                }
 +            ]
 +        },
 +        "spent": [
 +            {
 +                "value": 100000000,
-+                "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +            },
 +            {
 +                "value": 5000,
@@ -375,9 +403,9 @@ index d0c796f..5d0970a 100644
 +            }
 +        ],
 +        "index": 0,
-+        "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++        "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +        "hash_type": 0,
-+        "sighash": "0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20"
++        "sighash": "9dacd2169719f6e7d4906c7e093ee4af0e24ce8f4d857eeab32a8f262cec0fcf"
 +    },
 +    {
 +        "tx": {
@@ -402,14 +430,14 @@ index d0c796f..5d0970a 100644
 +                },
 +                {
 +                    "value": 1000,
-+                    "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                    "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +                }
 +            ]
 +        },
 +        "spent": [
 +            {
 +                "value": 100000000,
-+                "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +            },
 +            {
 +                "value": 5000,
@@ -417,9 +445,9 @@ index d0c796f..5d0970a 100644
 +            }
 +        ],
 +        "index": 0,
-+        "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++        "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +        "hash_type": 1,
-+        "sighash": "01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8"
++        "sighash": "43d9fd24222628f45f4b6c77c357c9b5d71aa14be4ab108fd1214f12396560a2"
 +    },
 +    {
 +        "tx": {
@@ -444,14 +472,14 @@ index d0c796f..5d0970a 100644
 +                },
 +                {
 +                    "value": 1000,
-+                    "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                    "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +                }
 +            ]
 +        },
 +        "spent": [
 +            {
 +                "value": 100000000,
-+                "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++                "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +            },
 +            {
 +                "value": 5000,
@@ -459,9 +487,9 @@ index d0c796f..5d0970a 100644
 +            }
 +        ],
 +        "index": 0,
-+        "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++        "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +        "hash_type": 2,
-+        "sighash": "bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b"
++        "sighash": "189aa154f18ae725ccf46b2ec6495b40970492e28a0142a2293d67ca92eb4667"
 +    }
 +]
 +
@@ -490,7 +518,7 @@ index d0c796f..5d0970a 100644
 +            self.assertEqual(h.hex(), v["sighash"])
 +
 +    def test_input_vsize(self):
-+        self.assertEqual(p2mr.input_vsize("mldsa87"), 1857)
++        self.assertEqual(p2mr.input_vsize("mldsa87"), 1858)
 +        self.assertEqual(p2mr.input_vsize("mldsa44"), 986)
 +
 +    @skipUnless(HAVE_MLDSA, "needs the cryptography package with ML-DSA")
@@ -498,7 +526,10 @@ index d0c796f..5d0970a 100644
 +        for c in SINGLE_KEY:
 +            k = p2mr.PQPrivateKey.from_root_seed(bytes.fromhex(c["root_seed"]), *c["path"], algo=c["algorithm"])
 +            self.assertEqual(hashlib.sha256(k.pubkey).hexdigest(), c["pubkey_sha256"])
-+            t = p2mr.SingleKeyP2MR(k.pubkey)
++            t = p2mr.SingleKeyP2MR(k.pubkey, c["algorithm"])
++            self.assertEqual(t.leaf_script[:4].hex(), c["leaf_script_prefix"])
++            self.assertEqual(hashlib.sha256(t.leaf_script).hexdigest(), c["leaf_script_sha256"])
++            self.assertEqual(p2mr.parse_pq_key_element(t.leaf_script[3:-1]), (c["algorithm"], k.pubkey))
 +            self.assertEqual(t.leaf_hash.hex(), c["leaf_hash"])
 +            self.assertEqual(t.padding_script.hex(), c["padding_script"])
 +            self.assertEqual(t.script_pubkey().data.hex(), c["script_pubkey"])

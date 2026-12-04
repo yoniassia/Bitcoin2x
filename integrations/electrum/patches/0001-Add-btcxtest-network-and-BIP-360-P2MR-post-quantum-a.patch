@@ -1,4 +1,4 @@
-From 2e3569f49b08e26d66bec4daa732cfa0acdc5f89 Mon Sep 17 00:00:00 2001
+From d11e32a3cde588aecf5bcd2af295524e39386a17 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:40:40 +0000
 Subject: [PATCH] Add btcxtest network and BIP 360 P2MR post-quantum addresses
@@ -16,10 +16,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  electrum/chains/btcxtest/servers.json     |   1 +
  electrum/commands.py                      |  90 +++
  electrum/constants.py                     |  15 +
- electrum/p2mr.py                          | 391 +++++++++++++
- tests/btcx-p2mr-vectors.json              | 652 ++++++++++++++++++++++
- tests/test_p2mr.py                        | 115 ++++
- 8 files changed, 1278 insertions(+)
+ electrum/p2mr.py                          | 423 +++++++++++++
+ tests/btcx-p2mr-vectors.json              | 690 ++++++++++++++++++++++
+ tests/test_p2mr.py                        | 120 ++++
+ 8 files changed, 1353 insertions(+)
  create mode 100644 electrum/chains/btcxtest/checkpoints.json
  create mode 100644 electrum/chains/btcxtest/servers.json
  create mode 100644 electrum/p2mr.py
@@ -27,7 +27,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 tests/test_p2mr.py
 
 diff --git a/electrum/bitcoin.py b/electrum/bitcoin.py
-index 38e1419..fc2f5b0 100644
+index 38e141954..fc2f5b099 100644
 --- a/electrum/bitcoin.py
 +++ b/electrum/bitcoin.py
 @@ -478,6 +478,7 @@ class OnchainOutputType(Enum):
@@ -66,20 +66,20 @@ index 38e1419..fc2f5b0 100644
      try:
 diff --git a/electrum/chains/btcxtest/checkpoints.json b/electrum/chains/btcxtest/checkpoints.json
 new file mode 100644
-index 0000000..fe51488
+index 000000000..fe51488c7
 --- /dev/null
 +++ b/electrum/chains/btcxtest/checkpoints.json
 @@ -0,0 +1 @@
 +[]
 diff --git a/electrum/chains/btcxtest/servers.json b/electrum/chains/btcxtest/servers.json
 new file mode 100644
-index 0000000..0967ef4
+index 000000000..0967ef424
 --- /dev/null
 +++ b/electrum/chains/btcxtest/servers.json
 @@ -0,0 +1 @@
 +{}
 diff --git a/electrum/commands.py b/electrum/commands.py
-index 836bf1d..a6e2b5f 100644
+index 836bf1dea..a6e2b5f61 100644
 --- a/electrum/commands.py
 +++ b/electrum/commands.py
 @@ -511,6 +511,96 @@ class Commands(Logger):
@@ -180,7 +180,7 @@ index 836bf1d..a6e2b5f 100644
      async def serialize(self, jsontx):
          """Create a signed raw transaction from a json tx template.
 diff --git a/electrum/constants.py b/electrum/constants.py
-index 7fc965e..af0f4ac 100644
+index 7fc965efc..3364cabec 100644
 --- a/electrum/constants.py
 +++ b/electrum/constants.py
 @@ -228,6 +228,21 @@ class BitcoinTestnet4(BitcoinTestnet):
@@ -190,15 +190,15 @@ index 7fc965e..af0f4ac 100644
 +class BitcoinBTCXTest(BitcoinTestnet):
 +    """btcxtest: the BTCX public test network for BIP 360 (P2MR) and post-quantum signatures.
 +
-+    It shares Bitcoin testnet4's genesis block and history up to height 163,295 and
-+    enforces BIP 360 plus the BTCX post-quantum leaf from height 163,296.
-+    Coins have no value. See https://bitcoin2x.org/developers/
++    It is a BIP 325 signet with its own genesis block, and enforces BIP 360 plus the
++    BTCX post-quantum leaf from height 1. Coins have no value.
++    See https://bitcoin2x.org/developers/
 +    """
 +
 +    NET_NAME = "btcxtest"
 +    SEGWIT_HRP = "tbtcx"
 +    BOLT11_HRP = SEGWIT_HRP
-+    GENESIS = "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043"
++    GENESIS = "000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5"
 +    LN_DNS_SEEDS = []
 +
 +
@@ -207,10 +207,10 @@ index 7fc965e..af0f4ac 100644
      NET_NAME = "regtest"
 diff --git a/electrum/p2mr.py b/electrum/p2mr.py
 new file mode 100644
-index 0000000..5c04daa
+index 000000000..1bdd40dba
 --- /dev/null
 +++ b/electrum/p2mr.py
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,423 @@
 +# Copyright (C) 2026 The Electrum developers
 +# Distributed under the MIT software license, see the accompanying
 +# file LICENCE or http://www.opensource.org/licenses/mit-license.php
@@ -218,7 +218,7 @@ index 0000000..5c04daa
 +
 +Implements the BTCX wallet profile (https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md):
 +
-+* a single-key P2MR output: a leaf (version 0xc2) `<pq_pubkey> OP_CHECKSIGPQ`,
++* a single-key P2MR output: a leaf (version 0xc2) `<algo_id || pq_pubkey> OP_CHECKSIGPQ`,
 +  paired with a deterministic, unspendable OP_RETURN leaf so that the tree is
 +  never depth zero (BIP 360 lets anyone spend a depth-zero tree);
 +* ML-DSA-44 / ML-DSA-87 (FIPS 204) keys derived from a 32-byte seed, and the
@@ -238,7 +238,7 @@ index 0000000..5c04daa
 +import hashlib
 +import struct
 +from dataclasses import dataclass
-+from typing import List, Optional, Sequence, TYPE_CHECKING
++from typing import List, Optional, Sequence, Tuple, TYPE_CHECKING
 +
 +from . import constants, segwit_addr
 +
@@ -346,10 +346,40 @@ index 0000000..5c04daa
 +
 +
 +def algo_from_pubkey(pubkey: bytes) -> str:
++    """Guess the algorithm of a raw public key from its size (the sizes differ).
++
++    Only for keys the wallet made itself. A key read from a leaf script carries its
++    algorithm ID: use parse_pq_key_element() for those.
++    """
 +    for name, (_, pk_size, _) in ALGOS.items():
 +        if len(pubkey) == pk_size:
 +            return name
 +    raise ValueError(f"unknown post-quantum public key size {len(pubkey)}")
++
++
++def algo_from_id(algo_id: int) -> str:
++    for name, (i, _, _) in ALGOS.items():
++        if i == algo_id:
++            return name
++    raise ValueError(f"unknown post-quantum algorithm ID {algo_id:#04x}")
++
++
++def pq_key_element(algo: str, pubkey: bytes) -> bytes:
++    """The key as OP_CHECKSIGPQ pops it: a one-byte algorithm ID, then the raw public key."""
++    algo_id, pk_size, _ = ALGOS[algo]
++    if len(pubkey) != pk_size:
++        raise ValueError(f"{algo} public key must be {pk_size} bytes, not {len(pubkey)}")
++    return bytes([algo_id]) + pubkey
++
++
++def parse_pq_key_element(elem: bytes) -> Tuple[str, bytes]:
++    """Split a leaf's key element into (algorithm, raw public key); the ID decides."""
++    if not elem:
++        raise ValueError("empty post-quantum key element")
++    algo = algo_from_id(elem[0])
++    if len(elem) - 1 != ALGOS[algo][1]:
++        raise ValueError(f"{algo} key element has a {len(elem) - 1}-byte key")
++    return algo, elem[1:]
 +
 +
 +def expand_seed(algo: str, seed: bytes) -> bytes:
@@ -390,10 +420,10 @@ index 0000000..5c04daa
 +    return PQKey(algo, seed, pub, priv)
 +
 +
-+def pq_verify(pubkey: bytes, sig: bytes, msg32: bytes) -> bool:
++def pq_verify(pubkey: bytes, sig: bytes, msg32: bytes, algo: Optional[str] = None) -> bool:
 +    from cryptography.exceptions import InvalidSignature
 +    from cryptography.hazmat.primitives.asymmetric import mldsa
-+    algo = algo_from_pubkey(pubkey)
++    algo = algo or algo_from_pubkey(pubkey)
 +    cls = {"mldsa44": mldsa.MLDSA44PublicKey, "mldsa87": mldsa.MLDSA87PublicKey}.get(algo)
 +    if cls is None:
 +        raise NotImplementedError(algo)
@@ -422,9 +452,9 @@ index 0000000..5c04daa
 +# --------------------------------------------------------------------------
 +
 +
-+def pq_leaf_script(pubkey: bytes) -> bytes:
-+    algo_from_pubkey(pubkey)
-+    return push_data(pubkey) + bytes([OP_CHECKSIGPQ])
++def pq_leaf_script(pubkey: bytes, algo: Optional[str] = None) -> bytes:
++    """<algo_id || pubkey> OP_CHECKSIGPQ. algo defaults to the one the key size implies."""
++    return push_data(pq_key_element(algo or algo_from_pubkey(pubkey), pubkey)) + bytes([OP_CHECKSIGPQ])
 +
 +
 +def padding_leaf_script(pq_leaf_hash: bytes) -> bytes:
@@ -434,6 +464,7 @@ index 0000000..5c04daa
 +
 +@dataclass
 +class SingleKeyP2MR:
++    algo: str
 +    pubkey: bytes
 +    leaf_script: bytes
 +    leaf_hash: bytes
@@ -446,13 +477,14 @@ index 0000000..5c04daa
 +        return p2mr_address(self.merkle_root, net=net)
 +
 +
-+def single_key_p2mr(pubkey: bytes) -> SingleKeyP2MR:
-+    script = pq_leaf_script(pubkey)
++def single_key_p2mr(pubkey: bytes, algo: Optional[str] = None) -> SingleKeyP2MR:
++    algo = algo or algo_from_pubkey(pubkey)
++    script = pq_leaf_script(pubkey, algo)
 +    lh = tapleaf_hash(script, LEAF_PQ_TAPSCRIPT)
 +    pad = padding_leaf_script(lh)
 +    ph = tapleaf_hash(pad, LEAF_TAPSCRIPT)
 +    root = tapbranch_hash(lh, ph)
-+    return SingleKeyP2MR(pubkey, script, lh, pad, root, p2mr_script_pubkey(root),
++    return SingleKeyP2MR(algo, pubkey, script, lh, pad, root, p2mr_script_pubkey(root),
 +                         control_block(LEAF_PQ_TAPSCRIPT, [ph]))
 +
 +
@@ -551,7 +583,7 @@ index 0000000..5c04daa
 +def sign_single_key_input(tx: Tx, index: int, spent: Sequence[TxOut], key: PQKey,
 +                          hash_type: int = SIGHASH_DEFAULT) -> List[bytes]:
 +    """Sign input `index` (a single-key BTCX P2MR output) and set its witness."""
-+    t = single_key_p2mr(key.pubkey)
++    t = single_key_p2mr(key.pubkey, key.algo)
 +    if spent[index].script_pubkey != t.script_pubkey:
 +        raise ValueError("input does not pay to this key's P2MR output")
 +    msg = tapscript_sighash(tx, index, spent, t.leaf_hash, hash_type)
@@ -604,20 +636,22 @@ index 0000000..5c04daa
 +    return pq_keygen(algo, pq_hd_seed(root_seed, algo, account, int(change), index))
 diff --git a/tests/btcx-p2mr-vectors.json b/tests/btcx-p2mr-vectors.json
 new file mode 100644
-index 0000000..9ae8dfc
+index 000000000..2be2685c9
 --- /dev/null
 +++ b/tests/btcx-p2mr-vectors.json
-@@ -0,0 +1,652 @@
+@@ -0,0 +1,690 @@
 +{
-+ "comment": "BTCX wallet integration vectors v1 (draft). See integrations/SPEC.md.",
++ "comment": "BTCX wallet integration vectors v2 (draft): algorithm-ID key elements, btcxtest signet. See integrations/SPEC.md.",
 + "network": {
 +  "name": "btcxtest",
 +  "hrp": "tbtcx",
-+  "genesis": "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043",
++  "genesis": "000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5",
 +  "magic": "f3b758d2",
 +  "p2p_port": 19777,
 +  "rpc_port": 19776,
-+  "first_btcx_height": 163296
++  "p2mr_height": 1,
++  "signet_challenge": "512102acef62092c53321461f6dc4a4153901446d2cfa25d9271131f10f4843740a284210375652f3213e537faf30f61c6b3b2026f6cafb9b5267f1e881b3c425078e7143152ae",
++  "genesis_header": "0100000000000000000000000000000000000000000000000000000000000000000000002872e42a9579729b24958d45294e27a4a1e16a934cac24784fbfed3c7ed6b8818002126bae77031ece638e00"
 + },
 + "single_key": [
 +  {
@@ -630,14 +664,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7",
 +   "pubkey_sha256": "6fbc63a26781c8b8036c01089374ba82856b8ad5c4836e0c97f68eef98b77c36",
-+   "leaf_script_sha256": "b110b4730b1b84f77ce4d89c114d850c672399cd1e579f2579b984f4d127396d",
-+   "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
-+   "padding_script": "6a20cb7a9dcd1430bba7aba6a5e51ce9ad38a83ee84739ef1c8f31e6f795e2ef844e",
-+   "merkle_root": "9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b",
-+   "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b",
-+   "control_block": "c3d3824859367cfaa96d0d143fbfb7a65231ea2ed5bdcccfd8a3c0288744f2c5dd",
-+   "address_btcxtest": "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc",
-+   "address_regtest": "bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "3fe84347cbe75839dbc9ac3a142e45928ffa3fe0dff8da22d360b709ba3e0eee",
++   "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
++   "padding_script": "6a20f00533306d9f7a4d1dee28e4a8b99d1804f2897edaf7c549a06d79fca7dd9cf4",
++   "merkle_root": "1c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6",
++   "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6",
++   "control_block": "c3e2a2ecb958ca5cb2e304e7bce59a34037d44e098061a4245cbd81680ae38fe78",
++   "address_btcxtest": "tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s",
++   "address_regtest": "bcrt1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqghplqr"
 +  },
 +  {
 +   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -649,14 +685,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "23428659e00f0eeffd9bf4e6569cb03e6b1e07a36654767ecf9fb83c1ea13afb",
 +   "pubkey_sha256": "05916fa8e11730430c8075f21719ae45e977d68d61f5ff2019d4208faaa120c0",
-+   "leaf_script_sha256": "e3b8bbc3e5bac5adfd11de6694982e4e81864bd27214e47036d47d3260e1df99",
-+   "leaf_hash": "a3cce90a921aa7c114be3afe29e6cad19e30caf31cf14b550c807d820b4dcb62",
-+   "padding_script": "6a20e108cfe910a13717d9f47cc083a958efc8cde5c3cd27ebad693a4a487b7ae9e4",
-+   "merkle_root": "076149f689bd37afe3464b5c2213f4bd30f4ce92e839ef08ce7c3f2d56000044",
-+   "script_pubkey": "5220076149f689bd37afe3464b5c2213f4bd30f4ce92e839ef08ce7c3f2d56000044",
-+   "control_block": "c362ba12cac0839a3bee6130c0aa4c02788253bea9fd519447aeebed24c3f9a61e",
-+   "address_btcxtest": "tbtcx1zqas5na5fh5m6lc6xfdwzyyl5h5c0fn5jaqu77zxw0slj64sqqpzqvwew7p",
-+   "address_regtest": "bcrt1zqas5na5fh5m6lc6xfdwzyyl5h5c0fn5jaqu77zxw0slj64sqqpzqx2zy2j"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "a8f70dc44e039a0a75b2118e5f5ff0db321cdce348f99db480fb66b57affc7fd",
++   "leaf_hash": "5403dc4b1192630a222a73b1914b398eef65bc0f90c3656b5fc8a85d96600ef1",
++   "padding_script": "6a203bfcd2cacc7be5669efcbea704db69d898f1f126a32aeed5026c3b1148c753f1",
++   "merkle_root": "20f1859e45448643e8452c4d33c2edc7159ddc4db519e982d815cbe32d6f8389",
++   "script_pubkey": "522020f1859e45448643e8452c4d33c2edc7159ddc4db519e982d815cbe32d6f8389",
++   "control_block": "c3f8ef9996c8a84d122b98e1c6eab5522aa88af74b5b617b0310af9af6c9171de2",
++   "address_btcxtest": "tbtcx1zyrcct8j9gjry86z993xn8shdcu2emhzdk5v7nqkczh97xtt0swysl6q9sw",
++   "address_regtest": "bcrt1zyrcct8j9gjry86z993xn8shdcu2emhzdk5v7nqkczh97xtt0swys47m0ya"
 +  },
 +  {
 +   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -668,14 +706,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "8e4059539f67fedd8cdfa50fa9d30a3f91145e41214f63efb94ebd5bfff4d587",
 +   "pubkey_sha256": "8afb55f66b2d64beca39338478a21bae2dba33e06c0c40d9edec32b4188c52b7",
-+   "leaf_script_sha256": "f23777e6833c295bfe58067cd1a38a9d1f5ce04c3c86d86fb4bcf7e9aca8f4d5",
-+   "leaf_hash": "231dc409cc4a9c072a56d984378919d3afd7a06551410f0d7a5a477498a744c3",
-+   "padding_script": "6a207892f2cb316b5928e10df31518dbf54c12bb90110448fead871498eb5e68173b",
-+   "merkle_root": "a1425660b85f46f14c0ca913c1a9252d37856517fb9ed829af626ac927df541b",
-+   "script_pubkey": "5220a1425660b85f46f14c0ca913c1a9252d37856517fb9ed829af626ac927df541b",
-+   "control_block": "c3d449f92c0b58d6acc9adc637dfe808cacbf6d74d5f62102a7b41822bcba61b8e",
-+   "address_btcxtest": "tbtcx1z59p9vc9ctar0znqv4yfur2f995mc2eghlw0ds2d0vf4vjf7l2sds8yfdfk",
-+   "address_regtest": "bcrt1z59p9vc9ctar0znqv4yfur2f995mc2eghlw0ds2d0vf4vjf7l2sdsdqj8a9"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "3f252e798f2f99b7c6bc07d87a795c810c62c676225256c909669dc7196da4d3",
++   "leaf_hash": "4313909b784128ddba3ae08f028b529e5acecab9282a2698180d8cb5329bb5d9",
++   "padding_script": "6a200b4d5ef55cfd134226836ceb3c261fdd34f9e23ca888c04829ac8af2d1a27aba",
++   "merkle_root": "81b08310b13a11871967876656971e888cba6c8af01e8aed77187277ccb22b89",
++   "script_pubkey": "522081b08310b13a11871967876656971e888cba6c8af01e8aed77187277ccb22b89",
++   "control_block": "c360b688779dde63c356ec59c95cd6c2c2bcb61ff9c653070980b64b38a36ef1bd",
++   "address_btcxtest": "tbtcx1zsxcgxy938ggcwxt8san9d9c73zxt5my27q0g4mthrpe80n9j9wysyk7kjv",
++   "address_regtest": "bcrt1zsxcgxy938ggcwxt8san9d9c73zxt5my27q0g4mthrpe80n9j9wyswj9uxl"
 +  },
 +  {
 +   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -687,14 +727,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12",
 +   "pubkey_sha256": "850bd03f1e0f19b9eaa8c81ab3f9606465811ea4f4f9cfeec82090cba74f8b1c",
-+   "leaf_script_sha256": "5e0850353e558efd44e06090c50d60ebd12d0306252eec9cec28fa38937305b0",
-+   "leaf_hash": "70f12a2adaa36e0b17115176cf6cbbc4886036db7573bda1f59a120903e260fa",
-+   "padding_script": "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5",
-+   "merkle_root": "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
-+   "script_pubkey": "5220e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48",
-+   "control_block": "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78",
-+   "address_btcxtest": "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7",
-+   "address_regtest": "bcrt1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqvq9a8d"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "da94fa51fa6dd37b366d7ab9ea4d277a3261ad43c5b7ec80a9bbc43d87d41d72",
++   "leaf_hash": "20ac3ace585042bb2b428c64168ddf11f3dddecfda922c7e6f6149aea3c36157",
++   "padding_script": "6a206c2fd4ee6ea9e00ab0de932580554e3a1e8942cd5732e12d55a4348315596366",
++   "merkle_root": "ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759",
++   "script_pubkey": "5220ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759",
++   "control_block": "c3d80d2a356fa5c3011e55c20e0642088933950dcbc3c38344f0394defe0e32bf9",
++   "address_btcxtest": "tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g",
++   "address_regtest": "bcrt1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavs807n9m"
 +  },
 +  {
 +   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -706,14 +748,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "517800d6ecfbdc1c764c5c611792d89921da141607ea3fa731a68fd72d77c150",
 +   "pubkey_sha256": "e5e856aedb619902dcc78d41b150ac09057158257b265889c58fbc65936d8e05",
-+   "leaf_script_sha256": "23345e209bc81090753dddd737f6d73850f7badd342faeee72872da729f71e08",
-+   "leaf_hash": "54b92c6b128723fa1058cc44f5fc7d624e5a3e1b63d153f43031c284dc05607b",
-+   "padding_script": "6a200d85aff899154d23b4547460d69d5ccdcfaacc0d873e9d08151226a09cc0765f",
-+   "merkle_root": "8a0fd4ab9c28232d49966719840482f20f6856df4d1cc3e1acec503101412c36",
-+   "script_pubkey": "52208a0fd4ab9c28232d49966719840482f20f6856df4d1cc3e1acec503101412c36",
-+   "control_block": "c38a6da71870a98407eb8692a7c9f079ddd69dd521774610489c1a7076dd71ee38",
-+   "address_btcxtest": "tbtcx1z3g8af2uu9q3j6jvkvuvcgpyz7g8ks4klf5wv8cdva3grzq2p9smqjxh589",
-+   "address_regtest": "bcrt1z3g8af2uu9q3j6jvkvuvcgpyz7g8ks4klf5wv8cdva3grzq2p9smqczv7nk"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "ca34d6ce29f197548edfc446c3cc92203b2c960150ab0a5993480551ad2b429e",
++   "leaf_hash": "2cc971f3c552606d8b61d6356688a19f97e0464d66aef557654f8862791824ca",
++   "padding_script": "6a209c637c27b1acdb68155c5212bc90b061575b83742baa23f43ad253f793eae6dd",
++   "merkle_root": "48e88736fd014bee1436685a2b524d530772721a21b11847a125468a6a689f38",
++   "script_pubkey": "522048e88736fd014bee1436685a2b524d530772721a21b11847a125468a6a689f38",
++   "control_block": "c31ba04e61c6dcdfab1d188d13fa8cb4b8965cb6b68ab8d14064fc819979e75139",
++   "address_btcxtest": "tbtcx1zfr5gwdhaq997u9pkdpdzk5jd2vrhyus6yxc3s3apy4rg56ngnuuq98lnsk",
++   "address_regtest": "bcrt1zfr5gwdhaq997u9pkdpdzk5jd2vrhyus6yxc3s3apy4rg56ngnuuq0ryey9"
 +  },
 +  {
 +   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
@@ -725,14 +769,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "cf055574cc6d83da9a63eb722f6cdb134eca66c1121a296956bcc1a27f87eeb8",
 +   "pubkey_sha256": "1a94649c924b672e807cb36be1b088cc50b1c16a51cc032207ac09abd385c337",
-+   "leaf_script_sha256": "a415869a6cd515e10b94ec56100d2572530d5f3e26f64144e300709599a3bec0",
-+   "leaf_hash": "a18571d736fdd03526f7f93fe74714e55a058e8d8e3bfbd659b9e9ee828211a7",
-+   "padding_script": "6a204e2f91325144ee683248e33e50bb118f80236c495f754ccef489bc88cf35ca41",
-+   "merkle_root": "2e3219da9389135b3a46cd80d30daefe4910b03e073a196554a38283e6f55216",
-+   "script_pubkey": "52202e3219da9389135b3a46cd80d30daefe4910b03e073a196554a38283e6f55216",
-+   "control_block": "c3f7b5ef129ec7d24749f7f77d36a2c638b09861cfa08086e459a1866bd689d6dd",
-+   "address_btcxtest": "tbtcx1z9cepnk5n3yf4kwjxekqdxrdwley3pvp7quapje255wpg8eh42gtqqv2z4c",
-+   "address_regtest": "bcrt1z9cepnk5n3yf4kwjxekqdxrdwley3pvp7quapje255wpg8eh42gtq2g3gpt"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "f619fcc156b97b4344d34c242d884d7d41b4d43373dc3c3923fd8d318d5dd14c",
++   "leaf_hash": "e38e8db6c1627f2f82d006fc6702af41edec38777bc8c7ed8f7b63a1f81f30da",
++   "padding_script": "6a20cbba41daaeb32525ec2e8ac894c98b99eb30e3c60bd99e76fe32bc624da0eeb8",
++   "merkle_root": "b6eb742d50450591f32198267c652f4fa7cde7d4051b558d059d37b1b882d4d9",
++   "script_pubkey": "5220b6eb742d50450591f32198267c652f4fa7cde7d4051b558d059d37b1b882d4d9",
++   "control_block": "c32fbe2434ab5074d00a3990785e4d01490cc6f99768c41b216a45e4f8ad385160",
++   "address_btcxtest": "tbtcx1zkm4hgt2sg5zeruepnqn8cef0f7nume75q5d4trg9n5mmrwyz6nvs6kuudt",
++   "address_regtest": "bcrt1zkm4hgt2sg5zeruepnqn8cef0f7nume75q5d4trg9n5mmrwyz6nvssj8kec"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
@@ -744,14 +790,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "8159ff665173eecb6f7cdb75f6b93d5f4845efcfd6f79dfd17ee0b5cdcfb0d38",
 +   "pubkey_sha256": "9dc566a31b28c00f89042400e7964c51035b0added8655112f4268f11d2b5191",
-+   "leaf_script_sha256": "020fa595af18d618492f949b54597fe2e8bbca609f9e639b908dcf4b15aaaad7",
-+   "leaf_hash": "b687b61a2d47971e1f3087c384175f2649a0988f083da45f080eb2befa0e1c96",
-+   "padding_script": "6a206b6ef2be65717566f2c589bb74c886e693410651723f161170c642667ac057ed",
-+   "merkle_root": "f4e13c1130ee5030fb4c76c05a2c454f89d7b44fbb92129eb59ccf3d99741c83",
-+   "script_pubkey": "5220f4e13c1130ee5030fb4c76c05a2c454f89d7b44fbb92129eb59ccf3d99741c83",
-+   "control_block": "c30d859b984f0192675ee507f053bef8455ff2b925e0ca6e2d6cada03d7f34a127",
-+   "address_btcxtest": "tbtcx1z7nsncyfsaegrp76vwmq95tz9f7ya0dz0hwfp9844nn8nmxt5rjps2ans6l",
-+   "address_regtest": "bcrt1z7nsncyfsaegrp76vwmq95tz9f7ya0dz0hwfp9844nn8nmxt5rjpsqeg6wv"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "5885fb05bce98030b8ff5e2368f5f82c9e6300f5c99ea49fccd21b546e6c0327",
++   "leaf_hash": "425fa1e89be5c0fb4b0bf8f94b0d55e28772ee663768a2701388d01a322c833d",
++   "padding_script": "6a20888d74c145381288088f598afdd76fcd1e48c079aad45c8dc90719a6f35e7f8b",
++   "merkle_root": "ee57e28574b7e9b25580d0bcdd415aa53da582e7de13e4c2e7c3825f3e9c12d2",
++   "script_pubkey": "5220ee57e28574b7e9b25580d0bcdd415aa53da582e7de13e4c2e7c3825f3e9c12d2",
++   "control_block": "c39ab5bef22edec2f617623cc38430d5d3b008951fd41c64e342885ab8d6c084b1",
++   "address_btcxtest": "tbtcx1zaet79pt5kl5my4vq6z7d6s265576tqh8mcf7fsh8cwp9705uztfqxlyclq",
++   "address_regtest": "bcrt1zaet79pt5kl5my4vq6z7d6s265576tqh8mcf7fsh8cwp9705uztfqvmljtn"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
@@ -763,14 +811,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "ee3f144909afb405e1f881cba49305934beaa5830e8b466c579ee16be6edc38c",
 +   "pubkey_sha256": "bc93a8351ad952c8f43b91e397801e4d9231040724ea0e6533e18eee7c2d81c7",
-+   "leaf_script_sha256": "f1df74d467771f36ede9e1a77e826ff91f98f6a9be2c87006dc632c2a6df7bb6",
-+   "leaf_hash": "7e04405cee82cc2a61e8daba908dd677f9aac9beba6430df6d3bb29b8fd823f3",
-+   "padding_script": "6a201f2f710addc38f94c94c28986d94baf99a1bab06a3c4b259fe322b48c4f90ff5",
-+   "merkle_root": "d8a52c7a0723bf4c9b36a72b28538909c76f73952ad74da6e8c18141bb0244a8",
-+   "script_pubkey": "5220d8a52c7a0723bf4c9b36a72b28538909c76f73952ad74da6e8c18141bb0244a8",
-+   "control_block": "c3904cbf55dfb0a549ea66bdafa8c5ce21b2a9ecdd3ba1d08dfd1d465fa7e4861c",
-+   "address_btcxtest": "tbtcx1zmzjjc7s8ywl5exek5u4js5ufp8rk7uu49tt5mfhgcxq5rwczgj5qjal4nu",
-+   "address_regtest": "bcrt1zmzjjc7s8ywl5exek5u4js5ufp8rk7uu49tt5mfhgcxq5rwczgj5qceyl80"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "2fe669db78e4315b2b41210cb99a29095b5a2fcce0376de1547b57628f894bcc",
++   "leaf_hash": "a7696fc67458414fbf1b7d9bf29ae296c9870e543bc005c8e56fcc9c36912d5e",
++   "padding_script": "6a20d95496af58a80bdb03bce3fd5864281320e03a715f5d9dc7e16db733e1e18433",
++   "merkle_root": "955a40fb0c9b9081ab2d7c3cef4a5929b04ca7b5d58f647b4f02bff81a04d86c",
++   "script_pubkey": "5220955a40fb0c9b9081ab2d7c3cef4a5929b04ca7b5d58f647b4f02bff81a04d86c",
++   "control_block": "c3e0c920ebdbe96325fb45bf1b45592bcd9669a90574b2a5740e262bb671e371cd",
++   "address_btcxtest": "tbtcx1zj4dyp7cvnwggr2ed0s7w7jje9xcyefa46k8kg760q2llsxsympkqgv4ent",
++   "address_regtest": "bcrt1zj4dyp7cvnwggr2ed0s7w7jje9xcyefa46k8kg760q2llsxsympkqzgwn8c"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
@@ -782,14 +832,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "7aecba67e36905f5dd3f097113775d9cfeb8969145ce18f71a077b9397e18e25",
 +   "pubkey_sha256": "c995830d255dd87d1fdd4ed54747072635a738a382da0cde380ddd998113a276",
-+   "leaf_script_sha256": "5668aa762f914cfffd790ec77c54de054da00f51e59741f068d7a032fa7e8382",
-+   "leaf_hash": "f50c793afb964c098814817688afe527d7216db48a50a76909b1c471da02f85c",
-+   "padding_script": "6a20b2c88def663f69bc1d22636ec901f5a0a74a9aee5f65bf2cd63dff20b19bcd2d",
-+   "merkle_root": "efd6949f67531ef49a565c6b6c331a7185e86780a94dbb2e13e34a2ee743566b",
-+   "script_pubkey": "5220efd6949f67531ef49a565c6b6c331a7185e86780a94dbb2e13e34a2ee743566b",
-+   "control_block": "c341a182da43df42ec548115bd93249045ac62ad7e3bcadf1aad6d6ef773619a59",
-+   "address_btcxtest": "tbtcx1zaltff8m82v00fxjkt34kcvc6wxz7seuq49xmktsnud9zae6r2e4scmg6xq",
-+   "address_regtest": "bcrt1zaltff8m82v00fxjkt34kcvc6wxz7seuq49xmktsnud9zae6r2e4sjlnsjn"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "2fb5c97db331dd823115c529aa7376c847fa492babf81a8916d7c1195c793a9d",
++   "leaf_hash": "0078c630fd2e7e6db3a713184c1ee91b06538d2d755ace2e6b62700bc0e26fe8",
++   "padding_script": "6a20ae922d64b3ba5aa82466e34527239499c3772572cdb6afc886ba120f1ad5690a",
++   "merkle_root": "6c3397f6b33bca7d603ff8abf513700fd93560c951a51624d42050e8bea8cb89",
++   "script_pubkey": "52206c3397f6b33bca7d603ff8abf513700fd93560c951a51624d42050e8bea8cb89",
++   "control_block": "c3895372a4c5b46f7ff06524f2ef3219639afd583cb91071505c0bd82055098895",
++   "address_btcxtest": "tbtcx1zdsee0a4n80986cpllz4l2ymsplvn2cxf2xj3vfx5ypgw304gewys5gn73k",
++   "address_regtest": "bcrt1zdsee0a4n80986cpllz4l2ymsplvn2cxf2xj3vfx5ypgw304gewys7vg599"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
@@ -801,14 +853,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "80c4f74a903d7849379ee15c56e068a2bc7f9e0cd9efbadaa075f5a630dad39a",
 +   "pubkey_sha256": "8e1d66dd38f587cfa423dfaca575f2ab75c4891a1b151f07e8529554856e048f",
-+   "leaf_script_sha256": "f8653f7deaf194650f53e57dd47db01a5dca3781f08df522781a26a30f8c6d98",
-+   "leaf_hash": "56676995125f02cfac078cc02fd4647d02a01f74abb27c461ef85a91de53a010",
-+   "padding_script": "6a2008af9928c2154cfd866c009083848471a1e2afb886c7407cc5c111da873dbb2e",
-+   "merkle_root": "df9e67e2d3a09afee442bb11b63a833dba7ad30fd283407d20d14ab6b688a11d",
-+   "script_pubkey": "5220df9e67e2d3a09afee442bb11b63a833dba7ad30fd283407d20d14ab6b688a11d",
-+   "control_block": "c3e56028e849a0a74e4062c0e60beff90206f642c933a03248ab00ddf83c2e0fba",
-+   "address_btcxtest": "tbtcx1zm70x0ckn5zd0aezzhvgmvw5r8ka845c062p5qlfq699tdd5g5ywsm222k7",
-+   "address_regtest": "bcrt1zm70x0ckn5zd0aezzhvgmvw5r8ka845c062p5qlfq699tdd5g5yws3w3qzd"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "50284b5bc615f4c38b61c4d15245e8f417c9b4276586cc63a467c9474043b7aa",
++   "leaf_hash": "c20ec0d6f8635302636abc0f1ce758311dc81c5f63276f889ef0336f9720532b",
++   "padding_script": "6a201f6d437bd4a71949aabe1ffcee0c6718d5b4bbcc0c4db8957428d645509e2c6f",
++   "merkle_root": "b482d274e90d0c0484c565dc1c7a962aae83d1518eb544fa7414c65e909922e0",
++   "script_pubkey": "5220b482d274e90d0c0484c565dc1c7a962aae83d1518eb544fa7414c65e909922e0",
++   "control_block": "c3b8e0958760e132b8750754bb8bffc92c2ed075d80213bf6b9aa91568af0e4a55",
++   "address_btcxtest": "tbtcx1zkjpdya8fp5xqfpx9vhwpc75k92hg85233665f7n5znr9ayyeytsq5exues",
++   "address_regtest": "bcrt1zkjpdya8fp5xqfpx9vhwpc75k92hg85233665f7n5znr9ayyeytsq7aakdr"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
@@ -820,14 +874,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "c197850d29d2ef2de932e28c00fee3d162bcd8ac237ccd8daf39490377653b70",
 +   "pubkey_sha256": "e1a13b07ee206ec785508ae1dba2b958bacaacc0fb5105d2e7c0e9e3d8007cc9",
-+   "leaf_script_sha256": "185dc41cde2e541c1acf01e7f99add85a08afa73914e610250f249d4fa4d64b8",
-+   "leaf_hash": "853a4ff9e74dd5725e2c2248c7d373de45d4c5708144895f3c6e8bcbfb6d26d2",
-+   "padding_script": "6a209c94e900468bfa998d36bf75aa17cc916e873fadf8685a2e2951434fd7e74b94",
-+   "merkle_root": "8f761be04cd05561dcbd4c386d0ed0b3805e0d4b6423ed3201136a65e3fc90ed",
-+   "script_pubkey": "52208f761be04cd05561dcbd4c386d0ed0b3805e0d4b6423ed3201136a65e3fc90ed",
-+   "control_block": "c3d6565ea27d3afd20e56b52c0b74d9291cd702075ba801b96e909723ad8814357",
-+   "address_btcxtest": "tbtcx1z3amphczv6p2krh9afsux6rkskwq9ur2tvs376vspzd4xtclujrkspclumw",
-+   "address_regtest": "bcrt1z3amphczv6p2krh9afsux6rkskwq9ur2tvs376vspzd4xtclujrkstuyk0a"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "08d082c12635a0b7dfff73db6724158c80baab1c9ee89cda1a2702fb9270c04c",
++   "leaf_hash": "6892aae363d4c18b2759f9f0cbfd1ac199f633822a695074900d53f3d397d268",
++   "padding_script": "6a20552417d6cf6f1cf9d11d6cc3045b00ae1c9ebb07cef68111b3f18a4b027c2fa9",
++   "merkle_root": "547bb207c3dc84dbaed701b7bdfb03b338fcbd25acc2adbae1283f6151e2f054",
++   "script_pubkey": "5220547bb207c3dc84dbaed701b7bdfb03b338fcbd25acc2adbae1283f6151e2f054",
++   "control_block": "c3e0609277268eb63b356672f9f4143d5a1063f3ccde4e6c4a8206cbc3cf868f49",
++   "address_btcxtest": "tbtcx1z23amyp7rmjzdhtkhqxmmm7crkvu0e0f94np2mwhp9qlkz50z7p2q64kut9",
++   "address_regtest": "bcrt1z23amyp7rmjzdhtkhqxmmm7crkvu0e0f94np2mwhp9qlkz50z7p2qs3dklk"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
@@ -839,14 +895,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "faa7152cbd40e4f4128d756b22f93051b968d7b8352c5006e73ac93738eb9851",
 +   "pubkey_sha256": "84ca3cbcc2987362f6c7f7face7182fa2e8e0b65b06c3168015cd63fd188d324",
-+   "leaf_script_sha256": "4db2d7abfb46517e01818fd388bd43d9dcc1c28759b458dc3b088d27d15e7cdc",
-+   "leaf_hash": "236a7863f66e2c319e07a838bf81c4fb5b08487a1058dcd9d14cdfc2193d89b9",
-+   "padding_script": "6a2022e94f48413f530a18213e8a43467926204b6ba058bcf4bd43c1c6065d802a34",
-+   "merkle_root": "b39abea47aac1565081db45caa8b2be50f69683672fb5b731337b0858c8e73b6",
-+   "script_pubkey": "5220b39abea47aac1565081db45caa8b2be50f69683672fb5b731337b0858c8e73b6",
-+   "control_block": "c3912bc7be4a7116a1fb053e5691b0296f8820abeabd81369771a610da0398e4e5",
-+   "address_btcxtest": "tbtcx1zkwdtafr64s2k2zqak3w24zetu58kj6pkwta4kucnx7cgtrywwwmqgk2v3e",
-+   "address_regtest": "bcrt1zkwdtafr64s2k2zqak3w24zetu58kj6pkwta4kucnx7cgtrywwwmqzj3x92"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "c2b4930c71d846bafd71b939718908f61fe81845900248022decb6455a46fb33",
++   "leaf_hash": "caefadd0b6feb259f28de1f82de6db39d2fbb820a4abe565e42d3b2b38f17910",
++   "padding_script": "6a2074b8697898698374eaf325bd541c7f4a396f788184cde037f4f19130913b61f9",
++   "merkle_root": "1b9c5f5d262df9231fe634064b364f1ec0c708cf29c157a1f9011dd7f68a6988",
++   "script_pubkey": "52201b9c5f5d262df9231fe634064b364f1ec0c708cf29c157a1f9011dd7f68a6988",
++   "control_block": "c36e31e2522a7684f8eece39f5ee81b04f339c3754a4472fe37e4461f015b3ccc6",
++   "address_btcxtest": "tbtcx1zrww97hfx9hujx8lxxsrykdj0rmqvwzx098q40g0eqywa0a52dxyq3xxcv6",
++   "address_regtest": "bcrt1zrww97hfx9hujx8lxxsrykdj0rmqvwzx098q40g0eqywa0a52dxyqmzajcf"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f",
@@ -858,14 +916,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "0f2e177b7643c413af86156d23012cb356e6961039583641f9f150456c9d46c4",
 +   "pubkey_sha256": "1ab37eef62962ad43c2f72d427bd1fb2cb3bc9b072c525a676f648a887ad5aad",
-+   "leaf_script_sha256": "a99a7fb7749c927905c2c6ac75f792e0a48284c09506ba36cf3e28317776eeba",
-+   "leaf_hash": "6cf7143106f8d374dabaf9ec5304fb14c7d8308b2643ccf1737e87ba6d222f16",
-+   "padding_script": "6a20d692406026218cd9e8c10e789dfd21906249299fc955ed990da3396238d08e89",
-+   "merkle_root": "4a4fe039bbcf889a145ac09ced168be0e5448b6178e37ebb1c95aa826c602333",
-+   "script_pubkey": "52204a4fe039bbcf889a145ac09ced168be0e5448b6178e37ebb1c95aa826c602333",
-+   "control_block": "c391db28b64ee15e75b53789396af45a800347ed29a4b7651f09eca16346d471b4",
-+   "address_btcxtest": "tbtcx1zff87qwdme7yf59z6czww695turj5fzmp0r3hawcujk4gymrqyves23jwpr",
-+   "address_regtest": "bcrt1zff87qwdme7yf59z6czww695turj5fzmp0r3hawcujk4gymrqyvesq4fy4s"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "a28069bfee18152711433701d6487b58bc96dd0d168f08a7eceba25a17ef09a8",
++   "leaf_hash": "50b4ffb99e4c01ab604a22f015d2b4999ca845521df5a6f8caba77fc0202a715",
++   "padding_script": "6a207b92a51551f20c19710ecc913fa8aeba33bc55ad84806463da51454dfc505a4c",
++   "merkle_root": "91d8fe4593229430320639262efa74868ed55c3e8b72b882683e7656d677c289",
++   "script_pubkey": "522091d8fe4593229430320639262efa74868ed55c3e8b72b882683e7656d677c289",
++   "control_block": "c3658c616285a885cf9460ec88946ec7a4cb83af2d503a0469df3732cd8eacbcd7",
++   "address_btcxtest": "tbtcx1zj8v0u3vny22rqvsx8ynza7n5s68d2hp73det3qng8em9d4nhc2ys3hhrt2",
++   "address_regtest": "bcrt1zj8v0u3vny22rqvsx8ynza7n5s68d2hp73det3qng8em9d4nhc2ysmnvfle"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f",
@@ -877,14 +937,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "8fa87188badcb51389f7d31a2d505e69d61b5bbb1efffe4e0c6a58c933c41ad1",
 +   "pubkey_sha256": "8f70be07aabc97b55121e0047d0e198d9c0b709ec58f50edd4542462d95c397b",
-+   "leaf_script_sha256": "e45027d58a2617e45a9421150226a875f771be6a24470f7e552f2c889c407998",
-+   "leaf_hash": "68aed7fe037f3163520d737b69b407b3c61913efb2989ca2a1aaa37fedb9113b",
-+   "padding_script": "6a2029b858f7c0ab1949f0a1ffaff0a0ec0c8a36d0c6e2dcdfecdbb914dbee0df5be",
-+   "merkle_root": "d06df38dbbde84128aab5232f5311f56785748e1c5966b204c3f50fd8b50d5d5",
-+   "script_pubkey": "5220d06df38dbbde84128aab5232f5311f56785748e1c5966b204c3f50fd8b50d5d5",
-+   "control_block": "c311ceea38f6628ef194e5eb01e704e5a0d836805c60584bbc5e58aed78b75641c",
-+   "address_btcxtest": "tbtcx1z6pkl8rdmm6zp9z4t2ge02vgl2eu9wj8pcktxkgzv8ag0mz6s6h2s6f4tql",
-+   "address_regtest": "bcrt1z6pkl8rdmm6zp9z4t2ge02vgl2eu9wj8pcktxkgzv8ag0mz6s6h2ssdwp5v"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "11aee4ef05ecfb6c12dc372a7296629e67ef1aeefb65916da462a27c67166caa",
++   "leaf_hash": "2d1955b534994dd7975bcc7546057876c5594c5df281e094199a20129ad62197",
++   "padding_script": "6a20af430ba3a339066c7c4fdfae6ea505fd7537121d2155352f5cb5abbf41131032",
++   "merkle_root": "abe16f6380b16ed144054b9272d1f512d08472b8a4e34ddc670ff41a7ab38cf3",
++   "script_pubkey": "5220abe16f6380b16ed144054b9272d1f512d08472b8a4e34ddc670ff41a7ab38cf3",
++   "control_block": "c3ddbdc919a3c139112c3e17ce8f87dfefa2f76d2728bd4916fd3f2786ebde1bde",
++   "address_btcxtest": "tbtcx1z40sk7cuqk9hdz3q9fwf89504ztgggu4c5n35mhr8pl6p574n3nesjwc87f",
++   "address_regtest": "bcrt1z40sk7cuqk9hdz3q9fwf89504ztgggu4c5n35mhr8pl6p574n3nesc2rd26"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f",
@@ -896,14 +958,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "1ded6d9114568f7ec2e05ba2cc5c4772d9e362cd53617f4d7ad38a4c94e21f1c",
 +   "pubkey_sha256": "cf69baf90b5fbba6d57fb944e8e460d7e54c12caf8e0a6af7f6e2da076ed5e8c",
-+   "leaf_script_sha256": "03b65b97536901b4f9f3c7d79be5d58f61e15cf7fa8772ce9665dd3bfc73658d",
-+   "leaf_hash": "b48230c50a1df99de822322fe892616ba73ecfbf460e65e6436ed0dc342b09e8",
-+   "padding_script": "6a20cc3229d91035758481c9144978bf084f9526d9c61d247152e432108620dd4abc",
-+   "merkle_root": "d9744f28f14d153e4c55574c8d5943b659b7b4dcb971b6007460faca5429d550",
-+   "script_pubkey": "5220d9744f28f14d153e4c55574c8d5943b659b7b4dcb971b6007460faca5429d550",
-+   "control_block": "c3d26723e2127c8c1308f6323e82aeb9a9bb37d7959613490bb25baed7778084a2",
-+   "address_btcxtest": "tbtcx1zm96y7283f52nunz42axg6k2rkevm0dxuh9cmvqr5vrav54pf64gq0lf0xx",
-+   "address_regtest": "bcrt1zm96y7283f52nunz42axg6k2rkevm0dxuh9cmvqr5vrav54pf64gq9mj9j4"
++   "algorithm_id": 2,
++   "leaf_script_prefix": "4d210a02",
++   "leaf_script_sha256": "7db692a5541ad9d567190be531ac231bf5b6829d98df4bd1874bde2d161ce2b7",
++   "leaf_hash": "2262e2e9846e6ba2ee77e6660902b7061a46eab8f3b98d797468b3a4df4b754e",
++   "padding_script": "6a203cf5d028c260aa1f5dc88d8a0259b9ef66a729847c5144ad5731379bbd65db0c",
++   "merkle_root": "096820ebbd02940f89176c8e76381327938f73a9d6e160f59aa989fe41b13bf5",
++   "script_pubkey": "5220096820ebbd02940f89176c8e76381327938f73a9d6e160f59aa989fe41b13bf5",
++   "control_block": "c30822caa72b4b2e11eadb43a0424b0d88799a59f73a8de19291a94746246f6109",
++   "address_btcxtest": "tbtcx1zp95zp6aaq22qlzghdj88vwqny7fc7uaf6mskpav64xylusd3806shncgjk",
++   "address_regtest": "bcrt1zp95zp6aaq22qlzghdj88vwqny7fc7uaf6mskpav64xylusd3806sahrzx9"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f",
@@ -915,14 +979,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "da2980288b44c227e2bf66fa21c9fde23746f98967ccc4f809c296cd393c277a",
 +   "pubkey_sha256": "451b71847d417246f2158cc4fd31116a584e217016080cfe9614c22f661cf7b5",
-+   "leaf_script_sha256": "39891335252edc9e438eb91b3196632f1576d71b07b9b9d611e7a8f7e548435a",
-+   "leaf_hash": "207aff532a39f3fcf5e3e927e43fffaa704c1135f3b22f27c9b9ad2d7af1eb90",
-+   "padding_script": "6a2036045d0ab42945746603f29e9fa09d4acabb43a47752eb9f688bb90bcbfe52df",
-+   "merkle_root": "0e0b890c4020f757f64ddfc9d25a81db71b4873588f2d61dadf4f34e5c218b8b",
-+   "script_pubkey": "52200e0b890c4020f757f64ddfc9d25a81db71b4873588f2d61dadf4f34e5c218b8b",
-+   "control_block": "c38b78a6d4a275fcaf583a7c7880e454198e815557e11800a986c34e3d0dead618",
-+   "address_btcxtest": "tbtcx1zpc9cjrzqyrm40ajdmlyayk5pmdcmfpe43redv8dd7ne5uhpp3w9syys0qr",
-+   "address_regtest": "bcrt1zpc9cjrzqyrm40ajdmlyayk5pmdcmfpe43redv8dd7ne5uhpp3w9swqt95s"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "42776986c2447616fc250120a22a00e6df16f6c02e948e0c6f27db0f27b2afb5",
++   "leaf_hash": "7c139f716e01d0f7026fd99d46a2bf784b7a0fc49abbce1d49dbbd20c316a4d5",
++   "padding_script": "6a2096389e5c666e9bffec39399c47dc5c20499cb80babc058e829b91650a37928dd",
++   "merkle_root": "b65f46fbbaad395ce27196aff96b505f0166e1c00b05d29a03daf527b5cbbbc9",
++   "script_pubkey": "5220b65f46fbbaad395ce27196aff96b505f0166e1c00b05d29a03daf527b5cbbbc9",
++   "control_block": "c3d859f100e03bdfdcd74ea89d9f4d6119e38cdddb758573b238ed8fbdeacbfd3a",
++   "address_btcxtest": "tbtcx1zke05d7a645u4ecn3j6hlj66stuqkdcwqpvza9xsrmt6j0dwth0ysau5u8j",
++   "address_regtest": "bcrt1zke05d7a645u4ecn3j6hlj66stuqkdcwqpvza9xsrmt6j0dwth0yshc0knp"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f",
@@ -934,14 +1000,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "bf013e276f1df2eacf5b4da0cd62e38f9f07e379961d0b3ab6a6f1b2676e4af0",
 +   "pubkey_sha256": "35f71be28a66f6c90341587ce7313cdbe5e4669c0ae1ec90194d0e3a528d60f2",
-+   "leaf_script_sha256": "9fee4411f19a694e2fa50361754097cab44e7e41041cf4aed613b7a276846af7",
-+   "leaf_hash": "e17e78ec5ec1dca5df3800565931832dc7eb0a538dd0c184c260aaef3edc6ee5",
-+   "padding_script": "6a203800292b64752899780455c5ddf2a95fb9b8f3f9f5774fc51ae8421786f87e1f",
-+   "merkle_root": "2b3d209db88d4893f0ad0fedd4a9c577983548d99fca230ce53730582bc9b185",
-+   "script_pubkey": "52202b3d209db88d4893f0ad0fedd4a9c577983548d99fca230ce53730582bc9b185",
-+   "control_block": "c36267424940a734c7a37b48b407ca453c2959f064a7c132a2b634e8b79d7f1557",
-+   "address_btcxtest": "tbtcx1z9v7jp8dc34yf8u9dplkaf2w9w7vr2jxenl9zxr89xuc9s27fkxzspckuh6",
-+   "address_regtest": "bcrt1z9v7jp8dc34yf8u9dplkaf2w9w7vr2jxenl9zxr89xuc9s27fkxzstudkrf"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "834474b25979b2721b5acf6c7175a50f0bec04b12e6a831c9e9e4621858689e9",
++   "leaf_hash": "9703973518ecef55a935f6237220245ab85ae87dd4bde807b65ea44d53047cc2",
++   "padding_script": "6a2044de88684b3fbd662b7f65591743c2058a2202f019f219f0c960d295fb8384e8",
++   "merkle_root": "28bc8494b3bcba0be368ae99dcbc60f1c2db86facfed4344bdf7631b0f9b9b90",
++   "script_pubkey": "522028bc8494b3bcba0be368ae99dcbc60f1c2db86facfed4344bdf7631b0f9b9b90",
++   "control_block": "c31f480124c30d43d2de43a74b13e4489e201763f4ce9c61c5607e5a32b72ab5f7",
++   "address_btcxtest": "tbtcx1z9z7gf99nhjaqhcmg46vae0rq78pdhph6elk5x39a7a33krumnwgq8nznyw",
++   "address_regtest": "bcrt1z9z7gf99nhjaqhcmg46vae0rq78pdhph6elk5x39a7a33krumnwgqdheesa"
 +  },
 +  {
 +   "root_seed": "000102030405060708090a0b0c0d0e0f",
@@ -953,14 +1021,16 @@ index 0000000..9ae8dfc
 +   ],
 +   "pq_seed": "17550e7de304c0cfa476e7eb9a5f4cc61b93ff67097b57857ad57506684bfd83",
 +   "pubkey_sha256": "125e5b0e6e7789a343a00774ecbe5394b99da498f53fb32f037f10c5649f7009",
-+   "leaf_script_sha256": "336fbc59f8659f3c56966860d1b10b5b17eda3a9b997a56b356373f10da0cb9b",
-+   "leaf_hash": "e7c4761b3c226add6d5e5ce1a2bbb3fd20d837519cd109a0e0ab9918aeb22b45",
-+   "padding_script": "6a20e6684bb72430c3e1d05fc2e9b2cc2047257e5e7833a2ad6f64719cf93c0c53ce",
-+   "merkle_root": "11e9b546ddee997db7909db636984ab2b9d8199a7c6a7dbb07a5a94b34053b6f",
-+   "script_pubkey": "522011e9b546ddee997db7909db636984ab2b9d8199a7c6a7dbb07a5a94b34053b6f",
-+   "control_block": "c357ad1c84959ffe44ce5ec5370a2906b268b425521457726ed4669085023c1e53",
-+   "address_btcxtest": "tbtcx1zz85m23kaa6vhmdusnkmrdxz2k2uasxv60348mwc85k55kdq98dhsfu83yt",
-+   "address_regtest": "bcrt1zz85m23kaa6vhmdusnkmrdxz2k2uasxv60348mwc85k55kdq98dhsrcumsc"
++   "algorithm_id": 1,
++   "leaf_script_prefix": "4d210501",
++   "leaf_script_sha256": "945fd2a6b5fdef965b19ef61ca96750085e02c3b33d3b8f23e965536880f8799",
++   "leaf_hash": "910220b6c52bac44453783d0abbeda5f1e3fcac54209963c4d37bf6672f5dd39",
++   "padding_script": "6a209227473f9fbc13e0a0cd1ed1045ed7cbfacc6fbd48c5106f1ea459fef4e9122c",
++   "merkle_root": "de3639817fc68d7288707108194e216b668cf52fac43306321afec731b1c219c",
++   "script_pubkey": "5220de3639817fc68d7288707108194e216b668cf52fac43306321afec731b1c219c",
++   "control_block": "c30b839ec6807784261168b6cd7c15536ed4e6292bab32cdf24a0ed7c5de8f96b7",
++   "address_btcxtest": "tbtcx1zmcmrnqtlc6xh9zrswyypjn3pddngeaf043pnqcep4lk8xxcuyxwqwfyd3d",
++   "address_regtest": "bcrt1zmcmrnqtlc6xh9zrswyypjn3pddngeaf043pnqcep4lk8xxcuyxwqydl897"
 +  }
 + ],
 + "sighash": [
@@ -987,14 +1057,14 @@ index 0000000..9ae8dfc
 +     },
 +     {
 +      "value": 1000,
-+      "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++      "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +     }
 +    ]
 +   },
 +   "spent": [
 +    {
 +     "value": 100000000,
-+     "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++     "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +    },
 +    {
 +     "value": 5000,
@@ -1002,9 +1072,9 @@ index 0000000..9ae8dfc
 +    }
 +   ],
 +   "index": 0,
-+   "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++   "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +   "hash_type": 0,
-+   "sighash": "0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20"
++   "sighash": "9dacd2169719f6e7d4906c7e093ee4af0e24ce8f4d857eeab32a8f262cec0fcf"
 +  },
 +  {
 +   "tx": {
@@ -1029,14 +1099,14 @@ index 0000000..9ae8dfc
 +     },
 +     {
 +      "value": 1000,
-+      "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++      "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +     }
 +    ]
 +   },
 +   "spent": [
 +    {
 +     "value": 100000000,
-+     "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++     "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +    },
 +    {
 +     "value": 5000,
@@ -1044,9 +1114,9 @@ index 0000000..9ae8dfc
 +    }
 +   ],
 +   "index": 0,
-+   "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++   "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +   "hash_type": 1,
-+   "sighash": "01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8"
++   "sighash": "43d9fd24222628f45f4b6c77c357c9b5d71aa14be4ab108fd1214f12396560a2"
 +  },
 +  {
 +   "tx": {
@@ -1071,14 +1141,14 @@ index 0000000..9ae8dfc
 +     },
 +     {
 +      "value": 1000,
-+      "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++      "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +     }
 +    ]
 +   },
 +   "spent": [
 +    {
 +     "value": 100000000,
-+     "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++     "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +    },
 +    {
 +     "value": 5000,
@@ -1086,9 +1156,9 @@ index 0000000..9ae8dfc
 +    }
 +   ],
 +   "index": 0,
-+   "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++   "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +   "hash_type": 2,
-+   "sighash": "bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b"
++   "sighash": "189aa154f18ae725ccf46b2ec6495b40970492e28a0142a2293d67ca92eb4667"
 +  },
 +  {
 +   "tx": {
@@ -1113,14 +1183,14 @@ index 0000000..9ae8dfc
 +     },
 +     {
 +      "value": 1000,
-+      "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++      "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +     }
 +    ]
 +   },
 +   "spent": [
 +    {
 +     "value": 100000000,
-+     "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++     "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +    },
 +    {
 +     "value": 5000,
@@ -1128,9 +1198,9 @@ index 0000000..9ae8dfc
 +    }
 +   ],
 +   "index": 0,
-+   "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++   "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +   "hash_type": 3,
-+   "sighash": "a743cf84b1071e8c2cc559e1cf5ad781b4ebf167209a3d230e8e8012fe163437"
++   "sighash": "55e1c6e02a7f53fd5e772c959a28c794b44c11d7ac78dfb36db29694c089b678"
 +  },
 +  {
 +   "tx": {
@@ -1155,14 +1225,14 @@ index 0000000..9ae8dfc
 +     },
 +     {
 +      "value": 1000,
-+      "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++      "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +     }
 +    ]
 +   },
 +   "spent": [
 +    {
 +     "value": 100000000,
-+     "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++     "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +    },
 +    {
 +     "value": 5000,
@@ -1170,9 +1240,9 @@ index 0000000..9ae8dfc
 +    }
 +   ],
 +   "index": 0,
-+   "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++   "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +   "hash_type": 129,
-+   "sighash": "974cca36a559476a68ceda0dddf164cdee7c6f61ea1eb5428b2938cf775c7aeb"
++   "sighash": "b44843fb01138d76e8542e220fb8a915057bbeefabb1f72a82c8edb66e9aa2c0"
 +  },
 +  {
 +   "tx": {
@@ -1197,14 +1267,14 @@ index 0000000..9ae8dfc
 +     },
 +     {
 +      "value": 1000,
-+      "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++      "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +     }
 +    ]
 +   },
 +   "spent": [
 +    {
 +     "value": 100000000,
-+     "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++     "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +    },
 +    {
 +     "value": 5000,
@@ -1212,9 +1282,9 @@ index 0000000..9ae8dfc
 +    }
 +   ],
 +   "index": 0,
-+   "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++   "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +   "hash_type": 130,
-+   "sighash": "9e5f1f4c7f88b31446e29f09ba52408390f155bb19647711244118eb79d40c07"
++   "sighash": "3e0a6292fc1493b6df137edd2f79050f3f20d433bd5885aa2706a47cc6799abe"
 +  },
 +  {
 +   "tx": {
@@ -1239,14 +1309,14 @@ index 0000000..9ae8dfc
 +     },
 +     {
 +      "value": 1000,
-+      "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++      "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +     }
 +    ]
 +   },
 +   "spent": [
 +    {
 +     "value": 100000000,
-+     "script_pubkey": "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"
++     "script_pubkey": "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"
 +    },
 +    {
 +     "value": 5000,
@@ -1254,18 +1324,18 @@ index 0000000..9ae8dfc
 +    }
 +   ],
 +   "index": 0,
-+   "leaf_hash": "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1",
++   "leaf_hash": "3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2",
 +   "hash_type": 131,
-+   "sighash": "e572ab3d0f503f10cdf47f190b13f244cc3dfe3f068c2a367c958b12b04e6cd6"
++   "sighash": "41541d5baa05f397b34e4911329abacbbf4b2333ece6980302d26622c127fdbb"
 +  }
 + ]
 +}
 diff --git a/tests/test_p2mr.py b/tests/test_p2mr.py
 new file mode 100644
-index 0000000..d82e8b8
+index 000000000..8f6084f3b
 --- /dev/null
 +++ b/tests/test_p2mr.py
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,120 @@
 +import hashlib
 +import json
 +import os
@@ -1317,7 +1387,9 @@ index 0000000..d82e8b8
 +            k = p2mr.derive_key(bytes.fromhex(v["root_seed"]), index, change=bool(change), account=account, algo=v["algorithm"])
 +            self.assertEqual(k.seed.hex(), v["pq_seed"])
 +            self.assertEqual(hashlib.sha256(k.pubkey).hexdigest(), v["pubkey_sha256"])
-+            t = p2mr.single_key_p2mr(k.pubkey)
++            t = p2mr.single_key_p2mr(k.pubkey, v["algorithm"])
++            self.assertEqual(t.leaf_script[:4].hex(), v["leaf_script_prefix"])
++            self.assertEqual(hashlib.sha256(t.leaf_script).hexdigest(), v["leaf_script_sha256"])
 +            self.assertEqual(t.address(), v["address_btcxtest"])
 +            self.assertEqual(t.control_block.hex(), v["control_block"])
 +
@@ -1334,7 +1406,10 @@ index 0000000..d82e8b8
 +        tx = p2mr.Tx(2, [p2mr.TxIn(bytes(32), 0)], [p2mr.TxOut(1000, t.script_pubkey)])
 +        spent = [p2mr.TxOut(2000, t.script_pubkey)]
 +        wit = p2mr.sign_single_key_input(tx, 0, spent, k)
-+        self.assertEqual([len(x) for x in wit], [4627, 2596, 33])
++        self.assertEqual([len(x) for x in wit], [4627, 2597, 33])   # leaf: PUSHDATA2, ID || key, OP_CHECKSIGPQ
++        self.assertEqual(p2mr.parse_pq_key_element(wit[1][3:-1]), ("mldsa87", k.pubkey))
++        with self.assertRaises(ValueError):
++            p2mr.parse_pq_key_element(b"\x01" + k.pubkey)   # ML-DSA-44 ID with an ML-DSA-87 key
 +        self.assertTrue(p2mr.pq_verify(k.pubkey, wit[0], p2mr.tapscript_sighash(tx, 0, spent, t.leaf_hash)))
 +        # Electrum's own parser reads the transaction back
 +        from electrum.transaction import Transaction

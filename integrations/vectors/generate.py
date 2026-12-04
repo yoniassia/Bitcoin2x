@@ -15,20 +15,23 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import btcx_p2mr as b  # noqa: E402
 
 ROOT_SEEDS = ["00" * 64, bytes(range(64)).hex(), "000102030405060708090a0b0c0d0e0f"]
-out = {"comment": "BTCX wallet integration vectors v1 (draft). See integrations/SPEC.md.",
+out = {"comment": "BTCX wallet integration vectors v2 (draft): algorithm-ID key elements, btcxtest signet. See integrations/SPEC.md.",
        "network": {"name": b.BTCXTEST.name, "hrp": b.BTCXTEST.hrp, "genesis": b.BTCXTEST.genesis,
                    "magic": b.BTCXTEST.magic.hex(), "p2p_port": b.BTCXTEST.p2p_port, "rpc_port": b.BTCXTEST.rpc_port,
-                   "first_btcx_height": b.BTCXTEST.first_btcx_height},
+                   "p2mr_height": b.BTCXTEST.p2mr_height, "signet_challenge": b.BTCXTEST.signet_challenge.hex(),
+                   "genesis_header": b.BTCXTEST.genesis_header.hex()},
        "single_key": [], "sighash": []}
 for rs in ROOT_SEEDS:
     for algo in ("mldsa87", "mldsa44"):
         for path in ([0, 0, 0], [0, 0, 1], [0, 1, 0]):
             seed = b.pq_hd_seed(bytes.fromhex(rs), algo, *path)
             k = b.pq_keygen(algo, seed)
-            t = b.single_key_p2mr(k.pubkey)
+            t = b.single_key_p2mr(k.pubkey, algo)
             out["single_key"].append({
                 "root_seed": rs, "algorithm": algo, "path": path, "pq_seed": seed.hex(),
                 "pubkey_sha256": hashlib.sha256(k.pubkey).hexdigest(),
+                "algorithm_id": b.ALGOS[algo][0],
+                "leaf_script_prefix": t.leaf_script[:4].hex(),
                 "leaf_script_sha256": hashlib.sha256(t.leaf_script).hexdigest(),
                 "leaf_hash": t.leaf_hash.hex(), "padding_script": t.padding_script.hex(),
                 "merkle_root": t.merkle_root.hex(), "script_pubkey": t.script_pubkey.hex(),
@@ -36,7 +39,7 @@ for rs in ROOT_SEEDS:
                 "address_btcxtest": t.address(b.BTCXTEST), "address_regtest": t.address(b.BTCX_REGTEST),
             })
 k = b.pq_keygen("mldsa87", b.pq_hd_seed(bytes(64), "mldsa87", 0, 0, 0))
-t = b.single_key_p2mr(k.pubkey)
+t = b.single_key_p2mr(k.pubkey, "mldsa87")
 tx = {"version": 2, "locktime": 0,
       "vin": [{"txid": "11" * 32, "vout": 0, "sequence": 0xFFFFFFFD}, {"txid": "22" * 32, "vout": 3, "sequence": 0xFFFFFFFF}],
       "vout": [{"value": 99_950_000, "script_pubkey": "0014" + "ab" * 20}, {"value": 1_000, "script_pubkey": t.script_pubkey.hex()}]}

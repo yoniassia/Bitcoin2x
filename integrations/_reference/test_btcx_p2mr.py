@@ -107,13 +107,41 @@ class TestTemplate(unittest.TestCase):
     def test_single_key(self):
         k = b.pq_keygen("mldsa87", bytes(range(32)))
         t = b.single_key_p2mr(k.pubkey)
-        self.assertEqual(t.leaf_script[:3], b"\x4d\x20\x0a")
+        self.assertEqual(t.algo, "mldsa87")
+        self.assertEqual(t.leaf_script[:4], b"\x4d\x21\x0a\x02")   # PUSHDATA2 2593, ID 0x02
+        self.assertEqual(b.parse_pq_key_element(t.leaf_script[3:-1]), ("mldsa87", k.pubkey))
         self.assertEqual(t.leaf_script[-1], 0xBB)
         self.assertEqual(len(t.control_block), 33)
         self.assertEqual(t.control_block[0], 0xC3)
         self.assertEqual(b.merkle_root_from_control_block(t.control_block, t.leaf_hash), t.merkle_root)
         self.assertTrue(t.address().startswith("tbtcx1z"))
         self.assertEqual(b.decode_segwit_address("tbtcx", t.address()), (2, t.merkle_root))
+
+
+class TestKeyElement(unittest.TestCase):
+    def test_ids(self):
+        self.assertEqual([b.ALGOS[a][0] for a in ("mldsa44", "mldsa87", "slhdsa128s")], [1, 2, 3])
+        k = b.pq_keygen("mldsa44", bytes(32))
+        elem = b.pq_key_element("mldsa44", k.pubkey)
+        self.assertEqual(elem[0], 1)
+        self.assertEqual(b.parse_pq_key_element(elem), ("mldsa44", k.pubkey))
+        with self.assertRaises(ValueError):
+            b.pq_key_element("mldsa87", k.pubkey)            # wrong size for the algorithm
+        with self.assertRaises(ValueError):
+            b.parse_pq_key_element(bytes([2]) + k.pubkey)     # known ID, wrong key size
+        with self.assertRaises(ValueError):
+            b.parse_pq_key_element(bytes([0x7f]) + k.pubkey)  # unknown ID
+        with self.assertRaises(ValueError):
+            b.parse_pq_key_element(b"")
+
+
+class TestNetwork(unittest.TestCase):
+    def test_signet_genesis(self):
+        h = b.BTCXTEST.genesis_header
+        self.assertEqual(len(h), 80)
+        self.assertEqual(hashlib.sha256(hashlib.sha256(h).digest()).digest()[::-1].hex(), b.BTCXTEST.genesis)
+        self.assertEqual(b.BTCXTEST.p2mr_height, 1)
+        self.assertEqual(b.BTCXTEST.signet_challenge[0], 0x51)
 
 
 class TestSighash(unittest.TestCase):
@@ -163,7 +191,9 @@ class TestVectorsFile(unittest.TestCase):
             self.assertEqual(seed.hex(), v["pq_seed"])
             k = b.pq_keygen(v["algorithm"], seed)
             self.assertEqual(hashlib.sha256(k.pubkey).hexdigest(), v["pubkey_sha256"])
-            t = b.single_key_p2mr(k.pubkey)
+            t = b.single_key_p2mr(k.pubkey, v["algorithm"])
+            self.assertEqual(t.leaf_script[:4].hex(), v["leaf_script_prefix"])
+            self.assertEqual(hashlib.sha256(t.leaf_script).hexdigest(), v["leaf_script_sha256"])
             self.assertEqual(t.padding_script.hex(), v["padding_script"])
             self.assertEqual(t.merkle_root.hex(), v["merkle_root"])
             self.assertEqual(t.control_block.hex(), v["control_block"])

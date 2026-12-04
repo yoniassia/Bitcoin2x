@@ -1,4 +1,4 @@
-From b9623e39c3063bc95a2f48b19dc192d5bde0d299 Mon Sep 17 00:00:00 2001
+From c3d0eeb61d3aa84add54c7b2e71cac032e9aba86 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Fri, 4 Dec 2026 00:03:47 +0000
 Subject: [PATCH 2/2] Accept P2MR payout addresses on regtest against a BTCX
@@ -39,7 +39,7 @@ index e117e6d..46a04ff 100644
          switch (addressInfo.type) {
              case AddressType.p2wpkh: {
 diff --git a/src/models/btcx.spec.ts b/src/models/btcx.spec.ts
-index 8cd4ce9..aecb74c 100644
+index 304383d..08e0699 100644
 --- a/src/models/btcx.spec.ts
 +++ b/src/models/btcx.spec.ts
 @@ -1,7 +1,7 @@
@@ -53,9 +53,9 @@ index 8cd4ce9..aecb74c 100644
  import { BitcoinAddressValidator } from './validators/bitcoin-address.validator';
 @@ -9,6 +9,7 @@ import { BitcoinAddressValidator } from './validators/bitcoin-address.validator'
  // From integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x
- const P2MR = 'tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc';
- const P2MR_SPK = '52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b';
-+const P2MR_REGTEST = 'bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt';
+ const P2MR = 'tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s';
+ const P2MR_SPK = '52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6';
++const P2MR_REGTEST = 'bcrt1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqghplqr';
  const P2WPKH = 'tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9';
  
  describe('btcxtest', () => {
@@ -73,7 +73,7 @@ index 8cd4ce9..aecb74c 100644
 +    });
  });
 diff --git a/src/models/btcx.ts b/src/models/btcx.ts
-index b6a6e70..0f95ffe 100644
+index b82f993..a634f18 100644
 --- a/src/models/btcx.ts
 +++ b/src/models/btcx.ts
 @@ -36,3 +36,17 @@ export function isValidBtcxAddress(address: string): boolean {

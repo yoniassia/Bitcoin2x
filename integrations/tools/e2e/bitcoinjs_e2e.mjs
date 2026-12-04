@@ -36,7 +36,7 @@ function key(root) {
 }
 
 function tree(pk) {
-  const leaf = cat(push(pk), [0xbb]); // <pubkey> OP_CHECKSIGPQ
+  const leaf = cat(push(cat([ALGO_MLDSA87], pk)), [0xbb]); // <algorithm id || pubkey> OP_CHECKSIGPQ
   const leafHash = tagged('TapLeaf', cat([0xc2], compact(leaf.length), leaf));
   const pad = cat([0x6a], push(tagged('BTCX/P2MRPad', leafHash)));
   return { leaf, leafHash, scriptTree: [{ output: leaf, version: 0xc2 }, { output: pad, version: 0xc0 }] };
