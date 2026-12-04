@@ -7,8 +7,10 @@
 set -uo pipefail
 : "${MINER_ADDRESS:?}"
 MINER=/opt/btcx/src/core/contrib/signet/miner
+# The signet miner adds -signet unless the cli command names the chain itself; btcx-cli also
+# passes -btcxtest, and naming it twice is harmless.
 mine() { # block time
-  python3 "$MINER" --quiet --cli="btcx-cli -rpcwallet=signer" generate \
+  python3 "$MINER" --quiet --cli="btcx-cli -btcxtest -rpcwallet=signer" generate \
     --grind-cmd="/opt/btcx/bin/bitcoin-util grind" --address="$MINER_ADDRESS" --min-nbits --set-block-time="$1"
 }
 while true; do
