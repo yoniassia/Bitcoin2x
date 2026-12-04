@@ -16,7 +16,7 @@ Every changed file is described in patches/README.md.
  src/test/pqc_tests.cpp                   | 391 ++++++++++++++++++++
  src/test/script_tests.cpp                |   7 +
  src/test/transaction_tests.cpp           |   3 +-
- test/functional/feature_btcx_chain.py    |  58 +++
+ test/functional/feature_btcx_chain.py    |  64 ++++
  test/functional/feature_btcx_p2mr.py     | 383 +++++++++++++++++++
  test/functional/feature_taproot.py       |   2 +
  test/functional/p2p_segwit.py            |   7 +-
@@ -26,7 +26,7 @@ Every changed file is described in patches/README.md.
  test/functional/test_runner.py           |   2 +
  test/lint/lint_ignore_dirs.py            |   3 +
  test/lint/test_runner/src/util.rs        |   2 +
- 21 files changed, 1638 insertions(+), 7 deletions(-)
+ 21 files changed, 1644 insertions(+), 7 deletions(-)
 
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
 index 15b60ef9aea7d8484f5a15e252ceae4a03e3b68d..49678eb2805869b2d0c1ea5e5c1b4c29934cb08d 100644
@@ -1334,10 +1334,10 @@ index df15b97d8e4ae7616412ca2f76381dcd0fc364ad..bf311453739b12176a5232f757a67033
          BOOST_CHECK(::SpendsNonAnchorWitnessProg(CTransaction{tx_spend}, coins));
 diff --git a/test/functional/feature_btcx_chain.py b/test/functional/feature_btcx_chain.py
 new file mode 100755
-index 0000000000000000000000000000000000000000..af48df177aaaa4dae61ddf83d3b3e9ebb0faeedb
+index 0000000000000000000000000000000000000000..755693f1c59866d4e919cd551272eabc83a389fd
 --- /dev/null
 +++ b/test/functional/feature_btcx_chain.py
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,64 @@
 +#!/usr/bin/env python3
 +# Copyright (c) 2026 The Bitcoin2x developers
 +# Distributed under the MIT software license, see the accompanying
@@ -1349,6 +1349,7 @@ index 0000000000000000000000000000000000000000..af48df177aaaa4dae61ddf83d3b3e9eb
 +- getblocktemplate needs the signet rule and returns the challenge
 +"""
 +
++from test_framework.authproxy import JSONRPCException
 +from test_framework.test_framework import BitcoinTestFramework
 +from test_framework.util import assert_equal, assert_raises_rpc_error
 +
@@ -1384,7 +1385,12 @@ index 0000000000000000000000000000000000000000..af48df177aaaa4dae61ddf83d3b3e9eb
 +        self.log.info("Blocks need a signature from the challenge keys")
 +        address = node.getnewaddress()
 +        assert address.startswith("tbtcx1")
-+        assert_equal(node.generatetoaddress(1, address, called_by_framework=True), [])
++        # An unsigned block is refused whether or not the miner finds a nonce that meets
++        # the signet target (about one in five million hashes), so allow both outcomes.
++        try:
++            assert_equal(node.generatetoaddress(1, address, 1_000_000, called_by_framework=True), [])
++        except JSONRPCException as e:
++            assert "block not accepted" in e.error["message"], e.error
 +        assert_equal(node.getblockcount(), 0)
 +
 +        self.log.info("getblocktemplate needs the signet rule")

@@ -5,10 +5,10 @@ Everything a wallet needs to receive to and spend from a single-key
 post-quantum BIP 360 P2MR output on the BTCX testnet (btcxtest), in one
 dependency-light file:
 
-* btcxtest network constants
+* btcxtest network constants (a BIP 325 signet with its own genesis block)
 * bech32 / bech32m (BIP 173 / BIP 350)
 * BIP 360 P2MR trees: TapLeaf / TapBranch hashes, Merkle root, control block
-* the BTCX single-key template: <pq_pubkey> OP_CHECKSIGPQ in a 0xc2 leaf,
+* the BTCX single-key template: <algo_id || pq_pubkey> OP_CHECKSIGPQ in a 0xc2 leaf,
   paired with a deterministic OP_RETURN padding leaf (integrations/SPEC.md)
 * BTCX post-quantum key generation from a 32-byte seed (docs/btcx-pq-leaf.md)
 * the BTCX post-quantum HD derivation (SPEC.md, draft)
@@ -48,19 +48,30 @@ class Network:
     rpc_port: int
     dns_seeds: Tuple[str, ...]
     bip44_coin_type: int
-    first_btcx_height: int  # first block with P2MR + PQ rules
+    p2mr_height: int      # first block with P2MR + PQ rules
+    signet_challenge: Optional[bytes] = None   # BIP 325 block-signing script, None if not a signet
+    genesis_header: Optional[bytes] = None     # 80-byte genesis block header
 
 
+# btcxtest is a BIP 325 signet with its own genesis block (relaunched 4 Dec 2026; the
+# earlier btcxtest forked Bitcoin testnet4 and is gone, with its coins and addresses).
+# Blocks are signed by the BTCX seed servers: OP_1 <key1> <key2> OP_2 OP_CHECKMULTISIG.
 BTCXTEST = Network(
     name="btcxtest",
     hrp="tbtcx",
     p2pkh=111, p2sh=196, wif=0xEF,
-    genesis="00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043",
+    genesis="000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5",
     magic=bytes.fromhex("f3b758d2"),
     p2p_port=19777, rpc_port=19776,
     dns_seeds=("seed.testnet.bitcoin2x.org", "seed2.testnet.bitcoin2x.org"),
     bip44_coin_type=1,
-    first_btcx_height=163296,
+    p2mr_height=1,
+    signet_challenge=bytes.fromhex(
+        "512102acef62092c53321461f6dc4a4153901446d2cfa25d9271131f10f4843740a284"
+        "210375652f3213e537faf30f61c6b3b2026f6cafb9b5267f1e881b3c425078e7143152ae"),
+    genesis_header=(struct.pack("<i", 1) + bytes(32)
+                    + bytes.fromhex("81b8d67e3cedbf4f7824ac4c936ae1a1a4274e29458d95249b7279952ae47228")[::-1]
+                    + struct.pack("<III", 1796342400, 0x1e0377ae, 9331662)),
 )
 
 # Regtest on a BTCX node: Bitcoin's regtest values, P2MR active from block 0.
@@ -68,7 +79,7 @@ BTCX_REGTEST = Network(
     name="regtest", hrp="bcrt", p2pkh=111, p2sh=196, wif=0xEF,
     genesis="0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206",
     magic=bytes.fromhex("fabfb5da"), p2p_port=18444, rpc_port=18443,
-    dns_seeds=(), bip44_coin_type=1, first_btcx_height=0,
+    dns_seeds=(), bip44_coin_type=1, p2mr_height=0,
 )
 
 # --------------------------------------------------------------------------
@@ -253,10 +264,42 @@ DEFAULT_ALGO = "mldsa87"   # CNSA 2.0
 
 
 def algo_from_pubkey(pubkey: bytes) -> str:
+    """Guess the algorithm of a raw public key from its size (the three sizes differ).
+
+    Only for keys a wallet made itself. A key read from a leaf script carries its
+    algorithm ID: use parse_pq_key_element() for those.
+    """
     for name, (_, pk_size, _) in ALGOS.items():
         if len(pubkey) == pk_size:
             return name
     raise ValueError(f"unknown post-quantum public key size {len(pubkey)}")
+
+
+def algo_from_id(algo_id: int) -> str:
+    for name, (i, _, _) in ALGOS.items():
+        if i == algo_id:
+            return name
+    raise ValueError(f"unknown post-quantum algorithm ID {algo_id:#04x}")
+
+
+def pq_key_element(algo: str, pubkey: bytes) -> bytes:
+    """The key as OP_CHECKSIGPQ pops it: a one-byte algorithm ID, then the raw public key."""
+    algo_id, pk_size, _ = ALGOS[algo]
+    if len(pubkey) != pk_size:
+        raise ValueError(f"{algo} public key must be {pk_size} bytes, not {len(pubkey)}")
+    return bytes([algo_id]) + pubkey
+
+
+def parse_pq_key_element(elem: bytes) -> Tuple[str, bytes]:
+    """Split a leaf's key element into (algorithm, raw public key). The ID decides the
+    algorithm; a known ID with the wrong key size is invalid (the script fails)."""
+    if not elem:
+        raise ValueError("empty post-quantum key element")
+    algo = algo_from_id(elem[0])
+    pubkey = elem[1:]
+    if len(pubkey) != ALGOS[algo][1]:
+        raise ValueError(f"{algo} key element has a {len(pubkey)}-byte key")
+    return algo, pubkey
 
 
 def expand_seed(algo: str, seed: bytes) -> bytes:
@@ -297,10 +340,10 @@ def pq_keygen(algo: str, seed: bytes) -> PQKey:
     return PQKey(algo, seed, pub, priv)
 
 
-def pq_verify(pubkey: bytes, sig: bytes, msg32: bytes) -> bool:
+def pq_verify(pubkey: bytes, sig: bytes, msg32: bytes, algo: Optional[str] = None) -> bool:
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric import mldsa
-    algo = algo_from_pubkey(pubkey)
+    algo = algo or algo_from_pubkey(pubkey)
     cls = {"mldsa44": mldsa.MLDSA44PublicKey, "mldsa87": mldsa.MLDSA87PublicKey}.get(algo)
     if cls is None:
         raise NotImplementedError(algo)
@@ -329,9 +372,9 @@ def pq_hd_seed(root_seed: bytes, algo: str, account: int, change: int, index: in
 # --------------------------------------------------------------------------
 
 
-def pq_leaf_script(pubkey: bytes) -> bytes:
-    algo_from_pubkey(pubkey)
-    return push_data(pubkey) + bytes([OP_CHECKSIGPQ])
+def pq_leaf_script(pubkey: bytes, algo: Optional[str] = None) -> bytes:
+    """<algo_id || pubkey> OP_CHECKSIGPQ. algo defaults to the one the key size implies."""
+    return push_data(pq_key_element(algo or algo_from_pubkey(pubkey), pubkey)) + bytes([OP_CHECKSIGPQ])
 
 
 def padding_leaf_script(pq_leaf_hash: bytes) -> bytes:
@@ -341,6 +384,7 @@ def padding_leaf_script(pq_leaf_hash: bytes) -> bytes:
 
 @dataclass
 class SingleKeyP2MR:
+    algo: str
     pubkey: bytes
     leaf_script: bytes
     leaf_hash: bytes
@@ -353,13 +397,14 @@ class SingleKeyP2MR:
         return p2mr_address(self.merkle_root, net)
 
 
-def single_key_p2mr(pubkey: bytes) -> SingleKeyP2MR:
-    script = pq_leaf_script(pubkey)
+def single_key_p2mr(pubkey: bytes, algo: Optional[str] = None) -> SingleKeyP2MR:
+    algo = algo or algo_from_pubkey(pubkey)
+    script = pq_leaf_script(pubkey, algo)
     lh = tapleaf_hash(script, LEAF_PQ_TAPSCRIPT)
     pad = padding_leaf_script(lh)
     ph = tapleaf_hash(pad, LEAF_TAPSCRIPT)
     root = tapbranch_hash(lh, ph)
-    return SingleKeyP2MR(pubkey, script, lh, pad, root, p2mr_script_pubkey(root),
+    return SingleKeyP2MR(algo, pubkey, script, lh, pad, root, p2mr_script_pubkey(root),
                          control_block(LEAF_PQ_TAPSCRIPT, [ph]))
 
 
@@ -454,7 +499,7 @@ def tapscript_sighash(tx: Tx, index: int, spent: Sequence[TxOut], leaf_hash: byt
 def sign_single_key_input(tx: Tx, index: int, spent: Sequence[TxOut], key: PQKey,
                           hash_type: int = SIGHASH_DEFAULT) -> List[bytes]:
     """Sign input `index` (a single-key BTCX P2MR output) and set its witness."""
-    t = single_key_p2mr(key.pubkey)
+    t = single_key_p2mr(key.pubkey, key.algo)
     if spent[index].script_pubkey != t.script_pubkey:
         raise ValueError("input does not pay to this key's P2MR output")
     msg = tapscript_sighash(tx, index, spent, t.leaf_hash, hash_type)

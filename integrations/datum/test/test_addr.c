@@ -23,8 +23,11 @@ static int check(const char *addr, const char *hex) {
 int main(void) {
 	int f = 0;
 	// P2MR on btcxtest and regtest-style prefixes (vectors from integrations/vectors)
-	f |= check("tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc", "52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b");
+	f |= check("tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s", "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6");
 	f |= check("tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9", "0014525bd759ff476dabce81a6f6af540d0423237a20");
+	f |= check("bcrt1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqghplqr", "52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6");
+	// regtest v0 (BIP 173 test vector program, bcrt prefix)
+	f |= check("bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "0014751e76e8199196d454941c45d1b3a323f1433bd6");
 	// unchanged behaviour
 	f |= check("tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", "0014751e76e8199196d454941c45d1b3a323f1433bd6");
 	f |= check("bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0", "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");

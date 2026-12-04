@@ -8,7 +8,7 @@ cross-posted to rust-bitcoin/rust-miniscript. Not a code PR yet.*
 BIP 360 proposes Pay-to-Merkle-Root (P2MR): witness version 2, Taproot-style
 script trees with no key path. With a post-quantum signature check in a leaf it
 gives outputs that stay safe against a quantum attacker. btcxtest is a public
-test network (Bitcoin testnet4 history to height 163,295) that enforces BIP 360
+test network (a BIP 325 signet) that enforces BIP 360
 plus an `OP_CHECKSIGPQ` leaf (ML-DSA, SLH-DSA). Spec and node:
 https://github.com/yoniassia/Bitcoin2x
 

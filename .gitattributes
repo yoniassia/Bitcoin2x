@@ -24,3 +24,6 @@
 # core/ is Bitcoin Core: keep its files byte for byte as upstream stores them
 # (a few upstream files use CRLF line endings).
 core/** -text
+
+# Patches for upstream projects: keep them byte for byte (some upstream files use CRLF).
+integrations/**/patches/*.patch -text

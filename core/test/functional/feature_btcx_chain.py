@@ -9,6 +9,7 @@
 - getblocktemplate needs the signet rule and returns the challenge
 """
 
+from test_framework.authproxy import JSONRPCException
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -44,7 +45,12 @@ class BTCXChainTest(BitcoinTestFramework):
         self.log.info("Blocks need a signature from the challenge keys")
         address = node.getnewaddress()
         assert address.startswith("tbtcx1")
-        assert_equal(node.generatetoaddress(1, address, called_by_framework=True), [])
+        # An unsigned block is refused whether or not the miner finds a nonce that meets
+        # the signet target (about one in five million hashes), so allow both outcomes.
+        try:
+            assert_equal(node.generatetoaddress(1, address, 1_000_000, called_by_framework=True), [])
+        except JSONRPCException as e:
+            assert "block not accepted" in e.error["message"], e.error
         assert_equal(node.getblockcount(), 0)
 
         self.log.info("getblocktemplate needs the signet rule")

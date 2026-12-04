@@ -15,8 +15,8 @@
 
 BIP 360 proposes P2MR, a Taproot-like output with no key path, so a long-exposure
 quantum attacker has no public key to work on. btcxtest is a public test network
-(Bitcoin testnet4 history up to height 163,295) that enforces BIP 360 from block
-163,296, plus a post-quantum signature opcode in tapscript leaf version 0xc2
+(a BIP 325 signet with its own genesis block) that enforces BIP 360 from block
+1, plus a post-quantum signature opcode in tapscript leaf version 0xc2
 (`OP_CHECKSIGPQ`, ML-DSA / SLH-DSA). It lets wallets try quantum-resistant
 outputs end to end today. Coins have no value. Spec and node:
 https://github.com/yoniassia/Bitcoin2x (docs/btcx-pq-leaf.md, integrations/SPEC.md).
@@ -26,7 +26,7 @@ to run on networks that do not enforce BIP 360.
 
 ## Design notes
 
-* **Single-key template.** One 0xc2 leaf `<pq_pubkey> OP_CHECKSIGPQ` plus an
+* **Single-key template.** One 0xc2 leaf `<algorithm id || pq_pubkey> OP_CHECKSIGPQ` plus an
   unspendable `OP_RETURN <TaggedHash("BTCX/P2MRPad", leaf_hash)>` leaf, because a
   depth-zero BIP 360 tree is anyone-can-spend. The padding is derived from the
   key, so the address can always be recomputed from the seed.

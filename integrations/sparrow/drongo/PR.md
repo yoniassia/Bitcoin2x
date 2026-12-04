@@ -2,20 +2,22 @@
 
 ## What
 
-* `Network.BTCXTEST`, the public test network for BIP 360: HRP `tbtcx`, testnet4
-  genesis header and checkpoints, PoW limit `0x1e00ffff`, `isP2MREnforced()`.
+* `Network.BTCXTEST`, the public test network for BIP 360: HRP `tbtcx`, its own signet
+  genesis header (anchored at genesis until it completes a difficulty period),
+  signet PoW limit `0x1e0377ae`, `isP2MREnforced()`.
 * `P2MRAddress` / `ScriptType.P2MR` for witness v2 with a 32-byte program
   (address-only, modelled on P2A), and its input size for fee estimates.
 * A `leafVersion` parameter for `hashForTaprootSignature` (the existing
   overloads keep using 0xc0).
-* `com.sparrowwallet.drongo.p2mr`: single-key P2MR outputs with an ML-DSA key,
+* `com.sparrowwallet.drongo.p2mr`: single-key P2MR outputs with an ML-DSA key
+  (leaf `<algorithm id || key> OP_CHECKSIGPQ`),
   ML-DSA key generation from a seed (BouncyCastle, already a dependency), a
   hash-only HD derivation from the wallet seed, and input signing.
 
 ## Why
 
 BIP 360 (P2MR) removes Taproot's key path, so outputs expose no public key until
-spent. btcxtest (testnet4 history to height 163,295) enforces BIP 360 plus a
+spent. btcxtest (a BIP 325 signet) enforces BIP 360 plus a
 post-quantum `OP_CHECKSIGPQ` in tapscript leaf version 0xc2, so wallets can try
 quantum-resistant outputs now. Coins have no value. Details:
 https://github.com/yoniassia/Bitcoin2x (docs/btcx-pq-leaf.md, integrations/SPEC.md).

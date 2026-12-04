@@ -1,32 +1,33 @@
-From 8b1f36634f4c904e42658c400bf536b59afe31b9 Mon Sep 17 00:00:00 2001
+From 88ab2aaec09f27cf858b48f84e4ed7745d26e4f9 Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 21:54:57 +0000
 Subject: [PATCH] Add the btcxtest network and BIP 360 P2MR addresses with
  post-quantum signing
 
-Network.BTCXTEST (HRP tbtcx, testnet4 genesis and checkpoints), P2MRAddress and
+Network.BTCXTEST (HRP tbtcx, a BIP 325 signet with its own genesis header,
+anchored at genesis until it has a full difficulty period), P2MRAddress and
 ScriptType.P2MR for witness v2, a leaf version parameter for the BIP 341/342
 script path signature hash, and com.sparrowwallet.drongo.p2mr with the BTCX
-single-key template and ML-DSA keys (BouncyCastle) that sign byte-identically
-to the BTCX node.
+single-key template (<algorithm id || key> OP_CHECKSIGPQ) and ML-DSA keys
+(BouncyCastle) that sign byte-identically to the BTCX node.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../com/sparrowwallet/drongo/ExtendedKey.java |   2 +-
- .../com/sparrowwallet/drongo/Network.java     |  16 +-
+ .../com/sparrowwallet/drongo/Network.java     |  15 +-
  .../sparrowwallet/drongo/address/Address.java |  10 ++
  .../drongo/address/P2MRAddress.java           |  32 ++++
- .../com/sparrowwallet/drongo/p2mr/P2MR.java   | 118 ++++++++++++++
+ .../com/sparrowwallet/drongo/p2mr/P2MR.java   | 150 ++++++++++++++++
  .../com/sparrowwallet/drongo/p2mr/PQKey.java  | 124 ++++++++++++++
+ .../drongo/protocol/HeaderCheckpoints.java    |   3 +-
  .../drongo/protocol/ScriptType.java           | 125 +++++++++++++-
  .../drongo/protocol/Transaction.java          |  10 +-
- src/main/resources/checkpoints/btcxtest.txt   |  74 +++++++++
- .../sparrowwallet/drongo/p2mr/P2MRTest.java   | 152 ++++++++++++++++++
- 10 files changed, 656 insertions(+), 7 deletions(-)
+ .../sparrowwallet/drongo/p2mr/P2MRTest.java   | 161 ++++++++++++++++++
+ .../protocol/HeaderCheckpointsTest.java       |   4 +-
+ 11 files changed, 627 insertions(+), 9 deletions(-)
  create mode 100644 src/main/java/com/sparrowwallet/drongo/address/P2MRAddress.java
  create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
  create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java
- create mode 100644 src/main/resources/checkpoints/btcxtest.txt
  create mode 100644 src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java
 
 diff --git a/src/main/java/com/sparrowwallet/drongo/ExtendedKey.java b/src/main/java/com/sparrowwallet/drongo/ExtendedKey.java
@@ -43,7 +44,7 @@ index 682bbee..e6a8666 100644
          }
  
 diff --git a/src/main/java/com/sparrowwallet/drongo/Network.java b/src/main/java/com/sparrowwallet/drongo/Network.java
-index 35f3bfd..7b2c6d0 100644
+index 35f3bfd..1039501 100644
 --- a/src/main/java/com/sparrowwallet/drongo/Network.java
 +++ b/src/main/java/com/sparrowwallet/drongo/Network.java
 @@ -15,7 +15,9 @@ public enum Network {
@@ -52,7 +53,7 @@ index 35f3bfd..7b2c6d0 100644
      TESTNET4("testnet4", "Testnet4", "testnet4", 111, "mn", 196, "2", "tb", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 48332),
 -    TESTNET5("testnet5", "Testnet5", "testnet5", 111, "mn", 196, "2", "tb", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 18352);
 +    TESTNET5("testnet5", "Testnet5", "testnet5", 111, "mn", 196, "2", "tb", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 18352),
-+    /** BTCX public test network: testnet4 history to height 163,295, then BIP 360 (P2MR) and post-quantum signatures. Coins have no value. */
++    /** BTCX public test network: a BIP 325 signet with its own genesis block, BIP 360 (P2MR) and post-quantum signatures from height 1. Coins have no value. */
 +    BTCXTEST("btcxtest", "BTCX Testnet", "btcxtest", 111, "mn", 196, "2", "tbtcx", "tsp", "tspscan", "tspspend", ExtendedKey.Header.tprv, ExtendedKey.Header.tpub, 239, 19776);
  
      public static final String BLOCK_HEIGHT_PROPERTY = "com.sparrowwallet.blockHeight";
@@ -62,21 +63,20 @@ index 35f3bfd..7b2c6d0 100644
          } else if(this == TESTNET5) {
              return Utils.decodeCompactBits(0x1a0fffffL);
 +        } else if(this == BTCXTEST) {
-+            //testnet4's 0x1d00ffff until the fork, 256 times easier from block 163,296
-+            return Utils.decodeCompactBits(0x1e00ffffL);
++            //signet's proof-of-work limit
++            return Utils.decodeCompactBits(0x1e0377aeL);
          }
  
          return Utils.decodeCompactBits(0x1d00ffffL);
-@@ -147,7 +152,7 @@ public enum Network {
-             case TESTNET -> "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff001d1aa4ae18";
+@@ -148,6 +153,7 @@ public enum Network {
              case REGTEST -> "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff7f2002000000";
              case SIGNET -> "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a008f4d5fae77031e8ad22203";
--            case TESTNET4 -> "0100000000000000000000000000000000000000000000000000000000000000000000004e7b2b9128fe0291db0693af2ae418b767e657cd407e80cb1434221eaea7a07a046f3566ffff001dbb0c7817";
-+            case TESTNET4, BTCXTEST -> "0100000000000000000000000000000000000000000000000000000000000000000000004e7b2b9128fe0291db0693af2ae418b767e657cd407e80cb1434221eaea7a07a046f3566ffff001dbb0c7817";
+             case TESTNET4 -> "0100000000000000000000000000000000000000000000000000000000000000000000004e7b2b9128fe0291db0693af2ae418b767e657cd407e80cb1434221eaea7a07a046f3566ffff001dbb0c7817";
++            case BTCXTEST -> "0100000000000000000000000000000000000000000000000000000000000000000000002872e42a9579729b24958d45294e27a4a1e16a934cac24784fbfed3c7ed6b8818002126bae77031ece638e00";
              case TESTNET5 -> "00c0302200000000000000000000000000000000000000000000000000000000000000008de2a6b556ecb56779c34481ede767f09b2ae214f37ab1ad34085b5cb699588c91ebf76affff0f1a31913d65";
          };
      }
-@@ -169,6 +174,11 @@ public enum Network {
+@@ -169,6 +175,11 @@ public enum Network {
          return false;
      }
  
@@ -88,7 +88,7 @@ index 35f3bfd..7b2c6d0 100644
      public boolean hasP2SHAddressPrefix(String address) {
          return address.startsWith(p2shAddressPrefix);
      }
-@@ -182,7 +192,7 @@ public enum Network {
+@@ -182,7 +193,7 @@ public enum Network {
      }
  
      public static Network getCanonical() {
@@ -158,10 +158,10 @@ index 0000000..9371fff
 +}
 diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
 new file mode 100644
-index 0000000..9bc6cf8
+index 0000000..d41c675
 --- /dev/null
 +++ b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,150 @@
 +package com.sparrowwallet.drongo.p2mr;
 +
 +import com.sparrowwallet.drongo.Network;
@@ -178,7 +178,7 @@ index 0000000..9bc6cf8
 + * BIP 360 Pay-to-Merkle-Root outputs with a single post-quantum key, following the BTCX wallet profile
 + * (https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md).
 + *
-+ * The script tree has two leaves: {@code <pq_pubkey> OP_CHECKSIGPQ} (leaf version 0xc2) and an unspendable
++ * The script tree has two leaves: {@code <algorithm id || pq_pubkey> OP_CHECKSIGPQ} (leaf version 0xc2) and an unspendable
 + * {@code OP_RETURN <TaggedHash("BTCX/P2MRPad", pq leaf hash)>} (0xc0), because BIP 360 lets anyone spend a depth-zero tree.
 + * Only spendable on networks that enforce BIP 360 (see {@link Network#isP2MREnforced()}).
 + */
@@ -187,6 +187,7 @@ index 0000000..9bc6cf8
 +    public static final int LEAF_VERSION_TAPSCRIPT = 0xc0;
 +    public static final int LEAF_VERSION_PQ_TAPSCRIPT = 0xc2;
 +
++    private final PQKey.Algorithm algorithm;
 +    private final byte[] publicKey;
 +    private final byte[] leafScript;
 +    private final byte[] leafHash;
@@ -194,16 +195,47 @@ index 0000000..9bc6cf8
 +    private final byte[] merkleRoot;
 +    private final byte[] controlBlock;
 +
++    /** The output of a key this wallet made, its algorithm given by the key size. */
 +    public P2MR(byte[] publicKey) {
-+        PQKey.Algorithm.fromPublicKeySize(publicKey.length);
++        this(PQKey.Algorithm.fromPublicKeySize(publicKey.length), publicKey);
++    }
++
++    public P2MR(PQKey.Algorithm algorithm, byte[] publicKey) {
++        if(publicKey.length != algorithm.publicKeySize) {
++            throw new IllegalArgumentException(algorithm + " public key must be " + algorithm.publicKeySize + " bytes, not " + publicKey.length);
++        }
++        this.algorithm = algorithm;
 +        this.publicKey = publicKey.clone();
-+        this.leafScript = concat(pushData(publicKey), new byte[]{(byte)OP_CHECKSIGPQ});
++        this.leafScript = concat(pushData(keyElement(algorithm, publicKey)), new byte[]{(byte)OP_CHECKSIGPQ});
 +        this.leafHash = leafHash(leafScript, LEAF_VERSION_PQ_TAPSCRIPT);
 +        this.paddingScript = concat(new byte[]{(byte)ScriptOpCodes.OP_RETURN}, pushData(Utils.taggedHash("BTCX/P2MRPad", leafHash)));
 +        byte[] paddingHash = leafHash(paddingScript, LEAF_VERSION_TAPSCRIPT);
 +        this.merkleRoot = branchHash(leafHash, paddingHash);
 +        this.controlBlock = concat(new byte[]{(byte)(LEAF_VERSION_PQ_TAPSCRIPT | 1)}, paddingHash);
 +    }
++
++    /** The key as OP_CHECKSIGPQ pops it: the algorithm ID byte, then the raw public key. */
++    public static byte[] keyElement(PQKey.Algorithm algorithm, byte[] publicKey) {
++        return concat(new byte[]{(byte)algorithm.id}, publicKey);
++    }
++
++    /** The algorithm of a key element read from a leaf. The ID decides; a known ID with the wrong key size is invalid. */
++    public static PQKey.Algorithm parseKeyElement(byte[] element) {
++        if(element.length == 0) {
++            throw new IllegalArgumentException("Empty post-quantum key element");
++        }
++        for(PQKey.Algorithm algorithm : PQKey.Algorithm.values()) {
++            if(algorithm.id == (element[0] & 0xff)) {
++                if(element.length - 1 != algorithm.publicKeySize) {
++                    throw new IllegalArgumentException(algorithm + " key element has a " + (element.length - 1) + " byte key");
++                }
++                return algorithm;
++            }
++        }
++        throw new IllegalArgumentException("Unknown post-quantum algorithm ID " + (element[0] & 0xff));
++    }
++
++    public PQKey.Algorithm getAlgorithm() { return algorithm; }
 +
 +    public static byte[] leafHash(byte[] script, int leafVersion) {
 +        ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -410,6 +442,20 @@ index 0000000..7a6f601
 +        return verifier.verifySignature(signature);
 +    }
 +}
+diff --git a/src/main/java/com/sparrowwallet/drongo/protocol/HeaderCheckpoints.java b/src/main/java/com/sparrowwallet/drongo/protocol/HeaderCheckpoints.java
+index 76e7026..9b8834e 100644
+--- a/src/main/java/com/sparrowwallet/drongo/protocol/HeaderCheckpoints.java
++++ b/src/main/java/com/sparrowwallet/drongo/protocol/HeaderCheckpoints.java
+@@ -41,7 +41,8 @@ public class HeaderCheckpoints {
+     }
+ 
+     private static HeaderCheckpoints load(Network network) {
+-        if(network == Network.REGTEST) {
++        if(network == Network.REGTEST || network == Network.BTCXTEST) {
++            //btcxtest is a young signet without a completed difficulty period yet; like regtest it anchors at its genesis header
+             return new HeaderCheckpoints(network, Collections.emptyList(), Collections.emptyList());
+         }
+ 
 diff --git a/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java b/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java
 index e7d89ba..24883c9 100644
 --- a/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java
@@ -591,92 +637,12 @@ index 9548a30..44a3008 100644
                  byteArraySerialize(script.getProgram(), leafStream);
                  bos.write(Utils.taggedHash("TapLeaf", leafStream.toByteArray()));
                  bos.write(0x00);
-diff --git a/src/main/resources/checkpoints/btcxtest.txt b/src/main/resources/checkpoints/btcxtest.txt
-new file mode 100644
-index 0000000..8bde2db
---- /dev/null
-+++ b/src/main/resources/checkpoints/btcxtest.txt
-@@ -0,0 +1,74 @@
-+00000000962a7fc2ef639196051fe181ed53ac6aa4cdfead14dca90f58aa36bc 1c3fffc0
-+000000002ad661157c553c0bbbb2490407adb1c8ac09f2b2a7174f87eeeb64bf 1c0ffff0
-+000000000be3ff43cde9eed4d6b2d4ad16c4f9509ccb94e1001af68e2f6647b3 1c03fffc
-+00000000001ef2e4c2fc174354ed357cf313725fc336092733b2699d36342ff8 1c00ffff
-+000000000025269f9fa4b0832ccbfef682d59c0fa8845b0c22cc24a1973f011a 1b3fffc0
-+000000000014b2d6b2ad804d5deb8d5b4a58caf152f6cea5600af0d9348dff29 1b0ffff0
-+000000000003c067c302d43c9499da6e382260252a2a29caf9748ee6972d5f01 1b03fffc
-+000000000002180d23f15ba0b8161d9d38d03c61ab51d050c57928e1a7d98e0c 1b00ffff
-+000000000000ed8722220a13b09d968a59686af5fc5c1e0a86371a498209fa72 1a3fffc0
-+0000000000003e82df3830ff7c05a58745a463a59d1097e160e47ac7aeb5323a 1a0ffff0
-+0000000000000c3f18b9a30269c4b53dd107bacf20482e4ec660e9970999a99f 1a03fffc
-+00000000000002901853780dc8a63efd4d72359d8de7e14dc0398ccfc53d45cd 1a00ffff
-+00000000000000a6ff1615113d25eeed8554813e4994f8ef7ce96458083d14cf 19780d66
-+000000000000006e2d4fa8204c67c0986f9bb0214990b11043d0653d50755f54 1a0082a5
-+00000000eaf8e0ea253d833614892aed70c55e5dc4b4d6709dd6420b8284debb 1973b070
-+0000000000000063d3ca489d113ded6196c99f3785b61a8ded9254ebb96bc765 19788fdf
-+000000000000003f684cab6cdb7fe6e98cb13318bb45acdc2d2e2d7405b8bcbe 19572ce1
-+000000000000001f735b5a23732fb201cf6343b373c94a35f04e6b6075591889 19609307
-+000000001c247a1eb479ecc56ea7d7529f0c4afb6b7025f437a7d235454cd6a4 1954fa04
-+00000000acd1400a4801f361d675644993ad05e5b735a881f26746ece767521e 194d9574
-+00000000542792e54a720567ba66157d48cdae7bfd01c1b678d0f07a2ed56e99 1949d95f
-+00000000ca301f565989627133247615bc937b52c68f8f4b342b6c2aeebff7ba 1925d988
-+00000000e4ad2ec95dfddce6a554f626c9995e465b067e72528f6ae164fc58d2 191c863c
-+00000000761cd6bff5e11258943e401e1bb094a8013e810e1d6031ce273a4b7c 191761d3
-+00000000082032b915c151f1bb9892fe924013539924a34ec8b9bdea16eb7374 1911826a
-+0000000000853161fa2a440407ce597524e85db6a27f5dffd35162b38e7627e7 1911af21
-+00000000001c7ef1bace4a08448d9e462ff8b2e8c389f16026834c5d0c97252c 191615bf
-+000000000ae11eebf9807d5ac0f9966282c59a1e613e229aa2bf7aea266d4535 191e48db
-+00000000973e9926efc6a2a11413f7125242911ae10925e3616e872307a3e401 191efe70
-+0000000000000003d66460a7e1ed89080427ac2004b2b3adae05e6e89725dc1f 1913e3b7
-+000000009f8fe2dbafd82a0432d69d620d0ebeea033c8a2621bf06a6e6d3b5c4 190d4838
-+0000000000000003ac6ce3118b61709d347142cc04daeb2c973b937904e4390b 19078cc7
-+0000000000003844aab8ac81fb69b47e83c037cee505bfd5cb6522aa4d2351bc 1905be8c
-+00000000000060397e5918c319db04ffac74f2a5c7724083112fca8958ea54de 190430be
-+00000000213b70c1bcec26b90a5503960a95d7a5fa5d9de498b9d794afeaebd5 190455c3
-+0000000000000e5f474161d1b68932ab607035f5026f1ac4aa5816f24e76017a 190461c8
-+00000000b56d4faf52043bfe98e126c69fb51671ba9bcea67c191620255d291d 1906224d
-+0000000000052b94098008985919f6b525ead0d5cb5608fd60015f2647701ea1 1907a81f
-+00000000e5c06639c50bdb710b84ebf58d1df666db033157db685ec592932276 1905f649
-+000000006f596242c0b5dd79b5f638e95a215252c44374133a5b263fcb5e9f89 19052250
-+00000000a2dc7b8c63c737543dd41e5a7a529d1824c32e2d454cae998c5a7298 190552bf
-+000000008a995172d20119cc9b48a28ea4bf350711c2925849e5db760d0bde05 1905d516
-+000000000bcec41b64702945a8cc7aceb06bc51fa93528b39619180ddc03e9bd 1906433b
-+00000000003f767fd29141200c4b64fc0b224edcf28ef65f66c6345b76a60f32 19059ef0
-+00000000046883bd13b616c3525b243bbf3c7a9688a66f8ce46506ec25f6e798 1904f564
-+00000000068670ee282a076d17900a07da93da50b3705405b1e7ca8616856535 1903f8fb
-+0000000026b1f5d8ffa89385b048ca9004b97b412eee44000810ea8177a4bef4 19031c78
-+0000000000000002e72644dda2132c93ac54edd6c155f47c51ca8cf4b918c0bf 1902335b
-+00000000000000000a20f50c208d1ae3c3397fc6059b2cf1fe6b698e42023178 1901c065
-+000000000a0b5c3e57dd4c3b751d13562a92953d794e19aff8f9e2ca6607604f 190188a9
-+0000000003b9f6443b23bf86f200ef85005dfc508564960812eb85774327e6ce 190192bb
-+000000000668f8e866d39a9ec07937e716a6035a02cfd0757ee716ac7cdca2fd 19017f3a
-+00000000041c239cab44d0afc2014a1351250375e796c692298ba8a8fcdb41de 19016c16
-+0000000008c8148de5f2a96c0b82b32f8726ef7061386d370a68e078ade8e3e5 1901d399
-+00000000089663c835fe83325ffaced64ad9c924468d1e1339f400bf8ed57883 19026611
-+00000000039229460de251e6b8b303841f76a1bc022025e8ca66a6ace20ffdf3 19031f9f
-+000000006b606bff2dfa618d2975fdfc2bea491f558ebe16be2ca7a0aa1c0181 19030b15
-+0000000005dfc1e853b8d644598b77bdd97ef7578f9ccbb840aa3860fda9ddac 190255d9
-+0000000002e9de570afba91146a43378199cc3b38fd52b2f4f1989734d22084a 1902542b
-+000000000d1359300f79d95e0db59f4c14099684718838720db7569d98348844 19025b1f
-+0000000004da29c9d1d8b2ab2802ee8f26889bea431fcc87dab14bd08e6859cd 190336be
-+0000000000825b23159c1a12a2630b0449b8a8662205abc19a8d7fc63cc317ae 190327c4
-+0000000003c48551480c4bc743fdb977b9aab259e44dd0017175bab8dc39cc70 19040323
-+0000000002df096950967613e32bee0c6c8d39df45bfa59981b8d8c48a05f2df 19039f05
-+000000000c75df63f9c40da5dd1f4929e81333106ef12ce537125a31a64c82e5 19034712
-+00000000000000033293709ac6e6812f900d7bf4f3bcffbc138c813bff75d5f2 1902deb9
-+0000000000b883bac97de38f1b743e1e28411d3a5d7b7277ce1c023aa386d178 1902fdb9
-+00000000002543b93ad11c81c924a5ebee7b236471fd166b060ce868abf95f1b 190376b6
-+000000000001fa52cf7346a418640560743e051f8096a21ca452f3569bfe4f9e 1902e70c
-+00000000004429ff89ac61afddc3bef227668d3b60248b19484702147a1a2eee 19023578
-+00000000004875f7099851b41029ce5645984218777cb4957d0a206e9fa0c590 190228f4
-+0000000000000001d43142ffa5f38b2a2530a672f7d49b58369f97777d5688ea 190274df
-+0000000000017069c1a3700160dbec43f7ec357cdb86fc54a98701ddcebebb07 1902a68f
-+00000000007899e1a91526d0258948b023f565a35fe0b0d2f9c898a39906495b 190295cb
 diff --git a/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java b/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java
 new file mode 100644
-index 0000000..c8ba711
+index 0000000..d16b632
 --- /dev/null
 +++ b/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRTest.java
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,161 @@
 +package com.sparrowwallet.drongo.p2mr;
 +
 +import com.sparrowwallet.drongo.Network;
@@ -689,27 +655,28 @@ index 0000000..c8ba711
 +import org.junit.jupiter.api.Assertions;
 +import org.junit.jupiter.api.Test;
 +
++import java.util.Arrays;
 +import java.util.List;
 +
 +/** Vectors from integrations/vectors/btcx-wallet-vectors.json and core/src/test/pqc_tests.cpp in yoniassia/Bitcoin2x. */
 +public class P2MRTest {
 +    private static final String[][] SINGLE_KEY = {
-+            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa87", "0,0,0", "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7", "6fbc63a26781c8b8036c01089374ba82856b8ad5c4836e0c97f68eef98b77c36", "6a20cb7a9dcd1430bba7aba6a5e51ce9ad38a83ee84739ef1c8f31e6f795e2ef844e", "9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b", "c3d3824859367cfaa96d0d143fbfb7a65231ea2ed5bdcccfd8a3c0288744f2c5dd", "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc"},
-+            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa87", "0,1,0", "8e4059539f67fedd8cdfa50fa9d30a3f91145e41214f63efb94ebd5bfff4d587", "8afb55f66b2d64beca39338478a21bae2dba33e06c0c40d9edec32b4188c52b7", "6a207892f2cb316b5928e10df31518dbf54c12bb90110448fead871498eb5e68173b", "a1425660b85f46f14c0ca913c1a9252d37856517fb9ed829af626ac927df541b", "c3d449f92c0b58d6acc9adc637dfe808cacbf6d74d5f62102a7b41822bcba61b8e", "tbtcx1z59p9vc9ctar0znqv4yfur2f995mc2eghlw0ds2d0vf4vjf7l2sds8yfdfk"},
-+            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa44", "0,0,0", "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12", "850bd03f1e0f19b9eaa8c81ab3f9606465811ea4f4f9cfeec82090cba74f8b1c", "6a20f411dd48c2749f8a5a79e41ef50218afd4ea79d050732cab203a69165175e4b5", "e7478cbdd9d4dfab6be082fa772f739dd40176e9d8398023b6701b95c5156f48", "c3adbdca08ace927e5c217d6ca60832b2469950e03342b5e66216f57b02d30ee78", "tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn7"},
-+            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa44", "0,1,0", "cf055574cc6d83da9a63eb722f6cdb134eca66c1121a296956bcc1a27f87eeb8", "1a94649c924b672e807cb36be1b088cc50b1c16a51cc032207ac09abd385c337", "6a204e2f91325144ee683248e33e50bb118f80236c495f754ccef489bc88cf35ca41", "2e3219da9389135b3a46cd80d30daefe4910b03e073a196554a38283e6f55216", "c3f7b5ef129ec7d24749f7f77d36a2c638b09861cfa08086e459a1866bd689d6dd", "tbtcx1z9cepnk5n3yf4kwjxekqdxrdwley3pvp7quapje255wpg8eh42gtqqv2z4c"},
-+            {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", "mldsa87", "0,0,0", "8159ff665173eecb6f7cdb75f6b93d5f4845efcfd6f79dfd17ee0b5cdcfb0d38", "9dc566a31b28c00f89042400e7964c51035b0added8655112f4268f11d2b5191", "6a206b6ef2be65717566f2c589bb74c886e693410651723f161170c642667ac057ed", "f4e13c1130ee5030fb4c76c05a2c454f89d7b44fbb92129eb59ccf3d99741c83", "c30d859b984f0192675ee507f053bef8455ff2b925e0ca6e2d6cada03d7f34a127", "tbtcx1z7nsncyfsaegrp76vwmq95tz9f7ya0dz0hwfp9844nn8nmxt5rjps2ans6l"},
-+            {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", "mldsa87", "0,1,0", "7aecba67e36905f5dd3f097113775d9cfeb8969145ce18f71a077b9397e18e25", "c995830d255dd87d1fdd4ed54747072635a738a382da0cde380ddd998113a276", "6a20b2c88def663f69bc1d22636ec901f5a0a74a9aee5f65bf2cd63dff20b19bcd2d", "efd6949f67531ef49a565c6b6c331a7185e86780a94dbb2e13e34a2ee743566b", "c341a182da43df42ec548115bd93249045ac62ad7e3bcadf1aad6d6ef773619a59", "tbtcx1zaltff8m82v00fxjkt34kcvc6wxz7seuq49xmktsnud9zae6r2e4scmg6xq"}
++            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa87", "0,0,0", "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7", "6fbc63a26781c8b8036c01089374ba82856b8ad5c4836e0c97f68eef98b77c36", "6a20f00533306d9f7a4d1dee28e4a8b99d1804f2897edaf7c549a06d79fca7dd9cf4", "1c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6", "c3e2a2ecb958ca5cb2e304e7bce59a34037d44e098061a4245cbd81680ae38fe78", "tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s", "3fe84347cbe75839dbc9ac3a142e45928ffa3fe0dff8da22d360b709ba3e0eee"},
++            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa87", "0,1,0", "8e4059539f67fedd8cdfa50fa9d30a3f91145e41214f63efb94ebd5bfff4d587", "8afb55f66b2d64beca39338478a21bae2dba33e06c0c40d9edec32b4188c52b7", "6a200b4d5ef55cfd134226836ceb3c261fdd34f9e23ca888c04829ac8af2d1a27aba", "81b08310b13a11871967876656971e888cba6c8af01e8aed77187277ccb22b89", "c360b688779dde63c356ec59c95cd6c2c2bcb61ff9c653070980b64b38a36ef1bd", "tbtcx1zsxcgxy938ggcwxt8san9d9c73zxt5my27q0g4mthrpe80n9j9wysyk7kjv", "3f252e798f2f99b7c6bc07d87a795c810c62c676225256c909669dc7196da4d3"},
++            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa44", "0,0,0", "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12", "850bd03f1e0f19b9eaa8c81ab3f9606465811ea4f4f9cfeec82090cba74f8b1c", "6a206c2fd4ee6ea9e00ab0de932580554e3a1e8942cd5732e12d55a4348315596366", "ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759", "c3d80d2a356fa5c3011e55c20e0642088933950dcbc3c38344f0394defe0e32bf9", "tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g", "da94fa51fa6dd37b366d7ab9ea4d277a3261ad43c5b7ec80a9bbc43d87d41d72"},
++            {"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "mldsa44", "0,1,0", "cf055574cc6d83da9a63eb722f6cdb134eca66c1121a296956bcc1a27f87eeb8", "1a94649c924b672e807cb36be1b088cc50b1c16a51cc032207ac09abd385c337", "6a20cbba41daaeb32525ec2e8ac894c98b99eb30e3c60bd99e76fe32bc624da0eeb8", "b6eb742d50450591f32198267c652f4fa7cde7d4051b558d059d37b1b882d4d9", "c32fbe2434ab5074d00a3990785e4d01490cc6f99768c41b216a45e4f8ad385160", "tbtcx1zkm4hgt2sg5zeruepnqn8cef0f7nume75q5d4trg9n5mmrwyz6nvs6kuudt", "f619fcc156b97b4344d34c242d884d7d41b4d43373dc3c3923fd8d318d5dd14c"},
++            {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", "mldsa87", "0,0,0", "8159ff665173eecb6f7cdb75f6b93d5f4845efcfd6f79dfd17ee0b5cdcfb0d38", "9dc566a31b28c00f89042400e7964c51035b0added8655112f4268f11d2b5191", "6a20888d74c145381288088f598afdd76fcd1e48c079aad45c8dc90719a6f35e7f8b", "ee57e28574b7e9b25580d0bcdd415aa53da582e7de13e4c2e7c3825f3e9c12d2", "c39ab5bef22edec2f617623cc38430d5d3b008951fd41c64e342885ab8d6c084b1", "tbtcx1zaet79pt5kl5my4vq6z7d6s265576tqh8mcf7fsh8cwp9705uztfqxlyclq", "5885fb05bce98030b8ff5e2368f5f82c9e6300f5c99ea49fccd21b546e6c0327"},
++            {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f", "mldsa87", "0,1,0", "7aecba67e36905f5dd3f097113775d9cfeb8969145ce18f71a077b9397e18e25", "c995830d255dd87d1fdd4ed54747072635a738a382da0cde380ddd998113a276", "6a20ae922d64b3ba5aa82466e34527239499c3772572cdb6afc886ba120f1ad5690a", "6c3397f6b33bca7d603ff8abf513700fd93560c951a51624d42050e8bea8cb89", "c3895372a4c5b46f7ff06524f2ef3219639afd583cb91071505c0bd82055098895", "tbtcx1zdsee0a4n80986cpllz4l2ymsplvn2cxf2xj3vfx5ypgw304gewys5gn73k", "2fb5c97db331dd823115c529aa7376c847fa492babf81a8916d7c1195c793a9d"}
 +    };
 +
 +    private static final Object[][] SIGHASH = {
-+            {0, "0d0e1f711519d48f5c055dc2b62fab1726ce8fd37dfaa9b2c0a0804320dcab20"},
-+            {1, "01c6373a3a5a5b9ba7b2929e7e32e25db778f3deddfb15aef32fa4fbdcebcfa8"},
-+            {2, "bda9cd98dba5a491f2b02f4e74b97df9302de651eef6e4cd9ddf3f29aab8d04b"},
-+            {3, "a743cf84b1071e8c2cc559e1cf5ad781b4ebf167209a3d230e8e8012fe163437"},
-+            {129, "974cca36a559476a68ceda0dddf164cdee7c6f61ea1eb5428b2938cf775c7aeb"},
-+            {130, "9e5f1f4c7f88b31446e29f09ba52408390f155bb19647711244118eb79d40c07"},
-+            {131, "e572ab3d0f503f10cdf47f190b13f244cc3dfe3f068c2a367c958b12b04e6cd6"}
++            {0, "9dacd2169719f6e7d4906c7e093ee4af0e24ce8f4d857eeab32a8f262cec0fcf"},
++            {1, "43d9fd24222628f45f4b6c77c357c9b5d71aa14be4ab108fd1214f12396560a2"},
++            {2, "189aa154f18ae725ccf46b2ec6495b40970492e28a0142a2293d67ca92eb4667"},
++            {3, "55e1c6e02a7f53fd5e772c959a28c794b44c11d7ac78dfb36db29694c089b678"},
++            {129, "b44843fb01138d76e8542e220fb8a915057bbeefabb1f72a82c8edb66e9aa2c0"},
++            {130, "3e0a6292fc1493b6df137edd2f79050f3f20d433bd5885aa2706a47cc6799abe"},
++            {131, "41541d5baa05f397b34e4911329abacbbf4b2333ece6980302d26622c127fdbb"}
 +    };
 +
 +    @AfterEach
@@ -756,7 +723,9 @@ index 0000000..c8ba711
 +            Assertions.assertEquals(v[3], Utils.bytesToHex(seed));
 +            PQKey key = PQKey.fromSeed(algo(v[1]), seed);
 +            Assertions.assertEquals(v[4], Utils.bytesToHex(Sha256Hash.hash(key.getPublicKey())));
-+            P2MR p2mr = new P2MR(key.getPublicKey());
++            P2MR p2mr = new P2MR(algo(v[1]), key.getPublicKey());
++            Assertions.assertEquals(v[9], Utils.bytesToHex(Sha256Hash.hash(p2mr.getLeafScript())));
++            Assertions.assertEquals(algo(v[1]), P2MR.parseKeyElement(Arrays.copyOfRange(p2mr.getLeafScript(), 3, p2mr.getLeafScript().length - 1)));
 +            Assertions.assertEquals(v[5], Utils.bytesToHex(p2mr.getPaddingScript()));
 +            Assertions.assertEquals(v[6], Utils.bytesToHex(p2mr.getMerkleRoot()));
 +            Assertions.assertEquals(v[7], Utils.bytesToHex(p2mr.getControlBlock()));
@@ -775,7 +744,8 @@ index 0000000..c8ba711
 +    @Test
 +    public void network() {
 +        Assertions.assertEquals("tbtcx", Network.BTCXTEST.getBech32AddressHRP());
-+        Assertions.assertEquals(Network.TESTNET4.getGenesisHash(), Network.BTCXTEST.getGenesisHash());
++        Assertions.assertEquals("000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5", Network.BTCXTEST.getGenesisHash().toString());
++        Assertions.assertEquals(0, Network.BTCXTEST.getHeaderCheckpoints().getMaxHeight());
 +        Assertions.assertTrue(Network.BTCXTEST.isP2MREnforced());
 +        Assertions.assertFalse(Network.MAINNET.isP2MREnforced());
 +        Assertions.assertFalse(Network.BTCXTEST.getHeaderCheckpoints() == null);
@@ -789,12 +759,12 @@ index 0000000..c8ba711
 +        TransactionInput in1 = tx.addInput(Sha256Hash.wrap("2222222222222222222222222222222222222222222222222222222222222222"), 3, new Script(new byte[0]));
 +        in1.setSequenceNumber(4294967295L);
 +        tx.addOutput(99950000L, new Script(Utils.hexToBytes("0014abababababababababababababababababababab")));
-+        tx.addOutput(1000L, new Script(Utils.hexToBytes("52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b")));
++        tx.addOutput(1000L, new Script(Utils.hexToBytes("52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6")));
 +        return tx;
 +    }
 +
 +    private static List<TransactionOutput> sighashSpent(Transaction tx) {
-+        return List.of(new TransactionOutput(tx, 100000000L, new Script(Utils.hexToBytes("52209efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b"))),
++        return List.of(new TransactionOutput(tx, 100000000L, new Script(Utils.hexToBytes("52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6"))),
 +                new TransactionOutput(tx, 5000L, new Script(Utils.hexToBytes("5120cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"))));
 +    }
 +
@@ -804,7 +774,7 @@ index 0000000..c8ba711
 +        List<TransactionOutput> spent = sighashSpent(tx);
 +        PQKey key = PQKey.fromRootSeed(new byte[64], PQKey.Algorithm.MLDSA87, 0, 0, 0);
 +        P2MR p2mr = new P2MR(key.getPublicKey());
-+        Assertions.assertEquals("080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1", Utils.bytesToHex(p2mr.getLeafHash()));
++        Assertions.assertEquals("3dafd1b28fc1a75add2580daca40a68da6d484fadb2192bb049de658dbcebfa2", Utils.bytesToHex(p2mr.getLeafHash()));
 +        for(Object[] v : SIGHASH) {
 +            SigHash sigHash = SigHash.fromByte((byte)(int)(Integer)v[0]);
 +            Assertions.assertEquals(v[1], Utils.bytesToHex(p2mr.getSignatureHash(tx, 0, spent, sigHash).getBytes()), "hash type " + v[0]);
@@ -827,8 +797,28 @@ index 0000000..c8ba711
 +        Assertions.assertEquals(tx.getTxId(), parsed.getTxId());
 +        Assertions.assertEquals(3, parsed.getInputs().get(0).getWitness().getPushes().size(), "witness must be serialized");
 +        Assertions.assertThrows(IllegalArgumentException.class, () -> P2MR.signInput(tx, 1, spent, key, SigHash.DEFAULT));
++        Assertions.assertEquals(2597, witness.get(1).length);   //PUSHDATA2, ID || key, OP_CHECKSIGPQ
++        Assertions.assertEquals(0x02, witness.get(1)[3]);
++        byte[] wrongId = P2MR.keyElement(PQKey.Algorithm.MLDSA87, key.getPublicKey());
++        wrongId[0] = 0x01;
++        Assertions.assertThrows(IllegalArgumentException.class, () -> P2MR.parseKeyElement(wrongId));
 +    }
 +}
+diff --git a/src/test/java/com/sparrowwallet/drongo/protocol/HeaderCheckpointsTest.java b/src/test/java/com/sparrowwallet/drongo/protocol/HeaderCheckpointsTest.java
+index 977d376..59332a9 100644
+--- a/src/test/java/com/sparrowwallet/drongo/protocol/HeaderCheckpointsTest.java
++++ b/src/test/java/com/sparrowwallet/drongo/protocol/HeaderCheckpointsTest.java
+@@ -33,8 +33,8 @@ public class HeaderCheckpointsTest {
+         for(Network network : Network.values()) {
+             HeaderCheckpoints checkpoints = network.getHeaderCheckpoints();
+             int maxHeight = checkpoints.getMaxHeight();
+-            //Every pinned height is the last of a difficulty period, except regtest's genesis anchor
+-            Assertions.assertEquals(network == Network.REGTEST ? 1 : 0, (maxHeight + 1) % HeaderChainState.RETARGET_INTERVAL, network.getName());
++            //Every pinned height is the last of a difficulty period, except the genesis anchors of regtest and the young btcxtest signet
++            Assertions.assertEquals(network == Network.REGTEST || network == Network.BTCXTEST ? 1 : 0, (maxHeight + 1) % HeaderChainState.RETARGET_INTERVAL, network.getName());
+             Assertions.assertDoesNotThrow(() -> checkpoints.getHash(maxHeight), network.getName());
+             Assertions.assertDoesNotThrow(() -> checkpoints.getBitsAfter(maxHeight), network.getName());
+         }
 -- 
 2.43.0
 

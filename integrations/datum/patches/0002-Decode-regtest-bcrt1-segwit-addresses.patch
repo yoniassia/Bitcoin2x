@@ -1,0 +1,34 @@
+From ec214de87a48c6863febd53b009b8261a4e39819 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 00:04:50 +0000
+Subject: [PATCH 2/2] Decode regtest (bcrt1) segwit addresses
+
+addr_2_output_script() matched bcrt1... addresses as mainnet ("bc") and
+rejected them, so mining.pool_address could not be a regtest address. With
+this, DATUM can run against a regtest node, including BIP 360 P2MR payouts
+on a BTCX node, which enforces P2MR on regtest.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/datum_utils.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/datum_utils.c b/src/datum_utils.c
+index 7dea2de..d76c500 100644
+--- a/src/datum_utils.c
++++ b/src/datum_utils.c
+@@ -421,7 +421,10 @@ int addr_2_output_script(const char *addr, unsigned char *script, int max_len) {
+ 	
+ 	if (((addr[0] == 'b') && (addr[1] == 'c')) || ((addr[0] == 't') && (addr[1] == 'b'))) {
+ 		// bitcoin mainnet and testnet BIP 0173
+-		if (addr[0] == 't') {
++		if (!strncasecmp(addr, "bcrt1", 5)) {
++			// regtest (a BTCX node enforces P2MR on regtest too)
++			hrp = "bcrt";
++		} else if (addr[0] == 't') {
+ 			hrp = "tb";
+ 			if (!strncasecmp(addr, "tbtcx1", 6)) {
+ 				// btcxtest, the BIP 360 (P2MR) test network
+-- 
+2.43.0
+

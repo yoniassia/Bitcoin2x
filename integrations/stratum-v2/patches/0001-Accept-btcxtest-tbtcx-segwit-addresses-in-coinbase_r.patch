@@ -1,0 +1,119 @@
+From d55302a56ec6df15d971f64cbfb17b9efbe46f1b Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 00:47:04 +0000
+Subject: [PATCH] Accept btcxtest (tbtcx) segwit addresses in
+ coinbase_reward_script
+
+rust-bitcoin only knows the Bitcoin HRPs, so addr() could not take payout addresses on the BTCX test network, the public test network for BIP 360 P2MR outputs. Decode tbtcx1... addresses (any witness version, including P2MR v2) with bech32 and mark them not for mainnet. P2MR outputs already worked through raw() and regtest addr(bcrt1z...); a test covers all three against the BTCX wallet profile vector.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../src/config_helpers/coinbase_output/mod.rs | 76 ++++++++++++++++++-
+ 1 file changed, 75 insertions(+), 1 deletion(-)
+
+diff --git a/stratum-apps/src/config_helpers/coinbase_output/mod.rs b/stratum-apps/src/config_helpers/coinbase_output/mod.rs
+index f876f5ff..52deb295 100644
+--- a/stratum-apps/src/config_helpers/coinbase_output/mod.rs
++++ b/stratum-apps/src/config_helpers/coinbase_output/mod.rs
+@@ -8,6 +8,33 @@ use miniscript::{
+ 
+ pub use errors::Error;
+ 
++/// Bech32 HRP of the BTCX test network (btcxtest), the public test network for
++/// BIP 360 P2MR outputs. rust-bitcoin only knows the Bitcoin HRPs, so `addr()`
++/// decodes these itself. See <https://github.com/yoniassia/Bitcoin2x>.
++const BTCX_TEST_HRP: &str = "tbtcx";
++
++/// Returns the scriptPubKey of a btcxtest segwit address (`tbtcx1...`), or `None`
++/// if `s` is not one. Any witness version is accepted, including P2MR (v2).
++fn btcx_test_address(s: &str) -> Result<Option<ScriptBuf>, Error> {
++    use miniscript::bitcoin::{WitnessProgram, WitnessVersion, bech32};
++
++    let prefix = BTCX_TEST_HRP.len() + 1;
++    if !s
++        .get(..prefix)
++        .is_some_and(|p| p.eq_ignore_ascii_case("tbtcx1"))
++    {
++        return Ok(None);
++    }
++    let (hrp, version, program) =
++        bech32::segwit::decode(s).map_err(|_| Error::InvalidOutputScript)?;
++    if hrp.to_lowercase() != BTCX_TEST_HRP {
++        return Err(Error::InvalidOutputScript);
++    }
++    let version = WitnessVersion::try_from(version).map_err(|_| Error::InvalidOutputScript)?;
++    let program = WitnessProgram::new(version, &program).map_err(|_| Error::InvalidOutputScript)?;
++    Ok(Some(ScriptBuf::new_witness_program(&program)))
++}
++
+ /// Coinbase output transaction.
+ ///
+ /// Typically used for parsing coinbase outputs defined in SRI role configuration files.
+@@ -38,9 +65,16 @@ impl CoinbaseRewardScript {
+         let root = tree.root();
+         match root.name() {
+             "addr" => {
+-                let addr: Address<NetworkUnchecked> = root
++                let addr_str: String = root
+                     .verify_terminal_parent("addr", "a valid Bitcoin address")
+                     .map_err(miniscript::Error::Parse)?;
++                if let Some(script_pubkey) = btcx_test_address(&addr_str)? {
++                    return Ok(Self {
++                        script_pubkey,
++                        ok_for_mainnet: false,
++                    });
++                }
++                let addr: Address<NetworkUnchecked> = addr_str.parse()?;
+ 
+                 Ok(Self {
+                     script_pubkey: addr.assume_checked_ref().script_pubkey(),
+@@ -244,6 +278,46 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn fixed_vector_btcx_p2mr() {
++        // BTCX wallet profile vector (ML-DSA-44 single key), integrations/vectors in
++        // yoniassia/Bitcoin2x: the same P2MR output as a btcxtest address, a regtest
++        // address and a raw script.
++        let spk = "5220ba6ece649b4feaedd21821f9bd7de5a6386cf10b409b0699aa11e51b843d1759";
++        for desc in [
++            "addr(tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g)",
++            "addr(TBTCX1ZHFHVUEYMFL4WM5SCY8UM6L095CUXEUGTGZDSDXD2Z8J3HPPAZAVSDT9E3G)",
++            "addr(bcrt1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavs807n9m)",
++            &format!("raw({spk})"),
++        ] {
++            let out = CoinbaseRewardScript::from_descriptor(desc).unwrap();
++            assert_eq!(out.script_pubkey().to_hex_string(), spk, "{desc}");
++        }
++        assert!(
++            !CoinbaseRewardScript::from_descriptor(
++                "addr(tbtcx1zhfhvueymfl4wm5scy8um6l095cuxeugtgzdsdxd2z8j3hppazavsdt9e3g)"
++            )
++            .unwrap()
++            .ok_for_mainnet()
++        );
++        // btcxtest P2WPKH
++        assert_eq!(
++            CoinbaseRewardScript::from_descriptor(
++                "addr(tbtcx1qw508d6qejxtdg4y5r3zarvary0c5xw7kezj708)"
++            )
++            .map(|o| o.script_pubkey().to_hex_string())
++            .ok(),
++            Some("0014751e76e8199196d454941c45d1b3a323f1433bd6".to_string()),
++        );
++        // Bad checksum
++        assert!(
++            CoinbaseRewardScript::from_descriptor(
++                "addr(tbtcx1zuarce0we6n06k6lqsta8wtmnnh2qzahfmqucqgakwqdet3g4dayqxy7hn8)"
++            )
++            .is_err()
++        );
++    }
++
+     #[test]
+     fn fixed_vector_raw() {
+         // Empty raw descriptors are OK; correspond to the empty script.
+-- 
+2.43.0
+

@@ -1,6 +1,6 @@
 # BlueWallet (bitcoinjs-lib): btcxtest
 
-**Status: library patch working and unit-tested; BlueWallet app is a scaffold.**
+**Status: library patch tested end to end (bitcoinjs-lib); BlueWallet app is a scaffold.**
 
 | | |
 |---|---|
@@ -10,8 +10,16 @@
 | Draft upstream PR | [bitcoinjs-lib/PR.md](bitcoinjs-lib/PR.md) |
 
 bitcoinjs-lib already encodes and decodes witness v2 addresses (it warns about
-"future segwit versions"). The patch adds `networks.btcxtest` and a test that
-round-trips a P2MR address.
+"future segwit versions"). The first commit adds `networks.btcxtest` and a test
+that round-trips a P2MR address. The second adds `payments.p2mr` (outputs,
+addresses and script-path witnesses from a script tree, like `payments.p2tr`
+without the internal key) and exports `tapBranchHash`; signing uses the
+existing `hashForWitnessV1(..., leafHash)`. Fixtures pin the BTCX vectors. All
+2,722 unit tests pass.
+
+End to end (CI, [`../tools/e2e/bitcoinjs_e2e.mjs`](../tools/e2e/bitcoinjs_e2e.mjs)):
+a BTCX regtest node funds an address from `payments.p2mr`, the spend is signed
+with ML-DSA-87 from `@noble/post-quantum`, and the node accepts and mines it.
 
 BlueWallet itself (scaffold, not started): it is mainnet-first and selects the
 network in many places, so BTCX support would be a new wallet type

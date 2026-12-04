@@ -1,8 +1,7 @@
 # Add btcxtest, a BIP 360 (P2MR) test network
 
-This adds `NET=btcxtest` for `COIN=Bitcoin`: a public test network that shares
-Bitcoin testnet4's genesis block and history up to height 163,295 and then
-enforces BIP 360 (Pay-to-Merkle-Root, witness v2) plus post-quantum signature
+This adds `NET=btcxtest` for `COIN=Bitcoin`: a public test network (a BIP 325 signet
+with its own genesis block) that enforces BIP 360 (Pay-to-Merkle-Root, witness v2) plus post-quantum signature
 checks in a new tapscript leaf version. It exists so wallets, explorers and
 miners can integrate BIP 360 before any Bitcoin soft fork is agreed. Coins have
 no value.

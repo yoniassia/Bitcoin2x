@@ -2,8 +2,8 @@
 #
 # The default rules stay on. The allowlist below only covers published test vectors
 # that came with the unmodified Bitcoin Core v32.1 import in core/ (deterministic
-# test keys, not secrets), one hash constant in core/src/net.cpp, and placeholder
-# values in documentation. Keep it narrow: list files, not directories.
+# test keys, not secrets), one hash constant in core/src/net.cpp, placeholder values in
+# documentation, and two published test values used by integrations/. Keep it narrow: list files, not directories.
 
 [extend]
 useDefault = true
@@ -31,4 +31,9 @@ regexes = [
   '''static const uint64_t RANDOMIZER_ID_[A-Z]+ = 0x[0-9a-f]{16}ULL; // SHA256\("[a-z]+"\)\[0:8\]''',
   # Placeholder in explorer/README.md
   '''<long random password>''',
+  # Stratum V2 development key from stratum-mining/sv2-apps' published config examples, used by the
+  # integrations end-to-end test (integrations/tools/e2e/run_e2e.py)
+  '''"static_private_key": "2Zdzjqd9c7EB4C9FBuqyDNzErruL4DNrJHoL5jhdE6QVArUTR8"''',
+  # ML-DSA-44 key generation seed from the public BTCX wallet test vectors (NBitcoin patch)
+  '''public const string MLDSA44KeyGenSeed = "3f13020957df3e5457562b82580f591474a8095ba7d9e28ec005b61ca23612e8";''',
 ]

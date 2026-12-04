@@ -5,8 +5,8 @@
 //! Implements the BTCX wallet integration profile
 //! (<https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md>):
 //!
-//! * the btcxtest network constants ([`BTCXTEST`]);
-//! * the single-key template: a leaf (version `0xc2`) `<pq_pubkey> OP_CHECKSIGPQ`
+//! * the btcxtest network constants ([`BTCXTEST`], a BIP 325 signet);
+//! * the single-key template: a leaf (version `0xc2`) `<algo_id || pq_pubkey> OP_CHECKSIGPQ`
 //!   paired with a deterministic `OP_RETURN` padding leaf ([`SingleKeyP2mr`]);
 //! * ML-DSA-44 / ML-DSA-87 keys from a 32-byte seed, signing deterministically
 //!   exactly like Bitcoin Core's BTCX `signp2mrtransaction` ([`PqKey`]);
@@ -44,18 +44,22 @@ pub struct Network {
     pub magic: [u8; 4],
     pub p2p_port: u16,
     pub rpc_port: u16,
-    pub first_btcx_height: u32,
+    /// First block with the P2MR and post-quantum rules.
+    pub p2mr_height: u32,
+    /// BIP 325 block-signing challenge (hex), empty if the network is not a signet.
+    pub signet_challenge: &'static str,
 }
 
-/// btcxtest, the BTCX public test network.
+/// btcxtest, the BTCX public test network: a BIP 325 signet with its own genesis block.
 pub const BTCXTEST: Network = Network {
     name: "btcxtest",
     hrp: "tbtcx",
-    genesis: "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043",
+    genesis: "000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5",
     magic: [0xf3, 0xb7, 0x58, 0xd2],
     p2p_port: 19777,
     rpc_port: 19776,
-    first_btcx_height: 163_296,
+    p2mr_height: 1,
+    signet_challenge: "512102acef62092c53321461f6dc4a4153901446d2cfa25d9271131f10f4843740a284210375652f3213e537faf30f61c6b3b2026f6cafb9b5267f1e881b3c425078e7143152ae",
 };
 
 /// Regtest on a BTCX node (P2MR active from block 0).
@@ -66,13 +70,16 @@ pub const BTCX_REGTEST: Network = Network {
     magic: [0xfa, 0xbf, 0xb5, 0xda],
     p2p_port: 18444,
     rpc_port: 18443,
-    first_btcx_height: 0,
+    p2mr_height: 0,
+    signet_challenge: "",
 };
 
 /// Errors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     UnknownKeySize(usize),
+    UnknownAlgorithm(u8),
+    BadKeyElement,
     BadSeed,
     BadAddress,
     NotOurOutput,
@@ -113,6 +120,16 @@ impl Algo {
             Algo::MlDsa87 => 4627,
         }
     }
+    /// The algorithm of an ID byte, as `OP_CHECKSIGPQ` reads it from a key element.
+    pub fn from_id(id: u8) -> Result<Algo, Error> {
+        match id {
+            0x01 => Ok(Algo::MlDsa44),
+            0x02 => Ok(Algo::MlDsa87),
+            _ => Err(Error::UnknownAlgorithm(id)),
+        }
+    }
+    /// Guess the algorithm of a raw key the wallet made itself; keys read from a leaf
+    /// carry their ID ([`parse_key_element`]).
     pub fn from_pubkey_size(n: usize) -> Result<Algo, Error> {
         match n {
             1312 => Ok(Algo::MlDsa44),
@@ -234,10 +251,31 @@ pub fn leaf_hash(script: &ScriptBuf, leaf_version: u8) -> TapLeafHash {
     TapLeafHash::from_script(script, LeafVersion::from_consensus(leaf_version).expect("even leaf version"))
 }
 
-/// `<pq_pubkey> OP_CHECKSIGPQ`
-pub fn pq_leaf_script(pubkey: &[u8]) -> Result<ScriptBuf, Error> {
-    Algo::from_pubkey_size(pubkey.len())?;
-    let push = PushBytesBuf::try_from(pubkey.to_vec()).expect("< 4 GiB");
+/// The key as `OP_CHECKSIGPQ` pops it: the algorithm ID byte, then the raw public key.
+pub fn key_element(algo: Algo, pubkey: &[u8]) -> Result<Vec<u8>, Error> {
+    if pubkey.len() != algo.pubkey_size() {
+        return Err(Error::UnknownKeySize(pubkey.len()));
+    }
+    let mut e = Vec::with_capacity(1 + pubkey.len());
+    e.push(algo.id());
+    e.extend_from_slice(pubkey);
+    Ok(e)
+}
+
+/// Split a key element into its algorithm and raw key. The ID decides the algorithm;
+/// a known ID with the wrong key size is invalid.
+pub fn parse_key_element(elem: &[u8]) -> Result<(Algo, &[u8]), Error> {
+    let (&id, pubkey) = elem.split_first().ok_or(Error::BadKeyElement)?;
+    let algo = Algo::from_id(id)?;
+    if pubkey.len() != algo.pubkey_size() {
+        return Err(Error::BadKeyElement);
+    }
+    Ok((algo, pubkey))
+}
+
+/// `<algo_id || pq_pubkey> OP_CHECKSIGPQ`
+pub fn pq_leaf_script(algo: Algo, pubkey: &[u8]) -> Result<ScriptBuf, Error> {
+    let push = PushBytesBuf::try_from(key_element(algo, pubkey)?).expect("< 4 GiB");
     let mut s = Builder::new().push_slice(push).into_script().into_bytes();
     s.push(OP_CHECKSIGPQ);
     Ok(ScriptBuf::from_bytes(s))
@@ -282,6 +320,7 @@ pub fn address_to_script(addr: &str, net: &Network) -> Result<ScriptBuf, Error> 
 /// A single-key BTCX P2MR output.
 #[derive(Debug, Clone)]
 pub struct SingleKeyP2mr {
+    pub algo: Algo,
     pub pubkey: Vec<u8>,
     pub leaf_script: ScriptBuf,
     pub leaf_hash: TapLeafHash,
@@ -293,8 +332,13 @@ pub struct SingleKeyP2mr {
 }
 
 impl SingleKeyP2mr {
+    /// The output of a key the wallet made itself (algorithm from the key size).
     pub fn new(pubkey: &[u8]) -> Result<SingleKeyP2mr, Error> {
-        let leaf_script = pq_leaf_script(pubkey)?;
+        Self::with_algo(Algo::from_pubkey_size(pubkey.len())?, pubkey)
+    }
+
+    pub fn with_algo(algo: Algo, pubkey: &[u8]) -> Result<SingleKeyP2mr, Error> {
+        let leaf_script = pq_leaf_script(algo, pubkey)?;
         let lh = leaf_hash(&leaf_script, LEAF_PQ_TAPSCRIPT);
         let padding_script = padding_leaf_script(&lh);
         let ph = leaf_hash(&padding_script, LEAF_TAPSCRIPT);
@@ -302,6 +346,7 @@ impl SingleKeyP2mr {
         let mut control_block = vec![LEAF_PQ_TAPSCRIPT | 1];
         control_block.extend_from_slice(ph.as_byte_array());
         Ok(SingleKeyP2mr {
+            algo,
             pubkey: pubkey.to_vec(),
             leaf_script,
             leaf_hash: lh,
@@ -328,7 +373,7 @@ pub fn sighash(tx: &Transaction, index: usize, prevouts: &[TxOut], leaf: TapLeaf
 
 /// Sign input `index`, which spends `key`'s single-key P2MR output, and set its witness.
 pub fn sign_input(tx: &mut Transaction, index: usize, prevouts: &[TxOut], key: &PqKey, ty: TapSighashType) -> Result<(), Error> {
-    let t = SingleKeyP2mr::new(&key.pubkey)?;
+    let t = SingleKeyP2mr::with_algo(key.algo, &key.pubkey)?;
     if prevouts.get(index).map(|o| &o.script_pubkey) != Some(&t.script_pubkey) {
         return Err(Error::NotOurOutput);
     }

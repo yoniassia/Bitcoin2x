@@ -1,0 +1,123 @@
+From c3d0eeb61d3aa84add54c7b2e71cac032e9aba86 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 00:03:47 +0000
+Subject: [PATCH 2/2] Accept P2MR payout addresses on regtest against a BTCX
+ node
+
+A BTCX node enforces BIP 360 on regtest from block 0, so solo miners can
+test P2MR (bcrt1z...) payouts locally. bitcoin-address-validation does not
+know witness v2, so these are decoded with bitcoinjs-lib; nothing changes
+for other address types or networks.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/models/MiningJob.ts                            |  6 +++++-
+ src/models/btcx.spec.ts                            | 11 ++++++++++-
+ src/models/btcx.ts                                 | 14 ++++++++++++++
+ src/models/validators/bitcoin-address.validator.ts |  6 +++++-
+ 4 files changed, 34 insertions(+), 3 deletions(-)
+
+diff --git a/src/models/MiningJob.ts b/src/models/MiningJob.ts
+index e117e6d..46a04ff 100644
+--- a/src/models/MiningJob.ts
++++ b/src/models/MiningJob.ts
+@@ -1,4 +1,4 @@
+-import { btcxOutputScript, isBtcxNetwork } from './btcx';
++import { btcxOutputScript, isBtcxNetwork, p2mrOutputScript } from './btcx';
+ import { AddressType, getAddressInfo } from 'bitcoin-address-validation';
+ import * as bitcoinjs from 'bitcoinjs-lib';
+ 
+@@ -208,6 +208,10 @@ export class MiningJob {
+             // btcxtest addresses (tbtcx1...) are not known to bitcoin-address-validation; this also covers P2MR
+             return btcxOutputScript(address);
+         }
++        const p2mr = p2mrOutputScript(address, this.network);
++        if (p2mr) {
++            return p2mr;
++        }
+         const addressInfo = getAddressInfo(address);
+         switch (addressInfo.type) {
+             case AddressType.p2wpkh: {
+diff --git a/src/models/btcx.spec.ts b/src/models/btcx.spec.ts
+index 304383d..08e0699 100644
+--- a/src/models/btcx.spec.ts
++++ b/src/models/btcx.spec.ts
+@@ -1,7 +1,7 @@
+ import { ConfigService } from '@nestjs/config';
+ import * as bitcoinjs from 'bitcoinjs-lib';
+ 
+-import { btcxOutputScript, btcxtest, isBtcxNetwork, isValidBtcxAddress } from './btcx';
++import { btcxOutputScript, btcxtest, isBtcxNetwork, isValidBtcxAddress, p2mrOutputScript } from './btcx';
+ import { IJobTemplate } from '../services/stratum-v1-jobs.service';
+ import { MiningJob } from './MiningJob';
+ import { BitcoinAddressValidator } from './validators/bitcoin-address.validator';
+@@ -9,6 +9,7 @@ import { BitcoinAddressValidator } from './validators/bitcoin-address.validator'
+ // From integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x
+ const P2MR = 'tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s';
+ const P2MR_SPK = '52201c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6';
++const P2MR_REGTEST = 'bcrt1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqghplqr';
+ const P2WPKH = 'tbtcx1q2fdawk0lgak6hn5p5mm274qdqs3jx73qd43qv9';
+ 
+ describe('btcxtest', () => {
+@@ -46,4 +47,12 @@ describe('btcxtest', () => {
+         // value 50 BTC (little endian), then the 34-byte P2MR script
+         expect(coinb2).toContain('00f2052a01000000' + '22' + P2MR_SPK);
+     });
++
++    it('accepts P2MR payouts on a BTCX regtest node', () => {
++        expect(p2mrOutputScript(P2MR_REGTEST, bitcoinjs.networks.regtest).toString('hex')).toBe(P2MR_SPK);
++        expect(p2mrOutputScript(P2MR, bitcoinjs.networks.regtest)).toBeNull();
++        expect(p2mrOutputScript('bcrt1qr2ylpdgp9ejpt6v2uxlqrn9penp82rzzfp2crk', bitcoinjs.networks.regtest)).toBeNull();
++        const validator = new BitcoinAddressValidator({ get: () => 'regtest' } as unknown as ConfigService);
++        expect(validator.validate(P2MR_REGTEST)).toBe(true);
++    });
+ });
+diff --git a/src/models/btcx.ts b/src/models/btcx.ts
+index b82f993..a634f18 100644
+--- a/src/models/btcx.ts
++++ b/src/models/btcx.ts
+@@ -36,3 +36,17 @@ export function isValidBtcxAddress(address: string): boolean {
+         return false;
+     }
+ }
++
++/**
++ * scriptPubKey for a P2MR (BIP 360, witness v2) address on `network`, or null.
++ * Accepted on btcxtest and on regtest (a BTCX node enforces P2MR on regtest from block 0).
++ */
++export function p2mrOutputScript(address: string, network: bitcoinjs.networks.Network): Buffer | null {
++    try {
++        const { version, prefix, data } = bitcoinjs.address.fromBech32(address);
++        if (version !== 2 || data.length !== 32 || prefix !== network.bech32) return null;
++        return Buffer.concat([Buffer.from([0x52, 0x20]), Buffer.from(data)]);
++    } catch {
++        return null;
++    }
++}
+diff --git a/src/models/validators/bitcoin-address.validator.ts b/src/models/validators/bitcoin-address.validator.ts
+index 6c95557..e344250 100644
+--- a/src/models/validators/bitcoin-address.validator.ts
++++ b/src/models/validators/bitcoin-address.validator.ts
+@@ -1,7 +1,8 @@
+ import { Injectable } from '@nestjs/common';
+ import { ConfigService } from '@nestjs/config';
+ import { validate } from 'bitcoin-address-validation';
+-import { BTCX_NETWORK_NAME, isValidBtcxAddress } from '../btcx';
++import * as bitcoinjs from 'bitcoinjs-lib';
++import { BTCX_NETWORK_NAME, isValidBtcxAddress, p2mrOutputScript } from '../btcx';
+ import { registerDecorator, ValidationOptions, ValidatorConstraint, ValidatorConstraintInterface } from 'class-validator';
+ 
+ 
+@@ -17,6 +18,9 @@ export class BitcoinAddressValidator implements ValidatorConstraintInterface {
+         if (this.configService.get('NETWORK') === BTCX_NETWORK_NAME) {
+             return isValidBtcxAddress(value);
+         }
++        if (this.configService.get('NETWORK') === 'regtest' && p2mrOutputScript(value, bitcoinjs.networks.regtest)) {
++            return true; // P2MR on a BTCX regtest node
++        }
+         return validate(value, this.configService.get('NETWORK'));
+     }
+ 
+-- 
+2.43.0
+

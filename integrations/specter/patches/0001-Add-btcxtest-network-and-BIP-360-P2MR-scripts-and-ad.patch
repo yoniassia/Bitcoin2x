@@ -1,7 +1,8 @@
-From 47f778a833eb5951530169089543cbfa2665fa3f Mon Sep 17 00:00:00 2001
+From 65d1e732b6e58655ae8df8d35c50128003d51bac Mon Sep 17 00:00:00 2001
 From: yoniassia <2175033+yoniassia@users.noreply.github.com>
 Date: Thu, 3 Dec 2026 22:02:23 +0000
-Subject: [PATCH] Add btcxtest network and BIP 360 P2MR scripts and addresses
+Subject: [PATCH 1/2] Add btcxtest network and BIP 360 P2MR scripts and
+ addresses
 
 NETWORKS['btcxtest'] (bech32 prefix tbtcx), script_type() 'p2mr' for
 OP_2 <32 bytes>, script.p2mr(), and witness v2 addresses in
@@ -105,7 +106,7 @@ index 5049803..7cc5e69 100644
 +from .test_p2mr import *
 diff --git a/tests/tests/test_p2mr.py b/tests/tests/test_p2mr.py
 new file mode 100644
-index 0000000..d0c796f
+index 0000000..37f0327
 --- /dev/null
 +++ b/tests/tests/test_p2mr.py
 @@ -0,0 +1,29 @@
@@ -115,9 +116,9 @@ index 0000000..d0c796f
 +from embit.networks import NETWORKS
 +
 +# From integrations/vectors/btcx-wallet-vectors.json in yoniassia/Bitcoin2x
-+ROOT = bytes.fromhex("9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b")
-+ADDR = "tbtcx1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasksegsc"
-+ADDR_RT = "bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt"
++ROOT = bytes.fromhex("1c3432df44320c53b5cb27733cc9e8ee211d3d2b3fbfa7d10e248634caebe2c6")
++ADDR = "tbtcx1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqzn645s"
++ADDR_RT = "bcrt1zrs6r9h6yxgx98dwtyaenej0gacs360ft87l605gwyjrrfjhtutrqghplqr"
 +
 +
 +class P2MRTest(TestCase):

@@ -13,8 +13,8 @@ funds it, Electrum signs the ML-DSA-87 spend and the node accepts and mines it.
 
 ## What the patch adds
 
-* **Network** `--btcxtest` (`constants.BitcoinBTCXTest`): HRP `tbtcx`, testnet4
-  genesis, testnet base58/xpub prefixes, its own data directory. No default
+* **Network** `--btcxtest` (`constants.BitcoinBTCXTest`): HRP `tbtcx`, the
+  btcxtest signet genesis, testnet base58/xpub prefixes, its own data directory. No default
   servers yet; point it at your own ElectrumX (below).
 * **Addresses**: `bitcoin.is_p2mr_address()` and `OnchainOutputType.WITVER2_P2MR`.
   Sending to `tbtcx1z…` already worked through BIP 350; the patch makes the

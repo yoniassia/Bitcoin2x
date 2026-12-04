@@ -139,15 +139,43 @@ jobs:
         run: integrations/datum/test/run.sh work/datum_gateway
       - name: embit
         working-directory: work/embit/tests
-        run: PYTHONPATH=../src python run_tests.py
+        run: pip install "cryptography>=46" && PYTHONPATH=../src python run_tests.py
       - name: bitcoinjs-lib
         working-directory: work/bitcoinjs-lib
         run: npm ci --no-audit --no-fund && npm run build && npm run mocha:ts -- test/btcxtest.spec.ts test/address.spec.ts
 
+  nbitcoin:
+    name: NBitcoin (Wasabi) patch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: integrations/tools/apply.sh integrations/wasabi/nbitcoin "$WORK"
+      - name: P2MR, address and network tests
+        working-directory: work/NBitcoin/NBitcoin.Tests
+        # Tests that download a Bitcoin Core binary or connect to the network are left out.
+        run: dotnet test -f net10.0 --filter "(FullyQualifiedName~P2MRTests|FullyQualifiedName~NetworkTests|FullyQualifiedName~bip350|FullyQualifiedName~AddressTests)&FullyQualifiedName!~CanSignUsingTap"
+
+  stratum-v2:
+    name: Stratum V2 (SRI sv2-apps) patch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: integrations/tools/apply.sh integrations/stratum-v2 "$WORK"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: work/sv2-apps
+      - working-directory: work/sv2-apps/stratum-apps
+        run: cargo test --lib coinbase_output
+
   e2e:
     name: end to end against a BTCX node
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 700M
@@ -156,6 +184,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -168,6 +199,9 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-drongo-${{ runner.os }}-${{ hashFiles('integrations/sparrow/drongo/upstream.env', 'integrations/sparrow/drongo/patches/**') }}
           restore-keys: gradle-drongo-${{ runner.os }}-
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: integrations/bdk/btcx-p2mr
@@ -175,39 +209,62 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake pkgconf ccache \
-            libevent-dev libboost-dev libsqlite3-dev libsecp256k1-dev autoconf automake libtool yasm libzmq3-dev
+            libevent-dev libboost-dev libsqlite3-dev libsecp256k1-dev autoconf automake libtool yasm libzmq3-dev \
+            libcurl4-openssl-dev libjansson-dev libmicrohttpd-dev libsodium-dev capnproto libcapnp-dev
       - name: Restore compiler cache
         uses: actions/cache/restore@v4
         with:
           path: .ccache
           key: ccache-core-${{ runner.os }}-${{ github.sha }}
           restore-keys: ccache-core-${{ runner.os }}-
-      - name: Build bitcoind (BTCX)
+      # bitcoin-node is bitcoind plus the IPC socket the Stratum V2 pool takes templates from.
+      - name: Build bitcoin-node (BTCX)
         working-directory: core
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_GUI=OFF \
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_IPC=ON -DWITH_ZMQ=OFF -DBUILD_GUI=OFF \
             -DBUILD_BENCH=OFF -DBUILD_FUZZ_BINARY=OFF -DBUILD_TESTS=OFF -DBUILD_UTIL=OFF -DBUILD_TX=OFF -DBUILD_WALLET_TOOL=OFF \
             -DBUILD_CLI=OFF
-          cmake --build build -j"$(nproc)" --target bitcoind
+          cmake --build build -j"$(nproc)" --target bitcoin-node
       - name: Apply patches
         run: |
           integrations/tools/apply.sh integrations/electrum "$WORK"
           integrations/tools/apply.sh integrations/sparrow/drongo "$WORK"
           integrations/tools/apply.sh integrations/ckpool "$WORK"
+          for d in public-pool datum specter bluewallet/bitcoinjs-lib wasabi/nbitcoin stratum-v2; do integrations/tools/apply.sh "integrations/$d" "$WORK"; done
+      # after the clone: a restored target/ directory would make the clone fail
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: work/sv2-apps
+          key: sv2-e2e
       - name: Build integrations
         run: |
           pip install -r work/electrum/contrib/requirements/requirements.txt "cryptography>=46"
           (cd integrations/bdk/btcx-p2mr && cargo build --release --locked --example bdk_p2mr_wallet)
           (cd work/drongo && ./gradlew -q classes && ./gradlew -q -I ../../integrations/tools/e2e/print-classpath.gradle printClasspath | tail -1 > ../drongo.cp)
           (cd work/ckpool && ./autogen.sh && ./configure && make -j"$(nproc)")
+          (cd work/datum_gateway && cmake -B build -S . && cmake --build build -j"$(nproc)")
+          (cd work/public-pool && npm ci --no-audit --no-fund && npm run build)
+          (cd work/bitcoinjs-lib && npm ci --no-audit --no-fund && npm run build)
+          (cd integrations/tools/e2e/nbitcoin && dotnet build -c Release -p:NBitcoinDir="$WORK/NBitcoin" -o "$WORK/nbitcoin-e2e")
+          (cd work/sv2-apps && cargo build --release -p pool_sv2 -p translator_sv2)
+          (mkdir -p work/noble && cd work/noble && npm init -y >/dev/null && npm i --no-audit --no-fund @noble/post-quantum@0.5.2)
       - name: End-to-end checks
         shell: bash
+        env:
+          NOBLE_DIR: ${{ github.workspace }}/work/noble
         run: |
-          python integrations/tools/e2e/run_e2e.py --bitcoind core/build/bin/bitcoind \
+          python integrations/tools/e2e/run_e2e.py --bitcoind core/build/bin/bitcoin-node \
             --electrum work/electrum \
             --bdk-example integrations/bdk/btcx-p2mr/target/release/examples/bdk_p2mr_wallet \
             --drongo-classpath "$(cat work/drongo.cp)" \
-            --ckpool work/ckpool/src/ckpool | tee e2e.log
+            --ckpool work/ckpool/src/ckpool \
+            --public-pool work/public-pool \
+            --datum work/datum_gateway/build/datum_gateway \
+            --embit work/embit/src \
+            --bitcoinjs work/bitcoinjs-lib \
+            --nbitcoin work/nbitcoin-e2e/NBitcoinE2E \
+            --sv2-pool work/sv2-apps/target/release/pool_sv2 \
+            --sv2-translator work/sv2-apps/target/release/translator_sv2 | tee e2e.log
       - name: Summary
         if: always()
         run: |
