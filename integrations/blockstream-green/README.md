@@ -2,6 +2,15 @@
 
 **Status: proposal, no code yet.** There is no patch in this folder.
 
+**Blocker (checked 4 Dec 2026 at libwally-core `d37ad98f`):** libwally's
+taproot signature hash always hashes the leaf with version `0xc0`
+(`src/tx_io.c`, `TAPSCRIPT_LEAF_VERSION()`), and
+`wally_tx_get_input_signature_hash()` has no parameter for another version, so
+it cannot sign a BTCX `0xc2` leaf. That needs an API change agreed with the
+libwally maintainers (a leaf-version argument or a new function) before gdk can
+add a P2MR subaccount. Addresses are not the problem: libwally already encodes
+and decodes witness v2.
+
 | | |
 |---|---|
 | Upstream | [Blockstream/gdk](https://github.com/Blockstream/gdk) (see upstream LICENSE (BSD-MIT for gdk's own code; the apps are GPL-3.0)) |

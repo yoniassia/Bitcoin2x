@@ -34,8 +34,8 @@ by hand (below).
 | BlueWallet (bitcoinjs-lib) | [BlueWallet/BlueWallet](https://github.com/BlueWallet/BlueWallet), [bitcoinjs/bitcoinjs-lib](https://github.com/bitcoinjs/bitcoinjs-lib) | [bluewallet](bluewallet/) | bitcoinjs-lib tested end to end; app is a proposal | not submitted yet ([draft](bluewallet/bitcoinjs-lib/PR.md)) |
 | Specter (embit) | [cryptoadvance/specter-desktop](https://github.com/cryptoadvance/specter-desktop), [diybitcoinhardware/embit](https://github.com/diybitcoinhardware/embit) | [specter](specter/) | embit tested end to end | not submitted yet ([draft](specter/PR.md)) |
 | Wasabi | [WalletWasabi/WalletWasabi](https://github.com/WalletWasabi/WalletWasabi), [MetacoSA/NBitcoin](https://github.com/MetacoSA/NBitcoin) | [wasabi](wasabi/) | NBitcoin tested end to end; Wasabi app is a proposal | not submitted yet ([NBitcoin draft](wasabi/nbitcoin/PR.md), [app](wasabi/PR.md)) |
-| Nunchuk | [nunchuk-io/libnunchuk](https://github.com/nunchuk-io/libnunchuk) | [nunchuk](nunchuk/) | Proposal | not submitted yet ([draft](nunchuk/PR.md)) |
-| Blockstream Green | [Blockstream/gdk](https://github.com/Blockstream/gdk) | [blockstream-green](blockstream-green/) | Proposal | not submitted yet ([draft](blockstream-green/PR.md)) |
+| Nunchuk | [nunchuk-io/libnunchuk](https://github.com/nunchuk-io/libnunchuk) | [nunchuk](nunchuk/) | Proposal (needs its embedded Bitcoin Core rebased on BTCX's) | not submitted yet ([draft](nunchuk/PR.md)) |
+| Blockstream Green | [Blockstream/gdk](https://github.com/Blockstream/gdk) | [blockstream-green](blockstream-green/) | Proposal (blocked: libwally's sighash only hashes 0xc0 leaves) | not submitted yet ([draft](blockstream-green/PR.md)) |
 | Liana | [wizardsardine/liana](https://github.com/wizardsardine/liana) | [liana](liana/) | Proposal (needs a P2MR miniscript descriptor) | not submitted yet ([draft](liana/PR.md)) |
 
 ### Mining pools
