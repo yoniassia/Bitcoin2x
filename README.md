@@ -292,13 +292,16 @@ Build options and test commands: [`docs/btcx-node.md`](docs/btcx-node.md).
 
 ## Changes to Bitcoin Core
 
-The whole difference between `core/` and Bitcoin Core v32.1 is in [`patches/`](patches/), as two
-patch files that apply to an upstream v32.1 checkout with `git apply`:
+The whole difference between `core/` and Bitcoin Core v32.1 is in [`patches/`](patches/), as five
+patch files, one per area, that apply in order to an upstream v32.1 checkout with `git apply`:
 
 | Patch | What |
 |---|---|
 | [`0001-btcx-post-quantum-library.patch`](patches/0001-btcx-post-quantum-library.patch) | Adds `src/pqc/`, the post-quantum signature library (63 new files) |
-| [`0002-btcx-bitcoin-core-changes.patch`](patches/0002-btcx-bitcoin-core-changes.patch) | P2MR, the `0xc2` leaf, btcxtest, the RPCs and tests: 48 upstream files changed (+491, -26) and 5 new files |
+| [`0002-btcx-consensus.patch`](patches/0002-btcx-consensus.patch) | Consensus: P2MR, the `0xc2` leaf, policy, the `p2mr` deployment (11 files) |
+| [`0003-btcx-chain.patch`](patches/0003-btcx-chain.patch) | The btcxtest signet (13 files) |
+| [`0004-btcx-rpc-wallet.patch`](patches/0004-btcx-rpc-wallet.patch) | Output type, the `btcx` RPCs including PSBT signing, wallet (12 files) |
+| [`0005-btcx-build-tests.patch`](patches/0005-btcx-build-tests.patch) | Build files, benches and tests (21 files) |
 
 [`patches/README.md`](patches/README.md) says what changes in every file and why. The changes are
 kept to what the soft fork, the test network and its RPCs need: binary names, `bitcoin.conf`, the
