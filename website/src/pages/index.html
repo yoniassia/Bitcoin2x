@@ -1,4 +1,4 @@
-<!-- {"title":"Home","description":"Bitcoin2x helps Bitcoin move to post-quantum signatures, and keeps a dormant quantum-safe lifeboat chain ready in case quantum attacks arrive first."} -->
+<!-- {"title":"Home","description":"Bitcoin2x helps Bitcoin move to post-quantum signatures, and proposes a dormant quantum-safe lifeboat chain in case quantum attacks arrive first."} -->
 <section class="hero">
   <svg class="lattice" viewBox="0 0 1200 500" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <defs><pattern id="lat" width="60" height="52" patternUnits="userSpaceOnUse"><path d="M0 26 L30 0 L60 26 L30 52 Z" fill="none" stroke="currentColor" stroke-width="0.6" opacity="0.25"/><circle cx="30" cy="0" r="1.6" fill="currentColor" opacity="0.4"/></pattern>
@@ -6,7 +6,7 @@
     <rect width="1200" height="500" fill="url(#lat)" mask="url(#m)" style="color:var(--accent)"/>
   </svg>
   <div class="wrap">
-    <span class="eyebrow">Two tracks · Public testnet now · Mainnet dormant</span>
+    <span class="eyebrow">Two tracks · Public testnet now · Lifeboat mainnet is a draft proposal</span>
     <h1>A lifeboat for Bitcoin's ledger.</h1>
     <p class="lead">Bitcoin2x helps Bitcoin move to post-quantum signatures. If quantum attacks arrive first, it carries every honest balance forward on a quantum-safe chain.</p>
     <div class="btns">
@@ -20,20 +20,20 @@
 <section class="wrap">
   <div class="stats">
     <div class="stat"><b>Track 1</b><span>Testnet for BIP 360 and post-quantum signatures, running now</span></div>
-    <div class="stat"><b>Track 2</b><span>Lifeboat mainnet: dormant, launches only on a public trigger</span></div>
+    <div class="stat"><b>Track 2</b><span>Lifeboat mainnet: a draft proposal, not implemented; it would launch only on a public trigger</span></div>
     <div class="stat"><b>No token</b><span>No pre-sale, no premine, nothing to buy</span></div>
     <div class="stat"><b>Hope</b><span>We hope Bitcoin never needs Bitcoin2x mainnet</span></div>
   </div>
 
   <div class="grid">
     <a class="card track" href="/plan/#track-1"><h3>Track 1: Upgrade Bitcoin</h3><p>A public testnet with BIP 360 Pay-to-Merkle-Root outputs and ML-DSA and SLH-DSA signatures, so wallets, miners and exchanges can integrate the upgrade and publish data before Bitcoin decides on it.</p></a>
-    <a class="card track two" href="/lifeboat/"><h3>Track 2: Lifeboat</h3><p>A mainnet that follows Bitcoin unchanged and keeps its quantum-safe rules switched off. It forks only if a public trigger shows Bitcoin keys being broken, inheriting every balance up to the last good block.</p></a>
+    <a class="card track two" href="/lifeboat/"><h3>Track 2: Lifeboat (draft)</h3><p>A proposed mainnet, not built yet, that would follow Bitcoin unchanged with its quantum-safe rules switched off. It would fork only if a public trigger shows Bitcoin keys being broken, inheriting every balance up to the last good block.</p></a>
     <a class="card track" href="/migration/#holders"><h3>Your coins</h3><p>What to do now, and what would happen to coins with exposed or unexposed keys at a fork. Nothing changes for your bitcoin unless the lifeboat is ever launched.</p></a>
   </div>
 
   <p><b>Not a rival coin, unless Bitcoin can't upgrade in time.</b> Track 1 works for Bitcoin's own soft fork, and only Bitcoin's users, node operators and miners can activate that. Track 2 exists for the case where quantum attacks start first. Compare all five paths on the <a href="/migration/">migration page</a>, and see exactly what would set off a fork in the <a href="/trigger/">trigger rules</a>.</p>
 
-  <div class="note"><strong>Plainly: the lifeboat mainnet would be a hard fork.</strong> If it is ever triggered, it splits from Bitcoin at a published block and inherits Bitcoin's ledger up to that block, under the <a href="/migration/#legacy">legacy-coin policy</a>. Until then it runs Bitcoin's rules unchanged. If Bitcoin upgrades in time, it is never launched, and that counts as success.</div>
+  <div class="note"><strong>Plainly: the lifeboat mainnet would be a hard fork.</strong> If it is ever triggered, it splits from Bitcoin at a published block and inherits Bitcoin's ledger up to that block, under the <a href="/migration/#legacy">legacy-coin policy</a>. Until then it would run Bitcoin's rules unchanged. Today it is a <a href="/lifeboat/#spec">draft spec</a> only: no lifeboat code exists and nothing is running. If Bitcoin upgrades in time, it is never launched, and that counts as success.</div>
 
 <h2>Why this exists</h2>
   <p>Bitcoin's signatures rely on elliptic-curve cryptography (secp256k1). A large enough quantum computer running Shor's algorithm could recover a private key from a public key. Millions of coins sit in outputs whose public keys are already visible on-chain, including every Taproot key-path output. Industry estimates put that figure at over six million BTC.</p>
@@ -43,7 +43,7 @@
   <p>Both tracks run in parallel. A trigger gate separates the lifeboat's activation from everything else, and if Bitcoin's own soft fork lands first, the lifeboat stays dormant for good. See the <a href="/plan/">full plan</a>.</p>
   <ol class="steps">
     <li><h3>Now: testnet and integration</h3><p>BIP 360 P2MR with ML-DSA-87, ML-DSA-44 and SLH-DSA on the public BTCX testnet. Wallets, pools, exchanges and custodians integrate against real nodes and publish what they measure.</p></li>
-    <li><h3>Next: shadow mode and fork drills</h3><p>Lifeboat mainnet nodes follow real Bitcoin with its rules unchanged and publish signed UTXO-set hashes. The testnet rehearses the switch end to end and a BIP 361-style legacy sunset, and the results are published.</p></li>
+    <li><h3>Next: shadow mode and fork drills</h3><p>Once built, lifeboat mainnet nodes would follow real Bitcoin with its rules unchanged and publish signed UTXO-set hashes. The testnet would rehearse the switch end to end and a BIP 361-style legacy sunset, and the results would be published.</p></li>
     <li><h3>If Bitcoin upgrades: done</h3><p>Data and code feed into Bitcoin's own soft fork. The lifeboat is never launched.</p></li>
     <li><h3>Only on trigger: lifeboat activation</h3><p>If secp256k1 keys are publicly broken before Bitcoin migrates, signers publish a fork height and UTXO hash, and node operators who choose to switch carry honest balances forward.</p></li>
   </ol>

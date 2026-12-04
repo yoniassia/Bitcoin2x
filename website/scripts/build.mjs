@@ -130,8 +130,8 @@ function llmsTxt() {
 > Bitcoin2x is an independent project with two tracks. Track 1: a public post-quantum testnet (BTCX,
 > forked from Bitcoin Core) running BIP 360 Pay-to-Merkle-Root (P2MR) outputs with NIST post-quantum
 > signatures (ML-DSA-87, ML-DSA-44, SLH-DSA-SHA2-128s), so wallets, miners and exchanges can test before
-> Bitcoin decides on a soft fork. Track 2: a dormant "lifeboat" mainnet that follows Bitcoin unchanged and
-> forks (a hard fork inheriting Bitcoin's ledger) only if a public trigger shows secp256k1 keys being
+> Bitcoin decides on a soft fork. Track 2: a proposed, dormant "lifeboat" mainnet (a draft, not implemented) that would follow Bitcoin
+> unchanged and fork (a hard fork inheriting Bitcoin's ledger) only if a public trigger shows secp256k1 keys being
 > broken before Bitcoin migrates. It is not Bitcoin and not bitcoin.org. There is no token for sale;
 > testnet coins have no value.
 

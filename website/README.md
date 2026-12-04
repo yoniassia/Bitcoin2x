@@ -5,7 +5,7 @@ The public website for **Bitcoin2x (BTCX)**, which runs two tracks
 [BIP 360 Pay-to-Merkle-Root (P2MR)](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)
 outputs with NIST post-quantum signatures (ML-DSA-87, ML-DSA-44, SLH-DSA-SHA2-128s), so wallets, miners,
 exchanges and custodians can integrate and test before the Bitcoin community agrees on activation; and a
-dormant "lifeboat" mainnet that forks only if quantum attacks start before Bitcoin migrates.
+dormant "lifeboat" mainnet (a draft proposal, not implemented) that would fork only if quantum attacks start before Bitcoin migrates.
 
 - Live: https://bitcoin2x.org (deployed from `master`). `www.bitcoin2x.org` redirects to it.
 - Source: this folder of [yoniassia/Bitcoin2x](https://github.com/yoniassia/Bitcoin2x). The node lives in `core/`, plans in `docs/`.
@@ -85,7 +85,7 @@ BASE_URL=http://localhost:3000 EXPLORER_URL=http://127.0.0.1:3901 node test/smok
 | `public/assets/explorer.js` | The `/explorer/` page: calls `<explorer>/api…`, routes in the URL hash (`#/block/<id>`, `#/tx/<txid>`, `#/address/<addr>`), inserts API values as text only. |
 | `public/assets/faucet.js` | The `/testnet/` faucet form: gets status and a challenge from `<explorer>/api/faucet`, claims with a form-encoded POST (no CORS preflight), links the txid to `/explorer/`. |
 | `public/assets/p2mr.js` | P2MR tagged hashes, Merkle root, scriptPubKey and bech32m address (browser + Node). |
-| `test/p2mr.test.mjs`, `test/p2mr_construction.json` | Unit tests; vectors copied from `bitcoin/bips` `bip-0360/ref-impl/common/tests/data/`. |
+| `test/p2mr.test.mjs` | Unit tests against the BIP 360 vectors in `core/src/test/data/p2mr_construction.json` (copied from `bitcoin/bips` `bip-0360/ref-impl/common/tests/data/`). |
 | `test/smoke.cjs` | Browser smoke test (needs Playwright). With `EXPLORER_URL` set it also clicks through the explorer page against a live API. |
 | `test/dev-explorer.mjs` | Starts the repo's explorer on its mock BTCX node for local testing; prints its URL. |
 | `vercel.json`, `wrangler.jsonc`, `public/_headers` | Hosting config files and security headers, see [DEPLOY.md](DEPLOY.md). |
