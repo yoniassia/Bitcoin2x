@@ -6,7 +6,8 @@ name: BTCX testnet (Hetzner)
 #
 # Tasks:
 #   plan    show prices, existing servers and the testnet4 tip; changes nothing
-#   apply   build the node, create missing servers, install or update all of them, show status
+#   apply   create missing servers, install the node release named in testnet.conf (NODE_RELEASE) on
+#           all of them, show status
 #   status  show each server's node, import, miner and explorer status
 #   verify  pay faucet coins to an ML-DSA-87 P2MR address on the live network and spend them
 #   rekey   install the SSH key derived from the current token (after rotating it), via rescue mode
@@ -51,49 +52,9 @@ jobs:
           echo "task=$task" >> "$GITHUB_OUTPUT"
           echo "Task: $task"
 
-  build:
-    name: build node
-    needs: task
-    if: needs.task.outputs.task == 'apply'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 700M
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake pkgconf python3 ccache libevent-dev libboost-dev libsqlite3-dev
-      - name: Restore compiler cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .ccache
-          key: ccache-core-${{ runner.os }}-${{ github.sha }}
-          restore-keys: ccache-core-${{ runner.os }}-
-      - name: Build bitcoind and bitcoin-cli
-        working-directory: core
-        run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_GUI=OFF \
-            -DBUILD_BENCH=OFF -DBUILD_FUZZ_BINARY=OFF
-          cmake --build build -j "$(nproc)" --target bitcoind bitcoin-cli
-          mkdir -p ../dist/bin
-          cp build/bin/bitcoind build/bin/bitcoin-cli ../dist/bin/
-          strip ../dist/bin/*
-          ../dist/bin/bitcoind -version | head -1
-          sha256sum ../dist/bin/*
-      - uses: actions/upload-artifact@v4
-        with:
-          name: btcx-bin
-          path: dist/bin
-          retention-days: 7
-
   deploy:
     name: ${{ needs.task.outputs.task }}
-    needs: [task, build]
-    if: always() && needs.task.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    needs: task
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -145,11 +106,21 @@ jobs:
           fi
           cat "$RUNNER_TEMP/inventory"
 
-      - uses: actions/download-artifact@v4
+      # The servers run the release named in testnet.conf (built by btcx-release.yml), so the node
+      # is compiled once per release instead of once per deploy.
+      - name: Download the node release
         if: env.TASK == 'apply'
-        with:
-          name: btcx-bin
-          path: dist/bin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source infra/hetzner/testnet.conf
+          name="btcx-${NODE_RELEASE#btcx-v}-linux-x86_64"
+          mkdir -p "$RUNNER_TEMP/rel" dist/bin
+          gh release download "$NODE_RELEASE" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/rel" -p "$name.tar.gz" -p SHA256SUMS
+          (cd "$RUNNER_TEMP/rel" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/rel/$name.tar.gz" -C "$RUNNER_TEMP/rel"
+          cp "$RUNNER_TEMP/rel/$name/bin/"* dist/bin/
+          dist/bin/bitcoind -version | head -1
 
       - name: Rekey servers through rescue mode
         if: env.TASK == 'rekey'
