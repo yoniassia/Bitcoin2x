@@ -33,6 +33,7 @@ server into Hetzner's rescue system with the new key and adds the key to the ser
 | `status` | Prints each server's node height, peers, import progress, miner log, explorer health. |
 | `verify` | Client test from outside: claims faucet coins over the public API for a new ML-DSA-87 P2MR address, spends them with a post-quantum signature, and checks the explorer reports it. |
 | `rekey` | Installs the SSH key derived from the current token, through rescue mode. |
+| `signet-keys` | Creates each server's block-signing key in `/etc/btcx/signet-key.wif` if it is missing (root only, never printed) and prints the public keys for the btcxtest signet challenge. |
 
 ## Launch sequence
 

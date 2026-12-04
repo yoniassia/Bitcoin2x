@@ -11,6 +11,7 @@ name: BTCX testnet (Hetzner)
 #   status  show each server's node, import, miner and explorer status
 #   verify  pay faucet coins to an ML-DSA-87 P2MR address on the live network and spend them
 #   rekey   install the SSH key derived from the current token (after rotating it), via rescue mode
+#   signet-keys  create each server's btcxtest block-signing key if missing; print the public keys
 #
 # Run it from the Actions tab, or merge a change to infra/hetzner/task (one line: the task name) into
 # master. Pushes to other branches never deploy.
@@ -18,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: plan, apply, status, verify or rekey
+        description: plan, apply, status, verify, rekey or signet-keys
         required: true
         default: status
   push:
@@ -48,7 +49,7 @@ jobs:
           INPUT_TASK: ${{ github.event.inputs.task }}
         run: |
           task="${INPUT_TASK:-$(tr -d '[:space:]' < infra/hetzner/task)}"
-          case "$task" in plan|apply|status|verify|rekey) ;; *) echo "::error::unknown task '$task'"; exit 1;; esac
+          case "$task" in plan|apply|status|verify|rekey|signet-keys) ;; *) echo "::error::unknown task '$task'"; exit 1;; esac
           echo "task=$task" >> "$GITHUB_OUTPUT"
           echo "Task: $task"
 
@@ -126,12 +127,21 @@ jobs:
         if: env.TASK == 'rekey'
         run: infra/hetzner/rekey.sh "$RUNNER_TEMP/inventory"
 
+      - name: Block-signing keys
+        if: env.TASK == 'signet-keys'
+        run: |
+          source infra/hetzner/ssh.sh
+          while read -r name roles ip; do
+            [[ -n $ip && $ip != null ]] || continue
+            ssh "${SSH_OPTS[@]}" "root@$ip" 'install -d -m 755 /etc/btcx && python3 -I -' < infra/hetzner/remote/signet-key.py | sed "s/^/signet pubkey $name: /"
+          done < "$RUNNER_TEMP/inventory"
+
       - name: Install and update servers
         if: env.TASK == 'apply'
         run: infra/hetzner/deploy.sh "$RUNNER_TEMP/inventory"
 
       - name: Status
-        if: env.TASK != 'plan'
+        if: env.TASK != 'plan' && env.TASK != 'signet-keys'
         run: |
           source infra/hetzner/ssh.sh
           while read -r name roles ip; do
