@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { p2mr, tapLeafHash, bytesToHex } from "../public/assets/p2mr.js";
 
-const vectors = JSON.parse(readFileSync(new URL("./p2mr_construction.json", import.meta.url))).test_vectors;
+const vectors = JSON.parse(readFileSync(new URL("../../core/src/test/data/p2mr_construction.json", import.meta.url))).test_vectors;
 
 function collectLeaves(tree, out = []) {
   if (Array.isArray(tree)) tree.forEach((t) => collectLeaves(t, out));

@@ -3,7 +3,7 @@
 
 Run: python3 -m pytest integrations/_reference   (or: python3 integrations/_reference/test_btcx_p2mr.py)
 
-* P2MR construction against the official BIP 360 vectors (website/test/p2mr_construction.json)
+* P2MR construction against the official BIP 360 vectors (core/src/test/data/p2mr_construction.json)
 * key generation against the values pinned in core/src/test/pqc_tests.cpp
 * the script-path signature message against Bitcoin Core's own functional test
   framework (core/test/functional/test_framework/script.py)
@@ -67,7 +67,7 @@ class TestBech32(unittest.TestCase):
 
 class TestBIP360Vectors(unittest.TestCase):
     def test_construction(self):
-        with open(os.path.join(REPO, "website", "test", "p2mr_construction.json")) as f:
+        with open(os.path.join(REPO, "core", "src", "test", "data", "p2mr_construction.json")) as f:
             vectors = json.load(f)["test_vectors"]
         n = 0
         for v in vectors:
