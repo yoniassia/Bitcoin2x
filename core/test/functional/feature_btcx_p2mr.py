@@ -9,6 +9,8 @@ Covers, end to end on regtest:
 - funding P2MR addresses from the wallet and spending them with ML-DSA-87,
   ML-DSA-44 and SLH-DSA-SHA2-128s signatures (leaf version 0xc2)
 - a BIP 342 Schnorr leaf (0xc0) and a hybrid Schnorr + ML-DSA leaf in one tree
+- PSBT signing of P2MR inputs (p2mrupdatepsbt / p2mrsignpsbt / p2mrfinalizepsbt), with the
+  signer on another node and a wallet input in the same transaction
 - invalid signatures, wrong control blocks and the depth-zero rule of BIP 360
 - soft-fork behaviour: a node without the P2MR rules (node 1) refuses to relay
   P2MR spends but accepts blocks with them, and accepts a block that breaks the
@@ -70,6 +72,7 @@ class BTCXP2MRTest(BitcoinTestFramework):
         self.test_single_key_template()
         self.test_pq_spends()
         self.test_mixed_tree()
+        self.test_psbt()
         self.test_failures()
         self.test_depth_zero()
         self.test_soft_fork()
@@ -214,6 +217,62 @@ class BTCXP2MRTest(BitcoinTestFramework):
                                           pq_leaf["control_block"], [{"seed": pq87["seed"]}])
         assert signed["complete"], signed
         node.sendrawtransaction(signed["hex"])
+        self.generate(node, 1)
+
+    def test_psbt(self):
+        node, offline = self.nodes
+        self.log.info("PSBT: update on the node, sign on another node, finalize")
+        key = node.pqkeygen()
+        tree = node.createp2mraddress([{"pubkey": key["pubkey"]}])
+        leaf = tree["leaves"][0]
+        txid, vout, value = self.fund(tree["address"])
+        psbt = node.createpsbt([{"txid": txid, "vout": vout}], {node.getnewaddress(): value - Decimal("0.001")})
+        # Nothing recorded yet: the finalizer has nothing to do.
+        assert not node.p2mrfinalizepsbt(psbt)["complete"]
+        assert_raises_rpc_error(-8, "do not match", node.p2mrupdatepsbt, psbt,
+                                [{"input_index": 0, "leaf_script": tree["leaves"][1]["script"], "control_block": leaf["control_block"]}])
+        psbt = node.p2mrupdatepsbt(psbt, [{"input_index": 0, "leaf_script": leaf["script"], "control_block": leaf["control_block"]}])
+        decoded = node.decodepsbt(psbt)["inputs"][0]
+        assert_equal(decoded["witness_utxo"]["scriptPubKey"]["hex"], tree["scriptPubKey"])
+        record = decoded["proprietary"][0]
+        assert_equal((record["identifier"], record["subtype"]), (b"btcx".hex(), 0))
+        assert_equal(record["value"], leaf["script"] + "c2")
+
+        # Node 1 has no UTXOs for this; the PSBT carries everything the signer needs.
+        signed = offline.p2mrsignpsbt(psbt, [{"seed": key["seed"]}, {"algorithm": "mldsa44", "seed": node.pqkeygen("mldsa44")["seed"]}])
+        assert_equal(signed["signatures"], 1)  # the ML-DSA-44 key is not in the leaf
+        sig_record = [r for r in node.decodepsbt(signed["psbt"])["inputs"][0]["proprietary"] if r["subtype"] == 1][0]
+        assert_equal(len(sig_record["value"]), 2 * ALGOS["mldsa87"][1])
+        final = node.p2mrfinalizepsbt(signed["psbt"])
+        assert final["complete"], final
+        assert "proprietary" not in node.decodepsbt(final["psbt"])["inputs"][0]
+        assert_equal(node.finalizepsbt(final["psbt"])["hex"], final["hex"])
+        node.sendrawtransaction(final["hex"])
+        self.generate(node, 1)
+
+        self.log.info("PSBT: a hybrid leaf signed by two signers, combined, next to a wallet input")
+        priv = generate_privkey()
+        xonly, _ = compute_xonly_pubkey(priv)
+        pq44 = node.pqkeygen("mldsa44")
+        hybrid = CScript([xonly, OP_CHECKSIGVERIFY, bytes([1]) + bytes.fromhex(pq44["pubkey"]), OP_CHECKSIGPQ])
+        tree = node.createp2mraddress([{"script": hybrid.hex()}])
+        leaf = tree["leaves"][0]
+        txid, vout, value = self.fund(tree["address"])
+        wallet_utxo = node.listunspent()[0]
+        psbt = node.createpsbt([{"txid": txid, "vout": vout}, {"txid": wallet_utxo["txid"], "vout": wallet_utxo["vout"]}],
+                               {node.getnewaddress(): value + wallet_utxo["amount"] - Decimal("0.001")})
+        psbt = node.p2mrupdatepsbt(psbt, [{"input_index": 0, "leaf_script": leaf["script"], "control_block": leaf["control_block"]}])
+        processed = node.walletprocesspsbt(psbt)
+        assert not processed["complete"]
+        psbt = processed["psbt"]
+        schnorr = node.p2mrsignpsbt(psbt, [{"algorithm": "schnorr", "privkey": bytes_to_wif(priv)}])["psbt"]
+        pq = offline.p2mrsignpsbt(psbt, [{"algorithm": "mldsa44", "seed": pq44["seed"]}])["psbt"]
+        only_one = node.p2mrfinalizepsbt(schnorr)
+        assert not only_one["complete"]
+        assert "input 0" in only_one["errors"][0]
+        final = node.p2mrfinalizepsbt(node.combinepsbt([schnorr, pq]))
+        assert final["complete"], final
+        node.sendrawtransaction(final["hex"])
         self.generate(node, 1)
 
     def test_failures(self):

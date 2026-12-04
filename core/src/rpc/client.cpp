@@ -167,6 +167,8 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "signp2mrtransaction", 1, "input_index" },
     { "signp2mrtransaction", 4, "keys" },
     { "signp2mrtransaction", 5, "prevtxs" },
+    { "p2mrupdatepsbt", 1, "leaves" },
+    { "p2mrsignpsbt", 1, "keys" },
     { "signrawtransactionwithkey", 1, "privkeys" },
     { "signrawtransactionwithkey", 2, "prevtxs" },
     { "signrawtransactionwithwallet", 1, "prevtxs" },
