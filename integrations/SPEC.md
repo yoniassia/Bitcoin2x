@@ -49,8 +49,8 @@ template is a tree of exactly two leaves:
 
 A depth-zero tree (one leaf) is anyone-can-spend under BIP 360 v0.12.1, so the
 second leaf is required. Deriving it from the key leaf keeps the address a pure
-function of the public key, which a random nonce (what the node's
-`createp2mraddress` uses by default) would not.
+function of the public key. The node's `createp2mraddress` adds the same padding
+leaf when given a single key, so it returns the same address.
 
     key_leaf_hash = TaggedHash("TapLeaf", 0xc2 || compact_size(len) || key_leaf)
     pad_leaf_hash = TaggedHash("TapLeaf", 0xc0 || compact_size(len) || pad_leaf)

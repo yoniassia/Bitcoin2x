@@ -176,7 +176,9 @@ static RPCMethod createp2mraddress()
         "Each leaf is either a key (post-quantum or BIP 340 Schnorr) or a raw script.\n"
         "Leaves are paired left to right into a balanced tree.\n"
         "A tree with a single leaf would have depth zero, which BIP 360 makes spendable by anyone who\n"
-        "knows the leaf, so a single leaf is paired with an unspendable OP_RETURN leaf holding a random nonce.\n",
+        "knows the leaf, so a single leaf is paired with an unspendable padding leaf (version 0xc0)\n"
+        "OP_RETURN <TaggedHash(\"BTCX/P2MRPad\", leaf_hash)>, derived from the leaf so that the address\n"
+        "depends only on the key (the BTCX wallet profile, integrations/SPEC.md).\n",
         {
             {"leaves", RPCArg::Type::ARR, RPCArg::Optional::NO, "The script tree leaves",
                 {
@@ -256,12 +258,13 @@ static RPCMethod createp2mraddress()
             }
             bool padded{false};
             if (leaves.size() == 1) {
-                // Avoid a depth-zero tree, which BIP 360 lets anyone spend.
-                uint256 nonce;
-                GetStrongRandBytes(nonce);
+                // Avoid a depth-zero tree, which BIP 360 lets anyone spend. The padding leaf is derived from
+                // the single leaf, so wallets following integrations/SPEC.md get the same address.
+                const uint256 leaf_hash{ComputeTapleafHash(leaves[0].leaf_version, leaves[0].script)};
+                const uint256 pad_data{(HashWriter{TaggedHash("BTCX/P2MRPad")} << leaf_hash).GetSHA256()};
                 Leaf pad;
                 pad.leaf_version = TAPROOT_LEAF_TAPSCRIPT;
-                CScript s{CScript() << OP_RETURN << ToByteVector(nonce)};
+                CScript s{CScript() << OP_RETURN << ToByteVector(pad_data)};
                 pad.script.assign(s.begin(), s.end());
                 leaves.push_back(std::move(pad));
                 padded = true;

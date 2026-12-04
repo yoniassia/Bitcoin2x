@@ -103,7 +103,10 @@ BIP 360 v0.12.1 says a control block with no path nodes (a tree with a single
 leaf whose hash is the output's program) succeeds without running the script.
 Such outputs can be spent by anyone who learns the leaf. `createp2mraddress`
 therefore always builds at least two leaves: given one leaf, it adds an
-unspendable `OP_RETURN <random nonce>` leaf next to it.
+unspendable padding leaf (version `0xc0`) next to it:
+`OP_RETURN <TaggedHash("BTCX/P2MRPad", leaf_hash)>`. The padding is derived from the leaf, so the
+address depends only on the key and matches wallets that follow
+[`integrations/SPEC.md`](../integrations/SPEC.md).
 
 ## Sizes and fees
 
