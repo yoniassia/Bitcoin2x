@@ -24,7 +24,8 @@ install -d -m 755 /opt/btcx/bin /etc/bitcoin /etc/btcx
 
 # Binaries: replace them only when they changed, then restart the nodes that use them.
 changed=0
-for b in bitcoind bitcoin-cli; do
+for b in bitcoind bitcoin-cli bitcoin-util; do
+  [[ -e $SRC/bin/$b ]] || continue
   if ! cmp -s "$SRC/bin/$b" "/opt/btcx/bin/$b"; then
     install -m 755 "$SRC/bin/$b" "/opt/btcx/bin/$b.new" && mv "/opt/btcx/bin/$b.new" "/opt/btcx/bin/$b"
     changed=1

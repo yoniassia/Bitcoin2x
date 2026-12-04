@@ -84,8 +84,8 @@ real integration data.
 | Block explorer and faucet | Implemented, tested against a mock node |
 | Website | Live at https://bitcoin2x.org |
 | Public btcxtest seed nodes | Running: `seed.testnet.bitcoin2x.org` and `seed2.testnet.bitcoin2x.org`, with the explorer and faucet at https://explorer.bitcoin2x.org ([status](https://bitcoin2x.org/status/)) |
-| Continuous integration | GitHub Actions builds `core/` and runs all unit and functional tests on every pull request ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)); Gitleaks scans for secrets |
-| Releases | None yet ([GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases)) |
+| Continuous integration | GitHub Actions builds `core/` and runs the unit tests, the BTCX functional tests and the closest upstream functional tests on every pull request, and the whole upstream functional suite nightly ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)); Gitleaks scans for secrets |
+| Releases | Linux x86-64 and ARM64 binaries with `SHA256SUMS` on [GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases), built by [`btcx-release.yml`](.github/workflows/btcx-release.yml); `contrib/install-node.sh` installs them |
 
 ## Repository layout
 
@@ -330,8 +330,9 @@ The public site at https://bitcoin2x.org: a zero-dependency Node build (`npm run
 ## Testing
 
 Every pull request that touches `core/` or `explorer/` runs the same suites on GitHub Actions
-([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)): build, `ctest`, `feature_btcx_p2mr.py`, the full
-functional suite and the explorer tests. Results are on the pull request's Checks tab.
+([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)): build, `ctest`, `feature_btcx_p2mr.py`, the upstream
+functional tests closest to the BTCX changes and the explorer tests. The full upstream functional suite
+runs nightly on `master`. Results are on the pull request's Checks tab.
 
 The numbers below are from a local run on 3 December 2026 (Linux x86_64, GCC 13).
 

@@ -3,12 +3,18 @@ name: BTCX CI
 # Builds the BTCX node (core/) and runs its unit and functional tests, checks that patches/ is the
 # exact difference between core/ and Bitcoin Core v32.1, and runs the explorer tests.
 # Only runs when those parts change; the website is built and checked by Vercel.
+#
+# Pull requests and pushes run the unit tests, the BTCX functional tests and the upstream functional
+# tests closest to what BTCX changes (script, Taproot, PSBT, mempool, chain parameters). The whole
+# upstream functional suite (about 150 minutes) runs nightly on master and on manual runs.
 on:
   push:
     branches: [master]
     paths: ['core/**', 'patches/**', 'contrib/**', 'explorer/**', '.gitattributes', '.github/workflows/btcx-ci.yml']
   pull_request:
     paths: ['core/**', 'patches/**', 'contrib/**', 'explorer/**', '.gitattributes', '.github/workflows/btcx-ci.yml']
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -72,7 +78,18 @@ jobs:
         working-directory: core
         run: build/test/functional/feature_btcx_p2mr.py
 
-      - name: Functional tests
+      - name: Functional tests closest to the BTCX changes
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        working-directory: core
+        run: >
+          build/test/functional/test_runner.py -j "$(nproc)" --quiet --combinedlogslen=4000
+          --tmpdirprefix "${{ runner.temp }}"
+          feature_taproot.py feature_segwit.py feature_block.py feature_signet.py mempool_accept.py
+          rpc_psbt.py rpc_signer.py rpc_createmultisig.py rpc_decodescript.py rpc_validateaddress.py
+          rpc_blockchain.py wallet_taproot.py wallet_basic.py mining_basic.py p2p_segwit.py
+
+      - name: Full upstream functional suite
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         working-directory: core
         run: build/test/functional/test_runner.py -j "$(nproc)" --quiet --combinedlogslen=4000 --tmpdirprefix "${{ runner.temp }}"
 

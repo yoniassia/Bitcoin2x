@@ -16,7 +16,7 @@
     <li><h3>Get an Ubuntu server</h3><p>Ubuntu 22.04 or 24.04, x86-64 or ARM64, with a public IP. Any of the clouds above works, and so does a machine at home.</p>
       <table>
         <tr><th></th><th>Minimum</th><th>Comfortable</th></tr>
-        <tr><td>CPU</td><td>1 vCPU</td><td>2 or more (the first build takes 20 to 60 minutes)</td></tr>
+        <tr><td>CPU</td><td>1 vCPU</td><td>2 or more</td></tr>
         <tr><td>Memory</td><td>1 GB (the script adds swap below 3 GB)</td><td>4 GB</td></tr>
         <tr><td>Disk</td><td>20 GB with <code>BTCX_PRUNE=2000</code></td><td>60 GB for the full chain (about 35 GB today)</td></tr>
         <tr><td>Network</td><td colspan="2">TCP 19777 open inbound</td></tr>
@@ -25,13 +25,15 @@
     <li><h3>Open port 19777</h3><p>In your cloud's firewall (security list, security group, firewall rule), allow inbound TCP 19777 from anywhere. Never open the RPC port 19776.</p></li>
     <li><h3>Install</h3>
 <pre><code>{{INSTALL_CMD}}</code></pre>
-      <p>This builds <code>bitcoind</code> from the <a href="https://github.com/yoniassia/Bitcoin2x">Bitcoin2x repository</a>, runs it as the systemd service <code>bitcoind@btcxtest</code>, opens 19777 in ufw or Oracle's iptables rules, and connects to the seed nodes. Run it again to update; your chain data and settings are kept.</p>
+      <p>This downloads the <code>bitcoind</code> release from <a href="https://github.com/yoniassia/Bitcoin2x/releases">GitHub releases</a>, checks it against the release's <code>SHA256SUMS</code>, runs it as the systemd service <code>bitcoind@btcxtest</code>, opens 19777 in ufw or Oracle's iptables rules, and connects to the seed nodes. Run it again to update; your chain data and settings are kept.</p>
       <table>
         <tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
         <tr><td><code>BTCX_PRUNE</code></td><td>unset</td><td>keep only this many MB of blocks (550 or more), for small disks</td></tr>
         <tr><td><code>BTCX_TXINDEX</code></td><td><code>0</code></td><td><code>1</code> keeps a transaction index, for an explorer</td></tr>
         <tr><td><code>BTCX_OPEN_PORT</code></td><td><code>1</code></td><td><code>0</code> leaves ufw and iptables alone</td></tr>
-        <tr><td><code>BTCX_REF</code></td><td><code>master</code></td><td>branch or tag to build</td></tr>
+        <tr><td><code>BTCX_RELEASE</code></td><td>latest release</td><td>release tag to install</td></tr>
+        <tr><td><code>BTCX_BUILD</code></td><td><code>0</code></td><td><code>1</code> builds from source instead (20 to 60 minutes)</td></tr>
+        <tr><td><code>BTCX_REF</code></td><td><code>master</code></td><td>branch or tag to build with <code>BTCX_BUILD=1</code></td></tr>
       </table>
       <p>Options go before <code>bash</code>, for example <code>… | sudo BTCX_PRUNE=2000 bash</code>.</p>
     </li>
