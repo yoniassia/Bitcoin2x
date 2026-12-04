@@ -70,17 +70,17 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
   <h2 id="network">Network parameters</h2>
   <table>
     <tr><th>Parameter</th><th>BTCX testnet</th></tr>
-    <tr><td>Proof of work</td><td>SHA-256d</td></tr>
+    <tr><td>Block production</td><td>Signet (BIP 325): SHA-256d at the signet minimum, and every block signed by one of the two seed servers' keys (1-of-2 challenge, shown as <code>signet_challenge</code> by <code>getblockchaininfo</code>)</td></tr>
     <tr><td>P2MR witness version</td><td>2</td></tr>
-    <tr><td>Chain</td><td>"BTCX testnet", forked from Bitcoin testnet4 at height 163,295</td></tr>
+    <tr><td>Chain</td><td>"BTCX testnet", a signet of its own, relaunched on 4 December 2026 (the first chain was a fork of Bitcoin testnet4)</td></tr>
     <tr><td>Address prefix (HRP)</td><td><code>tbtcx</code>, so P2MR addresses start with <code>tbtcx1z</code>. Regtest keeps Bitcoin's <code>bcrt</code> so the upstream test suite runs unchanged</td></tr>
     <tr><td>P2P port</td><td>19777</td></tr>
     <tr><td>RPC port</td><td>19776</td></tr>
     <tr><td>Binaries</td><td>Bitcoin Core's names: <code>bitcoind</code>, <code>bitcoin-cli</code>, <code>bitcoin-wallet</code>, <code>bitcoin-tx</code>, <code>bitcoin-util</code>, <code>bitcoin-qt</code></td></tr>
     <tr><td>Chain flag / name</td><td><code>-btcxtest</code> / <code>btcxtest</code> (data dir <code>~/.bitcoin/btcxtest</code>)</td></tr>
     <tr><td>Network magic</td><td><code>f3 b7 58 d2</code></td></tr>
-    <tr><td>Fork height</td><td>163,295: testnet4 blocks up to there are shared and the first BTCX block is 163,296. Fixed at launch on 3 December 2026</td></tr>
-    <tr><td>Minimum difficulty</td><td>256× easier than testnet4 after the fork, so CPU mining works</td></tr>
+    <tr><td>Genesis block</td><td><code>000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5</code>; P2MR and the post-quantum leaf are active from block 1</td></tr>
+    <tr><td>Post-quantum key in a script</td><td>One algorithm ID byte, then the key: <code>01</code> ML-DSA-44, <code>02</code> ML-DSA-87 (default), <code>03</code> SLH-DSA-SHA2-128s. Unknown IDs are reserved for soft forks</td></tr>
     <tr><td>P2MR scriptPubKey type</td><td><code>witness_v2_p2mr</code></td></tr>
     <tr><td>Mainnet</td><td>Not launched</td></tr>
   </table>
@@ -90,6 +90,9 @@ control_block = (leaf_version | 0x01) || sibling_hash_1 || ... || sibling_hash_m
   <pre><code>pqkeygen                          # generate a post-quantum key pair (ML-DSA / SLH-DSA)
 createp2mraddress                 # build a P2MR address from one or more leaf keys
 signp2mrtransaction               # sign P2MR inputs of a raw transaction
+p2mrupdatepsbt                    # PSBT: record the leaf each P2MR input spends
+p2mrsignpsbt                      # PSBT: sign P2MR inputs, also on an offline node
+p2mrfinalizepsbt                  # PSBT: build the P2MR witnesses and the final transaction
 decodescript 5220&lt;root&gt;          # scriptPubKey type "witness_v2_p2mr"</code></pre>
 
   <h2 id="libs">Libraries and references</h2>

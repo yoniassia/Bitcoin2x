@@ -34,9 +34,17 @@ same sighash) with these differences:
 
 Pops a public key (top) and a signature, like `OP_CHECKSIG`.
 
-* The algorithm is selected by the public key size. Any other size fails the
-  script (`SCRIPT_ERR_PQ_PUBKEYTYPE`). New algorithms will use a new leaf
-  version rather than new key sizes.
+* The public key element is a one-byte **algorithm ID** followed by the raw
+  public key: `0x01` ML-DSA-44, `0x02` ML-DSA-87, `0x03` SLH-DSA-SHA2-128s.
+  An empty element, or a known ID with the wrong key size, fails the script
+  (`SCRIPT_ERR_PQ_PUBKEYTYPE`).
+* An **unknown ID** is reserved for future soft forks: with a non-empty
+  signature the check succeeds (charging 50 validation weight), with an empty
+  one it pushes false, the same as unknown public key types in BIP 342. Policy
+  rejects unknown IDs (`SCRIPT_ERR_DISCOURAGE_UPGRADABLE_PUBKEYTYPE`). New
+  schemes can therefore be added even if their key size matches an existing one.
+* The single-key leaf is `<ID || pubkey> OP_CHECKSIGPQ`, for example
+  `4d 2110 02 <2592-byte ML-DSA-87 key> bb`.
 
   | Algorithm | Standard | Public key | Signature | Validation weight |
   |---|---|---|---|---|
@@ -79,6 +87,23 @@ vendored reference code (single core, no AVX2):
 A single-signature spend always fits its own budget, because the signature
 alone is larger than its weight. The values are provisional until measured on
 more hardware.
+
+`bench_bitcoin -filter='PQ.*'` (`core/src/bench/pqc_verify.cpp`) measures the same
+checks in the node, next to `PQReferenceVerifySchnorr`. On a cloud x86-64 core
+(2026-12-04, release build) it gives:
+
+| Bench | Time | Relative to Schnorr |
+|---|---|---|
+| `PQReferenceVerifySchnorr` | 32 us | 1x |
+| `PQVerifyMLDSA44` | 73 us | 2.3x |
+| `PQVerifyMLDSA87` | 195 us | 6.1x |
+| `PQVerifySLHDSA128s` | 442 us | 13.8x |
+| `PQSignMLDSA44` | 213 us | |
+| `PQSignMLDSA87` | 1.3 ms | |
+
+All three weights stay above 50 times the measured ratio, so the budget still
+bounds validation time. Run the bench on your hardware and report the numbers
+if they differ much.
 
 `OP_CHECKSIGPQVERIFY` is `OP_CHECKSIGPQ` followed by `OP_VERIFY`.
 
@@ -130,3 +155,33 @@ Signing uses the FIPS deterministic variants (ML-DSA rnd = 0^32, SLH-DSA
 opt_rand = PK.seed), so the same key and message always give the same
 signature. Wallets store the seed, not the expanded secret key. Details and
 test vectors: [src/pqc/README.md](../../src/pqc/README.md).
+
+## PSBT
+
+Bitcoin Core's PSBT code does not know P2MR leaves, so BTCX keeps them in
+proprietary input records (BIP 174 type `0xFC`) with the identifier `btcx`
+(`62746378`). Other PSBT software keeps these records as they are.
+
+| Subtype | Key data | Value |
+|---|---|---|
+| `0x00` leaf | control block | leaf script, then the leaf version byte (`0xc0` or `0xc2`) |
+| `0x01` signature | leaf hash (32 bytes) then SHA256 of the key as pushed in the leaf (`algorithm ID || pubkey` for post-quantum keys, the x-only key for Schnorr) | signature, with the sighash byte unless it is `SIGHASH_DEFAULT` |
+
+The roles map to three RPCs:
+
+1. **Updater**: `p2mrupdatepsbt <psbt> '[{"input_index":0,"leaf_script":"...","control_block":"..."}]'`
+   records the leaf each P2MR input spends and checks it against the input's
+   Merkle root. Inputs without a UTXO get one from the node (`utxoupdatepsbt`
+   does the same).
+2. **Signer**: `p2mrsignpsbt <psbt> '[{"algorithm":"mldsa87","seed":"..."}]'`
+   signs every recorded leaf with each given key that appears in it. It reads
+   only the PSBT, so it runs on an offline node. Several signers can sign
+   copies, which `combinepsbt` merges.
+3. **Finalizer**: `p2mrfinalizepsbt <psbt>` builds the witness (signatures in
+   reverse order of the keys in the leaf, an empty one for each key without a
+   signature, then the leaf script and control block), keeps it if it verifies,
+   and drops the `btcx` records. When every input is final it also returns the
+   transaction hex, which `finalizepsbt` gives too.
+
+Wallet inputs in the same transaction are signed as usual with
+`walletprocesspsbt`. `signp2mrtransaction` stays for raw transactions.

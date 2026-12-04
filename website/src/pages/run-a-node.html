@@ -18,7 +18,7 @@
         <tr><th></th><th>Minimum</th><th>Comfortable</th></tr>
         <tr><td>CPU</td><td>1 vCPU</td><td>2 or more</td></tr>
         <tr><td>Memory</td><td>1 GB (the script adds swap below 3 GB)</td><td>4 GB</td></tr>
-        <tr><td>Disk</td><td>20 GB with <code>BTCX_PRUNE=2000</code></td><td>60 GB for the full chain (about 35 GB today)</td></tr>
+        <tr><td>Disk</td><td>20 GB with <code>BTCX_PRUNE=2000</code></td><td>20 GB for the full chain (under 1 GB today)</td></tr>
         <tr><td>Network</td><td colspan="2">TCP 19777 open inbound</td></tr>
       </table>
     </li>
@@ -54,7 +54,7 @@ btcx-cli getpeerinfo | jq -r '.[].addr'</code></pre>
   </ul>
 
   <h2 id="serverless">Why not Vercel or Cloudflare?</h2>
-  <p>A node is a long-running process with a 35 GB database on disk that accepts inbound TCP connections on port 19777. Vercel and Cloudflare Workers run short functions with no lasting disk and only answer HTTP. Cloudflare Containers lose their disk when they stop and don't take raw inbound TCP. These platforms are a good fit for this website, which runs on Vercel, but a node needs a virtual server.</p>
+  <p>A node is a long-running process with a database on disk that accepts inbound TCP connections on port 19777. Vercel and Cloudflare Workers run short functions with no lasting disk and only answer HTTP. Cloudflare Containers lose their disk when they stop and don't take raw inbound TCP. These platforms are a good fit for this website, which runs on Vercel, but a node needs a virtual server.</p>
 
   <h2>Update or remove</h2>
   <p>Update: run the install command again. Remove everything:</p>

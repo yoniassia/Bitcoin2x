@@ -76,7 +76,7 @@ The testnet adds three `A` records in the same GoDaddy zone: `explorer`, `seed.t
 ## Can a BTCX node run on Vercel or Cloudflare?
 
 No, not in a useful way. Both are good for this website and the explorer page, not for the node itself.
-A full node is a long-running process. It needs a persistent disk for the chain (about 35 GB today, and
+A full node is a long-running process. It needs a persistent disk for the chain (under 1 GB today, and
 growing), and it accepts inbound TCP connections from peers on port 19777.
 
 - **Vercel** runs static files and short serverless functions. There is no always-on process, no

@@ -53,14 +53,15 @@ Agreed with the node work in `core/` (see `docs/btcx-node.md`). Update the pages
 
 | | BTCX testnet |
 |---|---|
-| Chain | `-btcxtest` / `btcxtest`, data dir `~/.bitcoin/btcxtest`, forked from Bitcoin testnet4 |
-| Fork height | 163,295 (first BTCX block 163,296), fixed at launch |
+| Chain | `-btcxtest` / `btcxtest`, data dir `~/.bitcoin/btcxtest`, a signet of its own (relaunched 2026-12-04; it was a fork of testnet4) |
+| Genesis | `000003238ff124028657e0fe29fb5b1d5bcc151601b50b54ece72b8b774cade5`; P2MR active from block 1 |
 | Network magic | `f3 b7 58 d2` |
 | Address prefix | `tbtcx` (P2MR addresses `tbtcx1z…`); regtest keeps `bcrt` |
 | Ports | P2P 19777, RPC 19776 |
 | Binaries | Bitcoin Core's names: `bitcoind`, `bitcoin-cli`, `bitcoin-wallet`, `bitcoin-tx`, `bitcoin-util`, `bitcoin-qt` |
-| New RPCs | `pqkeygen`, `createp2mraddress`, `signp2mrtransaction`; scriptPubKey type `witness_v2_p2mr` |
-| Min. difficulty | 256× easier than testnet4 after the fork (CPU mining) |
+| New RPCs | `pqkeygen`, `createp2mraddress`, `signp2mrtransaction`, `p2mrupdatepsbt`, `p2mrsignpsbt`, `p2mrfinalizepsbt`; scriptPubKey type `witness_v2_p2mr` |
+| Blocks | Signed by the seed servers (1-of-2 signet challenge), about every 10 minutes |
+| Default algorithm | ML-DSA-87 (key in a 0xc2 leaf: algorithm ID byte, then the key) |
 
 ## Develop
 

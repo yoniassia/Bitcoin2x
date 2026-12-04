@@ -10,8 +10,8 @@ needs to be built and tested long before it is urgent.
 Bitcoin2x is an independent, open-source project with two tracks.
 
 **Track 1: help Bitcoin upgrade.** The BTCX testnet runs BIP 360 Pay-to-Merkle-Root (P2MR) outputs with
-NIST post-quantum signatures (ML-DSA-87, ML-DSA-44 and SLH-DSA-SHA2-128s) in script leaves. It forked from
-Bitcoin testnet4 and is live today, with public seed nodes, a block explorer and a faucet. Wallets, pools,
+NIST post-quantum signatures (ML-DSA-87, ML-DSA-44 and SLH-DSA-SHA2-128s) in script leaves. It is a signet of
+its own, live today, with public seed nodes, a block explorer and a faucet. Wallets, pools,
 exchanges and custodians can integrate against real nodes and real blocks, and we publish what we measure:
 transaction sizes, fees and validation cost. Next, we will simulate a BIP 361-style legacy-signature sunset
 so wallets can rehearse migration deadlines.

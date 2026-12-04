@@ -21,15 +21,15 @@ Since 2026-12-04 this testnet is track 1 of a two-track plan. Track 2 is a dorma
 | Framing | Stage one of a proposed soft fork, testnet only | Lets the ecosystem integrate before agreement; no new coin |
 | Code base | Bitcoin Core **v32.1** (latest release), imported unmodified, BTCX changes in separate commits | Reviewable against upstream; BTQ Core is on Core 26.0 (Dec 2023) |
 | Size of the change | Only what the soft fork, the btcxtest chain and the new RPCs need; docs and tools live outside `core/`; the full diff is in `patches/` and CI checks it stays current | Easy to review, rebase and propose upstream |
-| Network | Fork of Bitcoin **testnet4** at height 163,295 (`(H+1) % 2016 == 0`, fixed at launch on 2026-12-03) | "A fork of the existing Bitcoin network, starting with testnet"; keeps all testnet4 coins |
+| Network | A **signet** of its own with a new genesis block, blocks signed by the seed servers (1-of-2 challenge). Launched 2026-12-03 as a fork of testnet4 at height 163,295; relaunched as a signet on 2026-12-04 | The testnet4 fork carried 35 GB of history, an import server, replay with testnet4 and exposure to hash-power attacks; a signet stays under 1 GB |
 | Consensus | BIP 360 P2MR v0.12.1 as specified, buried deployment `p2mr` | Follows the draft exactly; never active on Bitcoin mainnet |
-| Post-quantum signatures | New P2MR leaf version 0xc2 = tapscript + `OP_CHECKSIGPQ` / `OP_CHECKSIGPQVERIFY`, algorithm by key size | BIP 360 leaves post-quantum signatures to a later soft fork; a new leaf version is the clean upgrade path |
+| Post-quantum signatures | New P2MR leaf version 0xc2 = tapscript + `OP_CHECKSIGPQ` / `OP_CHECKSIGPQVERIFY`; the key is a one-byte algorithm ID followed by the raw key, unknown IDs reserved for soft forks | BIP 360 leaves post-quantum signatures to a later soft fork; a new leaf version is the clean upgrade path |
 | Algorithms | ML-DSA-87 (default), ML-DSA-44, SLH-DSA-SHA2-128s | ML-DSA-87 is the CNSA 2.0 algorithm (NSA advisory of 2 Dec 2026); ML-DSA-44 is the smallest lattice option; SLH-DSA is a hash-only hedge |
 | Crypto code | Reference code vendored from libbitcoinpqc (MIT) into `core/src/pqc/`, checked against NIST ACVP vectors | Same library the BIP 360 authors use; no external dependency |
 | Key derivation | `SHAKE256("BTCX/pqc/keygen/v1" || algo || seed)` from a 32-byte seed | Deterministic, portable between wallets |
 | Depth-zero trees | Consensus follows BIP 360 (succeed without script); tools always add a second leaf | A depth-zero tree is anyone-can-spend once the leaf is known |
-| Difficulty | First BTCX block resets to a new limit `0x1e00ffff` (256x easier than testnet4) | testnet4 hash rate will not follow; CPUs can mine |
-| Network identity | Magic `f3b758d2`, ports 19777/19776, bech32 prefix `tbtcx`, data in `~/.bitcoin/btcxtest/` | Never mixes with testnet4 or BTQ peers |
+| Difficulty | Signet minimum (`0x1e0377ae`); blocks need a signature, not hash power | Seed servers produce a block about every 10 minutes |
+| Network identity | Magic `f3b758d2`, ports 19777/19776, bech32 prefix `tbtcx`, data in `~/.bitcoin/btcxtest/` | Never mixes with Bitcoin signet, testnet4 or BTQ peers |
 | Binaries and names | Bitcoin Core's names (`bitcoind`, `bitcoin-cli`, `bitcoin.conf`, `~/.bitcoin`), no rebranding | Smaller diff against Core; upstream test suite keeps working. Changed on 3 Dec 2026 from `btcxd` links and `~/.btcx` |
 | Regtest | P2MR active from block 0, prefix stays `bcrt` | Upstream tests unchanged |
 | Replay protection | Deferred | Acceptable for a testnet; required before any value-bearing split |
@@ -73,8 +73,8 @@ protection). Neither can run a full node, so the explorer, faucet and seeds need
 4b. **Continuous integration (done).** GitHub Actions builds `core/` and runs the unit, BTCX and
    functional tests on every pull request (`.github/workflows/btcx-ci.yml`). Long runs go there
    rather than to local machines.
-5. **Launch (next).** Fix the fork height, import testnet4 history on two seed nodes, mine the first
-   BTCX block, start the explorer and faucet, publish signed binaries.
+5. **Launch (done).** Seed nodes, explorer and faucet live since 2026-12-03; relaunched as a signet
+   on 2026-12-04. Release binaries with `SHA256SUMS` on GitHub releases.
 6. **Wallet (next).** `mr()` descriptors with post-quantum keys, PSBT fields, Qt support.
 7. **Ecosystem (later).** Electrum server, bitcoinjs and BDK support, second node implementation.
 

@@ -6,7 +6,7 @@ projects in places where this is on topic.*
 ## Node operators
 
 > Hi [name], we're running a public testnet for post-quantum Bitcoin: BIP 360 P2MR outputs with ML-DSA and
-> SLH-DSA signatures, forked from testnet4. More nodes make the network and our measurements more real. A
+> SLH-DSA signatures, a signet of its own. More nodes make the network and our measurements more real. A
 > node takes one command on Ubuntu (about 15 GB pruned), or you can paste a ready-made prompt into an AI agent
 > that has access to your cloud account, including Oracle's free tier: https://bitcoin2x.org/run-a-node/
 > It's testnet only, with no token. If you set one up, sign up at https://bitcoin2x.org/join/ so we can
@@ -24,7 +24,7 @@ projects in places where this is on topic.*
 ## Miners and pools
 
 > Hi [name], we're testing post-quantum transactions on a public SHA-256 testnet (BTCX, forked from
-> testnet4). Pools can see how block templates, propagation and fees behave when witnesses carry 2 to 8 KB
+> signet). Pools can see how block templates, propagation and fees behave when witnesses carry 2 to 8 KB
 > signatures. Difficulty is low enough for a CPU, and there's nothing to sell. Details:
 > https://bitcoin2x.org/getting-started/#miners. Sign up: https://bitcoin2x.org/join/
 
