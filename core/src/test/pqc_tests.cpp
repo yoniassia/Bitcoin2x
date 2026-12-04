@@ -154,6 +154,11 @@ BOOST_AUTO_TEST_CASE(algo_lookup)
     }
     BOOST_CHECK(pqc::AlgoFromPubKeySize(0) == std::nullopt);
     BOOST_CHECK(pqc::AlgoFromPubKeySize(33) == std::nullopt); // compressed secp256k1 key
+    // Algorithm IDs (the byte in front of a key in a 0xc2 leaf) are fixed by consensus.
+    BOOST_CHECK(pqc::AlgoFromId(1) == Algo::ML_DSA_44);
+    BOOST_CHECK(pqc::AlgoFromId(2) == Algo::ML_DSA_87);
+    BOOST_CHECK(pqc::AlgoFromId(3) == Algo::SLH_DSA_SHA2_128S);
+    for (const int id : {0, 4, 0x80, 0xff}) BOOST_CHECK(pqc::AlgoFromId(id) == std::nullopt);
     for (const char* bad : {"", "mldsa", "mldsa65", "MLDSA44", "ML-DSA-44", "mldsa44 ", "slhdsa128f", "slhdsa"}) {
         BOOST_CHECK(pqc::AlgoFromName(bad) == std::nullopt);
     }

@@ -18,8 +18,8 @@ Covers, end to end on regtest:
 from decimal import Decimal
 
 from test_framework.key import compute_xonly_pubkey, generate_privkey, TaggedHash
-from test_framework.messages import COIN, CTransaction, CTxIn, CTxInWitness, CTxOut, COutPoint, tx_from_hex
-from test_framework.script import CScript, OP_2, OP_CHECKSIGPQ, OP_CHECKSIGVERIFY, OP_TRUE
+from test_framework.messages import COIN, CTransaction, CTxIn, CTxInWitness, CTxOut, COutPoint, ser_string, sha256, tx_from_hex
+from test_framework.script import CScript, OP_2, OP_CHECKSIGPQ, OP_CHECKSIGVERIFY, OP_RETURN, OP_TRUE
 from test_framework.segwit_addr import encode_segwit_address
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_greater_than, assert_raises_rpc_error
@@ -67,24 +67,39 @@ class BTCXP2MRTest(BitcoinTestFramework):
         assert info["active"]
         assert not self.nodes[1].getdeploymentinfo()["deployments"]["p2mr"]["active"]
 
-        self.test_wallet_profile_vector()
+        self.test_single_key_template()
         self.test_pq_spends()
         self.test_mixed_tree()
         self.test_failures()
         self.test_depth_zero()
         self.test_soft_fork()
 
-    def test_wallet_profile_vector(self):
-        """createp2mraddress matches the first single-key vector in integrations/vectors/btcx-wallet-vectors.json."""
-        self.log.info("createp2mraddress matches the wallet profile vector")
+    def test_single_key_template(self):
+        """createp2mraddress builds the single-key template of integrations/SPEC.md."""
+        self.log.info("createp2mraddress builds the SPEC single-key template")
         node = self.nodes[0]
+        # Seed and public key of the first single-key vector in integrations/vectors/btcx-wallet-vectors.json.
         key = node.pqkeygen("mldsa87", "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7")
+        pubkey = bytes.fromhex(key["pubkey"])
+        assert_equal(sha256(pubkey).hex(), "6fbc63a26781c8b8036c01089374ba82856b8ad5c4836e0c97f68eef98b77c36")
+        assert_equal(key["algorithm_id"], 2)
+        # Key leaf (0xc2): <0x02 || pubkey> OP_CHECKSIGPQ. Padding leaf (0xc0): OP_RETURN <TaggedHash("BTCX/P2MRPad", key leaf hash)>.
+        key_leaf = CScript([bytes([2]) + pubkey, OP_CHECKSIGPQ])
+        assert_equal(key["leaf_script"], key_leaf.hex())
+        key_hash = TaggedHash("TapLeaf", bytes([0xc2]) + ser_string(key_leaf))
+        pad_leaf = CScript([OP_RETURN, TaggedHash("BTCX/P2MRPad", key_hash)])
+        pad_hash = TaggedHash("TapLeaf", bytes([0xc0]) + ser_string(pad_leaf))
+        root = TaggedHash("TapBranch", b"".join(sorted([key_hash, pad_hash])))
         tree = node.createp2mraddress([{"pubkey": key["pubkey"]}])
-        assert_equal(tree["leaves"][0]["leaf_hash"], "080e0d4d5f0407eb8a8c75f21cdbc5f89607e129146142375d1d0fbddebd57e1")
-        assert_equal(tree["leaves"][1]["script"], "6a20cb7a9dcd1430bba7aba6a5e51ce9ad38a83ee84739ef1c8f31e6f795e2ef844e")
-        assert_equal(tree["merkle_root"], "9efca2870345d90df16cb8446f10064707fda42a5aaed62bdf9063b801feeb3b")
-        assert_equal(tree["leaves"][0]["control_block"], "c3d3824859367cfaa96d0d143fbfb7a65231ea2ed5bdcccfd8a3c0288744f2c5dd")
-        assert_equal(tree["address"], "bcrt1znm729pcrghvsmutvhpzx7yqxgurlmfp2t2hdv27ljp3msq07avasu5zzyt")
+        assert_equal(tree["leaves"][0]["script"], key_leaf.hex())
+        assert_equal(tree["leaves"][0]["leaf_hash"], key_hash.hex())
+        assert_equal(tree["leaves"][1]["script"], pad_leaf.hex())
+        assert_equal(tree["leaves"][0]["control_block"], "c3" + pad_hash.hex())
+        assert_equal(tree["merkle_root"], root.hex())
+        assert_equal(tree["address"], encode_segwit_address("bcrt", 2, root))
+        # The same two leaves given explicitly give the same address.
+        explicit = node.createp2mraddress([{"script": key_leaf.hex(), "leaf_version": 0xc2}, {"script": pad_leaf.hex(), "leaf_version": 0xc0}])
+        assert_equal(explicit["address"], tree["address"])
 
     def test_pq_spends(self):
         node = self.nodes[0]
@@ -163,7 +178,7 @@ class BTCXP2MRTest(BitcoinTestFramework):
         wif = bytes_to_wif(priv)
         pq87 = node.pqkeygen("mldsa87")
         pq44 = node.pqkeygen("mldsa44")
-        hybrid = CScript([xonly, OP_CHECKSIGVERIFY, bytes.fromhex(pq44["pubkey"]), OP_CHECKSIGPQ])
+        hybrid = CScript([xonly, OP_CHECKSIGVERIFY, bytes([1]) + bytes.fromhex(pq44["pubkey"]), OP_CHECKSIGPQ])
         tree = node.createp2mraddress([
             {"pubkey": xonly.hex(), "algorithm": "schnorr"},
             {"pubkey": pq87["pubkey"]},

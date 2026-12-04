@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import {
+  algorithmForKeyElement,
   analyzeP2MRSpend,
   disassemble,
   formatAsm,
@@ -61,16 +62,17 @@ describe('disassembler', () => {
     assert.equal(formatAsm(d), `OP_DUP OP_HASH160 ${'11'.repeat(20)} OP_EQUALVERIFY OP_CHECKSIG`);
   });
 
-  test('PUSHDATA2 with a 2592-byte ML-DSA-87 key and OP_CHECKSIGPQ', () => {
+  test('PUSHDATA2 with an ML-DSA-87 key element (ID 2 + 2592 bytes) and OP_CHECKSIGPQ', () => {
     const d = disassemble(LEAF_SCRIPT_87, 0xc2);
     assert.equal(d.error, null);
-    assert.equal(d.size, 2596);
+    assert.equal(d.size, 2597);
     assert.equal(d.ops.length, 2);
     assert.equal(d.ops[0].name, 'OP_PUSHDATA2');
-    assert.equal(d.ops[0].data.length, 2592);
+    assert.equal(d.ops[0].data.length, 2593);
+    assert.equal(d.ops[0].data[0], 2);
     assert.equal(d.ops[1].name, 'OP_CHECKSIGPQ');
-    assert.equal(d.ops[1].offset, 2595);
-    assert.match(formatAsm(d), /^OP_PUSHDATA2 <2592 bytes [0-9a-f]{16}…[0-9a-f]{16}> OP_CHECKSIGPQ$/);
+    assert.equal(d.ops[1].offset, 2596);
+    assert.match(formatAsm(d), /^OP_PUSHDATA2 <2593 bytes [0-9a-f]{16}…[0-9a-f]{16}> OP_CHECKSIGPQ$/);
   });
 
   test('PUSHDATA1, PUSHDATA4, small ints and empty pushes', () => {
@@ -133,7 +135,7 @@ describe('P2MR spend analysis', () => {
     assert.equal(pq.witnessSize, SPEND_WITNESS_SIZE);
     assert.deepEqual(pq.keys, [{ opcode: 'OP_CHECKSIGPQ', pubkeySize: 2592, algorithm: 'ML-DSA-87' }]);
     assert.deepEqual(pq.stackItems, [{ size: 4627, signatureOf: 'ML-DSA-87' }]);
-    assert.equal(pq.script.size, 2596);
+    assert.equal(pq.script.size, 2597);
     assert.equal(pq.script.ops[1].name, 'OP_CHECKSIGPQ');
   });
 
@@ -144,11 +146,19 @@ describe('P2MR spend analysis', () => {
     assert.equal(analyzeP2MRSpend(SPEND_WITNESS, { prevoutIsP2MR: false }), null);
   });
 
+  test('a key element needs a known algorithm ID and the matching key size', () => {
+    assert.equal(algorithmForKeyElement(Buffer.concat([Buffer.from([2]), bytes(2592, 'k')])), 'ML-DSA-87');
+    assert.equal(algorithmForKeyElement(bytes(2592, 'k')), null); // bare key, no ID
+    assert.equal(algorithmForKeyElement(Buffer.concat([Buffer.from([1]), bytes(2592, 'k')])), null); // ID 1 is ML-DSA-44
+    assert.equal(algorithmForKeyElement(Buffer.concat([Buffer.from([9]), bytes(32, 'k')])), null); // unknown ID
+    assert.equal(algorithmForKeyElement(Buffer.alloc(0)), null);
+  });
+
   test('ML-DSA-44 and SLH-DSA-SHA2-128s keys in one leaf', () => {
     const script = Buffer.concat([
-      pushData(bytes(1312, 'k44')),
+      pushData(Buffer.concat([Buffer.from([1]), bytes(1312, 'k44')])), // ID 1: ML-DSA-44
       Buffer.from([0xbc]), // OP_CHECKSIGPQVERIFY
-      pushData(bytes(32, 'slh')),
+      pushData(Buffer.concat([Buffer.from([3]), bytes(32, 'slh')])), // ID 3: SLH-DSA-SHA2-128s
       Buffer.from([0xbb]), // OP_CHECKSIGPQ
     ]);
     const control = Buffer.concat([Buffer.from([0xc3]), bytes(32, 'p')]); // parity bit set, depth 1

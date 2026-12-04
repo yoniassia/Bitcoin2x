@@ -1,7 +1,7 @@
 // Fixture chain for the tests: 102 blocks (0..101) on a BTCX test network.
 //  - block 100: a funding tx that creates a P2MR output (reported as "witness_unknown")
 //  - block 101: a P2MR script-path spend of that output with a 0xc2 leaf whose script
-//    pushes a 2592-byte ML-DSA-87 key followed by OP_CHECKSIGPQ, a 4627-byte signature and
+//    pushes algorithm ID 2 and a 2592-byte ML-DSA-87 key followed by OP_CHECKSIGPQ, a 4627-byte signature and
 //    a depth-2 control block. It also creates a new P2MR output (reported as
 //    "witness_v2_p2mr", the type the BTCX node uses).
 //  - one mempool tx.
@@ -93,10 +93,10 @@ const spk = ({ program, version, ...rest }) => rest; // what RPC returns in scri
 
 export const PQ_PUBKEY_87 = bytes(2592, 'mldsa87-pk');
 export const SIG_87 = bytes(4627, 'mldsa87-sig');
-export const LEAF_SCRIPT_87 = Buffer.concat([pushData(PQ_PUBKEY_87), Buffer.from([0xbb])]); // <pk> OP_CHECKSIGPQ
+export const LEAF_SCRIPT_87 = Buffer.concat([pushData(Buffer.concat([Buffer.from([2]), PQ_PUBKEY_87])), Buffer.from([0xbb])]); // <0x02 || pk> OP_CHECKSIGPQ
 export const CONTROL_DEPTH2 = Buffer.concat([Buffer.from([0xc2]), bytes(64, 'merkle-path')]);
 export const SPEND_WITNESS = [SIG_87, LEAF_SCRIPT_87, CONTROL_DEPTH2].map((b) => b.toString('hex'));
-export const SPEND_WITNESS_SIZE = 1 + (3 + 4627) + (3 + 2596) + (1 + 65); // 7296
+export const SPEND_WITNESS_SIZE = 1 + (3 + 4627) + (3 + 2597) + (1 + 65); // 7297
 
 export const MINER = p2wpkh('miner');
 export const CHANGE = p2wpkh('change');

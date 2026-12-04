@@ -74,10 +74,14 @@ std::vector<unsigned char> ParseSeed(const UniValue& v)
     return seed;
 }
 
-//! Leaf script for a single post-quantum key: <pubkey> OP_CHECKSIGPQ (leaf version 0xc2).
-CScript PQLeafScript(const std::vector<unsigned char>& pubkey)
+//! Leaf script for a single post-quantum key: <algorithm ID || pubkey> OP_CHECKSIGPQ (leaf version 0xc2).
+CScript PQLeafScript(pqc::Algo algo, const std::vector<unsigned char>& pubkey)
 {
-    return CScript() << pubkey << OP_CHECKSIGPQ;
+    std::vector<unsigned char> element;
+    element.reserve(1 + pubkey.size());
+    element.push_back(static_cast<unsigned char>(algo));
+    element.insert(element.end(), pubkey.begin(), pubkey.end());
+    return CScript() << element << OP_CHECKSIGPQ;
 }
 
 //! Build a balanced script tree over the leaves (pairing neighbours, an odd one moves up)
@@ -140,7 +144,8 @@ static RPCMethod pqkeygen()
                 {RPCResult::Type::STR_HEX, "pubkey", "The public key"},
                 {RPCResult::Type::NUM, "pubkey_size", "Public key size in bytes"},
                 {RPCResult::Type::NUM, "signature_size", "Signature size in bytes"},
-                {RPCResult::Type::STR_HEX, "leaf_script", "Single-key P2MR leaf script <pubkey> OP_CHECKSIGPQ (leaf version 0xc2)"},
+                {RPCResult::Type::NUM, "algorithm_id", "Algorithm ID byte that prefixes the key in leaf scripts (1 mldsa44, 2 mldsa87, 3 slhdsa128s)"},
+                {RPCResult::Type::STR_HEX, "leaf_script", "Single-key P2MR leaf script <algorithm ID || pubkey> OP_CHECKSIGPQ (leaf version 0xc2)"},
             }},
         RPCExamples{
             HelpExampleCli("pqkeygen", "") + HelpExampleCli("pqkeygen", "mldsa44")
@@ -162,7 +167,8 @@ static RPCMethod pqkeygen()
             ret.pushKV("pubkey", HexStr(pubkey));
             ret.pushKV("pubkey_size", (uint64_t)params.pubkey_size);
             ret.pushKV("signature_size", (uint64_t)params.sig_size);
-            ret.pushKV("leaf_script", HexStr(PQLeafScript(pubkey)));
+            ret.pushKV("algorithm_id", (int)static_cast<uint8_t>(algo));
+            ret.pushKV("leaf_script", HexStr(PQLeafScript(algo, pubkey)));
             return ret;
         },
     };
@@ -184,7 +190,7 @@ static RPCMethod createp2mraddress()
                 {
                     {"", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "",
                         {
-                            {"pubkey", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "A public key. Post-quantum keys make a <pubkey> OP_CHECKSIGPQ leaf (version 0xc2); 32-byte Schnorr keys a <pubkey> OP_CHECKSIG leaf (version 0xc0)"},
+                            {"pubkey", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "A raw public key. Post-quantum keys make a <algorithm ID || pubkey> OP_CHECKSIGPQ leaf (version 0xc2); 32-byte Schnorr keys a <pubkey> OP_CHECKSIG leaf (version 0xc0)"},
                             {"algorithm", RPCArg::Type::STR, RPCArg::DefaultHint{"from the key size"}, "With pubkey: \"schnorr\" or one of " + AlgoNames() + ". Required for 32-byte keys, which could be Schnorr or SLH-DSA"},
                             {"script", RPCArg::Type::STR_HEX, RPCArg::Optional::OMITTED, "A raw leaf script, instead of pubkey"},
                             {"leaf_version", RPCArg::Type::NUM, RPCArg::Default{0xc2}, "Leaf version for a raw script: 192 (0xc0, BIP 342 tapscript) or 194 (0xc2, BTCX post-quantum tapscript)"},
@@ -244,7 +250,7 @@ static RPCMethod createp2mraddress()
                         const pqc::Algo a{ParseAlgo(UniValue{algo})};
                         if (pubkey.size() != pqc::GetParams(a).pubkey_size) throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Leaf %d: %s public keys are %d bytes", i, algo, pqc::GetParams(a).pubkey_size));
                         leaf.leaf_version = P2MR_LEAF_PQ_TAPSCRIPT;
-                        CScript s{PQLeafScript(pubkey)};
+                        CScript s{PQLeafScript(a, pubkey)};
                         leaf.script.assign(s.begin(), s.end());
                     }
                 } else {
