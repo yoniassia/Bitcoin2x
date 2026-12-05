@@ -2,7 +2,7 @@ name: BTCX CI
 
 # Builds the BTCX node (core/) and runs its unit and functional tests, checks that patches/ is the
 # exact difference between core/ and Bitcoin Core v32.1, and runs the explorer tests.
-# Only runs when those parts change; the website is built and checked by Vercel.
+# Only runs when those parts change; the website is built and checked on deploy (see website/DEPLOY.md).
 #
 # Pull requests and pushes run the unit tests, the BTCX functional tests and the upstream functional
 # tests closest to what BTCX changes (script, Taproot, PSBT, mempool, chain parameters). The whole
