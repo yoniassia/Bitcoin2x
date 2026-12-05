@@ -181,6 +181,58 @@ class TestSighash(unittest.TestCase):
         self.assertFalse(b.pq_verify(k.pubkey, wit[0], bytes(32)))
 
 
+class TestDraftV3(unittest.TestCase):
+    """SLH-DSA-SHA2-128s keys, the hybrid template, sizes and PSBT records (SPEC.md draft v3)."""
+
+    def test_slhdsa_pinned(self):
+        # core/src/test/pqc_tests.cpp pinned_vectors: seed 00..1f, message 80..9f, deterministic signing
+        k = b.pq_keygen("slhdsa128s", bytes(range(32)))
+        self.assertEqual(k.pubkey.hex(), "aa882579ef2dfe701ab37ff70c2d74f7076b1e8de03503ef59c5f90de4a4046d")
+        sig = k.sign(bytes(range(0x80, 0xA0)))
+        self.assertEqual(len(sig), 7856)
+        self.assertEqual(hashlib.sha256(sig).hexdigest(), "719762c3017b2bb65dbad7a316bd389ffbc7ae21586600c785121baa52b91744")
+        self.assertTrue(b.pq_verify(k.pubkey, sig, bytes(range(0x80, 0xA0)), "slhdsa128s"))
+        self.assertFalse(b.pq_verify(k.pubkey, sig, bytes(32), "slhdsa128s"))
+
+    def test_bip340_bip32(self):
+        # BIP 340 test vector 0 and BIP 32 test vector 1 (m/0H/1)
+        sig = b.schnorr_sign(bytes(32), 3, bytes(32))
+        self.assertEqual(b.xonly_pubkey(3).hex(), "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9")
+        self.assertEqual(sig.hex(), "e907831f80848d1069a5371b402410364bdf1c5f8307b0084c55f1cE2dca821525f66a4a85ea8b71e482a74f382d2ce5ebeee8fdb2172f477df4900d310536c0".lower())
+        self.assertTrue(b.schnorr_verify(bytes(32), b.xonly_pubkey(3), sig))
+        self.assertFalse(b.schnorr_verify(bytes([1]) * 32, b.xonly_pubkey(3), sig))
+        self.assertEqual(b.bip32_derive_privkey(bytes.fromhex("000102030405060708090a0b0c0d0e0f"), [b.HARDENED, 1]),
+                         0x3c6cb8d0f6a264c91ea8b5030fadaa8e538b020f0a387421a12de9319dc93368)
+
+    def test_hybrid_sign(self):
+        k = b.pq_keygen("mldsa44", bytes(32))
+        sk = b.bip32_derive_privkey(bytes(64), b.hybrid_schnorr_path(0, 0, 0))
+        t = b.hybrid_p2mr(b.xonly_pubkey(sk), k.pubkey, "mldsa44")
+        self.assertEqual(t.leaf_script[:2], bytes([0x20]) + t.xonly[:1])
+        self.assertEqual(t.leaf_script[33], b.OP_CHECKSIGVERIFY)
+        self.assertEqual(t.leaf_script[34:37], bytes([0x4d]) + (1313).to_bytes(2, "little"))
+        self.assertEqual(t.leaf_script[37], 0x01)
+        self.assertEqual(t.leaf_script[-1], b.OP_CHECKSIGPQ)
+        tx = b.Tx(2, [b.TxIn(bytes(32), 0)], [b.TxOut(1000, t.script_pubkey)])
+        spent = [b.TxOut(5000, t.script_pubkey)]
+        wit = b.sign_hybrid_input(tx, 0, spent, sk, k)
+        self.assertEqual([len(w) for w in wit], [2420, 64, len(t.leaf_script), 33])
+        msg = b.tapscript_sighash(tx, 0, spent, t.leaf_hash)
+        self.assertTrue(b.pq_verify(k.pubkey, wit[0], msg))
+        self.assertTrue(b.schnorr_verify(msg, t.xonly, wit[1]))
+        self.assertEqual(b.estimate_witness_size("hybrid-mldsa44"), sum(len(b.compact_size(len(w))) + len(w) for w in wit) + 1)
+
+    def test_psbt_records(self):
+        key, value = b.btcx_leaf_record(b"\x51", bytes([0xc3]) + bytes(32))
+        self.assertEqual(key[:6], bytes.fromhex("fc0462746378"))
+        self.assertEqual(b.parse_btcx_psbt_key(key), (0, bytes([0xc3]) + bytes(32)))
+        self.assertEqual(value, bytes([0x51, 0xc2]))
+        key, value = b.btcx_sig_record(bytes(32), b"\x02" + bytes(2592), b"sig")
+        subtype, keydata = b.parse_btcx_psbt_key(key)
+        self.assertEqual((subtype, len(keydata)), (1, 64))
+        self.assertIsNone(b.parse_btcx_psbt_key(bytes.fromhex("fc04616263640000")))
+
+
 class TestVectorsFile(unittest.TestCase):
     def test_vectors(self):
         path = os.path.join(REPO, "integrations", "vectors", "btcx-wallet-vectors.json")
@@ -205,6 +257,23 @@ class TestVectorsFile(unittest.TestCase):
             spent = [b.TxOut(o["value"], bytes.fromhex(o["script_pubkey"])) for o in v["spent"]]
             got = b.tapscript_sighash(tx, v["index"], spent, bytes.fromhex(v["leaf_hash"]), v["hash_type"])
             self.assertEqual(got.hex(), v["sighash"])
+        for v in data["slhdsa128s_single_key"]:
+            k = b.pq_keygen("slhdsa128s", b.pq_hd_seed(bytes.fromhex(v["root_seed"]), "slhdsa128s", *v["path"]))
+            self.assertEqual(k.pubkey.hex(), v["pubkey"])
+            t = b.single_key_p2mr(k.pubkey, "slhdsa128s")
+            self.assertEqual(t.leaf_script.hex(), v["leaf_script"])
+            self.assertEqual(t.address(b.BTCXTEST), v["address_btcxtest"])
+        for v in data["hybrid"]:
+            rs, algo = bytes.fromhex(v["root_seed"]), b.scheme_algo(v["scheme"])
+            sk = b.bip32_derive_privkey(rs, b.hybrid_schnorr_path(*v["path"]))
+            self.assertEqual(b.xonly_pubkey(sk).hex(), v["xonly_pubkey"])
+            k = b.pq_keygen(algo, b.pq_hd_seed(rs, algo, *v["path"]))
+            t = b.hybrid_p2mr(b.xonly_pubkey(sk), k.pubkey, algo)
+            self.assertEqual(hashlib.sha256(t.leaf_script).hexdigest(), v["leaf_script_sha256"])
+            self.assertEqual(t.control_block.hex(), v["control_block"])
+            self.assertEqual(t.address(b.BTCX_REGTEST), v["address_regtest"])
+        for v in data["input_size"]:
+            self.assertEqual(b.estimate_input_vsize(v["scheme"]), v["input_vsize"])
 
 
 if __name__ == "__main__":

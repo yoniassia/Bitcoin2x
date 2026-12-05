@@ -182,6 +182,74 @@ def check_reference(node):
     return out
 
 
+def _wif(privkey: int) -> str:
+    """Testnet/regtest WIF of a compressed private key (for p2mrsignpsbt's Schnorr keys)."""
+    payload = b"\xef" + privkey.to_bytes(32, "big") + b"\x01"
+    data = payload + hashlib.sha256(hashlib.sha256(payload).digest()).digest()[:4]
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    n, s = int.from_bytes(data, "big"), ""
+    while n:
+        n, r = divmod(n, 58)
+        s = alphabet[r] + s
+    return "1" * (len(data) - len(data.lstrip(b"\0"))) + s
+
+
+def check_reference_schemes(node):
+    """The draft v3 schemes: SLH-DSA-SHA2-128s and hybrid (Schnorr + post-quantum) leaves.
+
+    For each: createp2mraddress given only the key leaf adds the same padding leaf; a
+    reference-signed spend is accepted and mined; and the node's PSBT roles (v2, the node's
+    default) sign the same leaf with the same records the wallets write, deterministic
+    post-quantum signatures byte-identical to the reference's.
+    """
+    out = {}
+    for scheme in ("slhdsa128s", "hybrid-mldsa87", "hybrid-slhdsa128s"):
+        algo = ref.scheme_algo(scheme)
+        for index, signer in ((0, "reference"), (1, "psbt")):
+            k = ref.pq_keygen(algo, ref.pq_hd_seed(ROOT_SEED, algo, 0, 0, index))
+            if ref.scheme_is_hybrid(scheme):
+                sk = ref.bip32_derive_privkey(ROOT_SEED, ref.hybrid_schnorr_path(0, 0, index))
+                t = ref.hybrid_p2mr(ref.xonly_pubkey(sk), k.pubkey, algo)
+                keys = [{"algorithm": "schnorr", "privkey": _wif(sk)}, {"algorithm": algo, "seed": k.seed.hex()}]
+            else:
+                sk = None
+                t = ref.single_key_p2mr(k.pubkey, algo)
+                keys = [{"algorithm": algo, "seed": k.seed.hex()}]
+            got = node.rpc.createp2mraddress([{"script": t.leaf_script.hex(), "leaf_version": ref.LEAF_PQ_TAPSCRIPT}])
+            if got["address"] != t.address(ref.BTCX_REGTEST) or got["leaves"][0]["control_block"] != t.control_block.hex():
+                raise RuntimeError(f"createp2mraddress disagrees for {scheme}/{index}")
+            txid, vout, sats, spk = node.fund(t.address(ref.BTCX_REGTEST))
+            unsigned = node.unsigned_spend(txid, vout, sats)
+            tx, spent = ref_spend_tx(unsigned, sats, spk)
+            if signer == "reference":
+                if sk is None:
+                    ref.sign_single_key_input(tx, 0, spent, k)
+                else:
+                    ref.sign_hybrid_input(tx, 0, spent, sk, k)
+                res = node.accept_and_mine(tx.serialize().hex())
+            else:
+                psbt = node.rpc.converttopsbt(unsigned)
+                psbt = node.rpc.p2mrupdatepsbt(psbt, [{"input_index": 0, "leaf_script": t.leaf_script.hex(),
+                                                       "control_block": t.control_block.hex()}])
+                signed = node.rpc.p2mrsignpsbt(psbt, keys)
+                if signed["signatures"] != len(keys):
+                    raise RuntimeError(f"p2mrsignpsbt made {signed['signatures']} signatures for {scheme}")
+                msg = ref.tapscript_sighash(tx, 0, spent, t.leaf_hash)
+                pq_sig = k.sign(msg)
+                decoded = node.rpc.decodepsbt(signed["psbt"])
+                values = [bytes.fromhex(p["value"]) for p in decoded["inputs"][0].get("proprietary", []) if p["subtype"] == ref.BTCX_PSBT_IN_SIG]
+                if algo != "mldsa87" and algo != "mldsa44" and pq_sig not in values:
+                    raise RuntimeError(f"{scheme}: the node's deterministic SLH-DSA signature differs from the reference's")
+                fin = node.rpc.p2mrfinalizepsbt(signed["psbt"])
+                if not fin["complete"]:
+                    raise RuntimeError(f"p2mrfinalizepsbt incomplete for {scheme}: {fin.get('errors')}")
+                res = node.accept_and_mine(fin["hex"])
+            out[f"{scheme}_{signer}_vsize"] = res["vsize"]
+            if res["vsize"] > ref.estimate_input_vsize(scheme) + 60:
+                raise RuntimeError(f"{scheme}: vsize {res['vsize']} far above the estimate {ref.estimate_input_vsize(scheme)}")
+    return out
+
+
 def check_electrum(node, electrum_dir):
     sys.path.insert(0, electrum_dir)
     from electrum import constants, p2mr, bitcoin  # noqa
@@ -584,7 +652,7 @@ def main():
             setattr(a, k, os.path.abspath(getattr(a, k)))
     node = Node(a.bitcoind)
     results, failed = {}, False
-    checks = [("reference", lambda: check_reference(node))]
+    checks = [("reference", lambda: check_reference(node)), ("reference-schemes", lambda: check_reference_schemes(node))]
     if a.electrum:
         checks.append(("electrum", lambda: check_electrum(node, a.electrum)))
     if a.bdk_example:
