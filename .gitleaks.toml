@@ -36,4 +36,6 @@ regexes = [
   '''"static_private_key": "2Zdzjqd9c7EB4C9FBuqyDNzErruL4DNrJHoL5jhdE6QVArUTR8"''',
   # ML-DSA-44 key generation seed from the public BTCX wallet test vectors (NBitcoin patch)
   '''public const string MLDSA44KeyGenSeed = "3f13020957df3e5457562b82580f591474a8095ba7d9e28ec005b61ca23612e8";''',
+  # A Java variable declaration in the drongo P2MR wallet patch (integrations/sparrow/drongo), not a key
+  '''Map<TransactionSignature, Keystore> p2mrSignatures = new LinkedHashMap<>\(\);''',
 ]
