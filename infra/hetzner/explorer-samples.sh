@@ -12,7 +12,7 @@ get block-tip.json "/api/block/$tip"
 [[ -n $SPEND ]] && get tx-p2mr-spend.json "/api/tx/$SPEND"
 [[ -n $FUND ]] && get tx-p2mr-fund.json "/api/tx/$FUND"
 [[ -n $ADDR ]] && get address-p2mr.json "/api/address/$ADDR"
-curl -sSI -m 20 -H 'Origin: https://bitcoin2x-website.vercel.app' "$BASE/api" > "$OUT/api-cors-headers.txt"
+curl -sSI -m 20 -H 'Origin: https://bitcoin2x.org' "$BASE/api" > "$OUT/api-cors-headers.txt"
 for f in "$OUT"/*; do
   n=$(basename "$f"); echo "=== SAMPLE $n ==="; cat "$f"; echo; echo "=== END $n ==="
 done

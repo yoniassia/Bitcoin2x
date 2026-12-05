@@ -81,11 +81,12 @@ real integration data.
 | btcxtest chain parameters | Implemented; a signet with its own genesis block, relaunched 2026-12-04 (it was a fork of testnet4) |
 | RPCs `pqkeygen`, `createp2mraddress`, `signp2mrtransaction`, PSBT `p2mrupdatepsbt` / `p2mrsignpsbt` / `p2mrfinalizepsbt` | Implemented |
 | Wallet holding post-quantum keys | Not yet; keys are passed to `signp2mrtransaction` or `p2mrsignpsbt` |
-| Block explorer and faucet | Implemented, tested against a mock node |
+| Block explorer and faucet | Live at https://explorer.bitcoin2x.org; tests run against a mock node and the live network |
 | Website | Live at https://bitcoin2x.org |
 | Public btcxtest seed nodes | Running: `seed.testnet.bitcoin2x.org` and `seed2.testnet.bitcoin2x.org`, with the explorer and faucet at https://explorer.bitcoin2x.org ([status](https://bitcoin2x.org/status/)) |
-| Continuous integration | GitHub Actions builds `core/` and runs the unit tests, the BTCX functional tests and the closest upstream functional tests on every pull request, and the whole upstream functional suite nightly ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)); Gitleaks scans for secrets |
-| Releases | Linux x86-64 and ARM64 binaries with `SHA256SUMS` on [GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases), built by [`btcx-release.yml`](.github/workflows/btcx-release.yml); `contrib/install-node.sh` installs them |
+| Continuous integration | GitHub Actions builds `core/` and runs the unit tests, the BTCX functional tests and the closest upstream functional tests on every pull request, and the whole upstream functional suite nightly ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)); wallet and pool patches are tested end to end against a BTCX regtest node ([`btcx-integrations.yml`](.github/workflows/btcx-integrations.yml)); Gitleaks scans for secrets |
+| Wallet and pool integrations | Patches tested end to end for Electrum, Sparrow (drongo), BDK, Specter (embit), BlueWallet (bitcoinjs-lib), Wasabi (NBitcoin), ckpool, public-pool, DATUM and Stratum V2; proposals with stated blockers for Liana, Nunchuk and Green. No upstream pull requests opened yet ([`integrations/README.md`](integrations/README.md)) |
+| Releases | Linux x86-64 and ARM64 binaries with `SHA256SUMS` on [GitHub releases](https://github.com/yoniassia/Bitcoin2x/releases) (current: `btcx-v0.2.0`, the signet), built by [`btcx-release.yml`](.github/workflows/btcx-release.yml); `contrib/install-node.sh` installs them |
 
 ## Repository layout
 
@@ -100,7 +101,7 @@ real integration data.
 | [`docs/`](docs/) | Fork plan, node guide and specifications: [post-quantum leaf](docs/btcx-pq-leaf.md), [btcxtest network](docs/btcxtest.md) | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
 | [`contrib/`](contrib/) | `install-node.sh` (one-command node install) and `make-core-patch.sh` (writes `patches/`) | [`docs/run-a-node.md`](docs/run-a-node.md) |
 | [`infra/hetzner/`](infra/hetzner/) | Scripts that create and run the live testnet servers on Hetzner Cloud | [`infra/hetzner/README.md`](infra/hetzner/README.md) |
-| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `btcx-testnet.yml` (deploys the testnet servers), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
+| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `btcx-integrations.yml` (wallet and pool end-to-end tests), `btcx-release.yml` (release binaries), `btcx-testnet.yml` (deploys the testnet servers), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
 
 ## How BTCX works
 
@@ -334,7 +335,9 @@ The public site at https://bitcoin2x.org: a zero-dependency Node build (`npm run
 Every pull request that touches `core/` or `explorer/` runs the same suites on GitHub Actions
 ([`btcx-ci.yml`](.github/workflows/btcx-ci.yml)): build, `ctest`, `feature_btcx_p2mr.py`, the upstream
 functional tests closest to the BTCX changes and the explorer tests. The full upstream functional suite
-runs nightly on `master`. Results are on the pull request's Checks tab.
+runs nightly on `master` (last nightly run, 5 December 2026: passed). Wallet and pool patches run their
+end-to-end tests in [`btcx-integrations.yml`](.github/workflows/btcx-integrations.yml). Results are on the
+pull request's Checks tab.
 
 The numbers below are from a local run on 3 December 2026 (Linux x86_64, GCC 13).
 
@@ -364,9 +367,12 @@ ML-DSA-87 P2MR address spent with a post-quantum signature (the `verify` task in
 
 ## Integration guide for miners, exchanges and wallets
 
-- **Miners and pools.** Run `bitcoind -btcxtest` and point your `getblocktemplate` software at it.
+- **Miners and pools.** btcxtest is a signet, so its blocks are signed by the seed servers and outside
+  miners cannot add blocks to it. Test pool and mining software against `getblocktemplate` on
+  `bitcoind -regtest`, or on a private signet anyone can mine (`-signet -signetchallenge=51`).
   Nothing else changes: templates include P2MR transactions like any other. Watch block weight, since
-  post-quantum spends are large.
+  post-quantum spends are large. Tested pool patches (ckpool, public-pool, DATUM, Stratum V2) are in
+  [`integrations/`](integrations/).
 - **Exchanges and custodians.** Accept deposits to `tbtcx1z...` addresses (bech32m, witness v2). Check
   that your address parser accepts witness version 2 and your fee logic handles 2 to 8 kB witnesses.
   For withdrawals, build P2MR outputs from your own keys with `createp2mraddress`, or reproduce the
@@ -391,7 +397,7 @@ Please report what breaks: that data is the point of stage one.
 | Project | What it is | How BTCX relates |
 |---|---|---|
 | [BIP 360](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki) | P2MR proposal (Draft, v0.12.1) | Implemented as specified; test vectors from `bip-0360/ref-impl` |
-| [BTQ](https://crypto.news/btq-deploys-first-working-bip-360-implementation-on-bitcoin-quantum-testnet/) ([btq-core](https://github.com/btq-ag/btq-core)) | Bitcoin Quantum: a separate coin with its own chain, Bitcoin Core 26 based, Dilithium signatures, first working BIP 360 testnet (March 2026) | Inspiration and prior art. BTCX instead tracks current Bitcoin Core (v32.1), uses the final FIPS 204/205 algorithms, keeps testnet4's history, and is framed as a soft fork for Bitcoin rather than a new coin |
+| [BTQ](https://crypto.news/btq-deploys-first-working-bip-360-implementation-on-bitcoin-quantum-testnet/) ([btq-core](https://github.com/btq-ag/btq-core)) | Bitcoin Quantum: a separate coin with its own chain, Bitcoin Core 26 based, Dilithium signatures, first working BIP 360 testnet (March 2026) | Inspiration and prior art. BTCX instead tracks current Bitcoin Core (v32.1), uses the final FIPS 204/205 algorithms, runs a small signet, and is framed as a soft fork for Bitcoin rather than a new coin |
 | [libbitcoinpqc](https://github.com/cryptoquick/libbitcoinpqc) | MIT library of NIST post-quantum signature code for Bitcoin | Reference code vendored from it |
 | [bitcoinjs-lib PR #2312](https://github.com/bitcoinjs/bitcoinjs-lib/pull/2312) | P2MR support for bitcoinjs | Useful for JavaScript wallets targeting BTCX |
 | BIP 360 patches for Bitcoin Core (duncan0k/bitcoin-p2mr-patches, jeanpablojp/bitcoin-p2mr) | Experimental P2MR patches | Reviewed; BTCX's implementation is independent |
@@ -404,8 +410,8 @@ and decisions are dated at https://bitcoin2x.org/decisions/.
 Track 1 (upgrade Bitcoin):
 
 1. **Stage one: test network (now).** btcxtest with P2MR and post-quantum leaves. Seed nodes,
-   explorer, faucet and binary releases. Wallet support for post-quantum keys (descriptors, PSBT
-   fields).
+   explorer, faucet, binary releases and PSBT signing (done). Wallet support for post-quantum keys
+   (descriptors) is next.
 2. **Stage two: integration data.** Miners, exchanges and wallets integrate on btcxtest. Publish
    measurements: transaction sizes, fees, validation time, propagation, and what had to change in
    real software.
@@ -425,7 +431,7 @@ Track 2 (lifeboat, a draft proposal; none of this is implemented yet):
 
 Near-term engineering work:
 
-- Descriptor wallet support for P2MR and post-quantum keys (`mr()` descriptors, PSBT fields).
+- Descriptor wallet support for P2MR and post-quantum keys (`mr()` descriptors; the PSBT fields exist).
 - Calibrate validation weights on more hardware, and use optimised (AVX2) ML-DSA code.
 - Reproducible release builds (Guix) for Linux, macOS and Windows.
 

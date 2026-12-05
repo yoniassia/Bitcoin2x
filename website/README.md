@@ -89,7 +89,7 @@ BASE_URL=http://localhost:3000 EXPLORER_URL=http://127.0.0.1:3901 node test/smok
 | `test/p2mr.test.mjs` | Unit tests against the BIP 360 vectors in `core/src/test/data/p2mr_construction.json` (copied from `bitcoin/bips` `bip-0360/ref-impl/common/tests/data/`). |
 | `test/smoke.cjs` | Browser smoke test (needs Playwright). With `EXPLORER_URL` set it also clicks through the explorer page against a live API. |
 | `test/dev-explorer.mjs` | Starts the repo's explorer on its mock BTCX node for local testing; prints its URL. |
-| `vercel.json`, `wrangler.jsonc`, `public/_headers` | Hosting config files and security headers, see [DEPLOY.md](DEPLOY.md). |
+| Hosting config files, `public/_headers` | Hosting configuration and security headers, see [DEPLOY.md](DEPLOY.md). |
 
 ## Design and branding
 
@@ -116,7 +116,7 @@ pull requests get a preview link. Hosting, the domain's DNS records and how to s
 3. Open a PR. A preview link is posted on it and Gitleaks scans for secrets.
 4. Merge, and production updates within a minute.
 
-When the node changes a value in the table above (names, ports, prefix, fork height), update
+When the node changes a value in the table above (names, ports, prefix, genesis, signet challenge), update
 `developers.html`, `getting-started.html`, `download.html` and `faq.html`, plus this README.
 
 ## Content sources
