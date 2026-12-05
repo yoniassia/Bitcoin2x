@@ -302,6 +302,61 @@ def check_drongo(node, classpath):
     return {"address": addr, **node.accept_and_mine(signed)}
 
 
+def check_drongo_wallet(node, classpath):
+    """Sparrow's wallet layer (drongo Wallet, PSBT) for every P2MR scheme, interoperating with the node's PSBT RPCs.
+
+    Per scheme: the wallet of the BIP39 test mnemonic must give the reference address; the node funds it; the wallet's own
+    PSBT (v2) must decode on the node and carry the btcx leaf record so that p2mrsignpsbt + p2mrfinalizepsbt complete it
+    (checked with testmempoolaccept); the wallet must sign a PSBT v2 made by the node's createpsbt; and the wallet's own
+    signed transaction must be accepted and mined, with a fee that matches its vsize.
+    """
+    runner = os.path.join(HERE, "DrongoE2E.java")
+    java = [os.environ.get("JAVA", "java"), "-cp", classpath, runner]
+    seed = hashlib.pbkdf2_hmac("sha512", ("abandon " * 11 + "about").encode(), b"mnemonic", 2048)
+    out = {}
+    for scheme in ref.SCHEMES:
+        algo = ref.scheme_algo(scheme)
+        k = ref.pq_keygen(algo, ref.pq_hd_seed(seed, algo, 0, 0, 0))
+        if ref.scheme_is_hybrid(scheme):
+            t = ref.hybrid_p2mr(ref.xonly_pubkey(ref.bip32_derive_privkey(seed, ref.hybrid_schnorr_path(0, 0, 0))), k.pubkey, algo)
+        else:
+            t = ref.single_key_p2mr(k.pubkey, algo)
+        addr = subprocess.check_output(java + ["wallet-address", scheme], text=True).split()[-1]
+        if addr != t.address(ref.BTCX_REGTEST):
+            raise RuntimeError(f"{scheme}: drongo wallet address {addr} differs from the reference")
+        txid, vout, sats, spk = node.fund(addr)
+        funding = node.rpc.getrawtransaction(txid)
+        dest = node.rpc.getnewaddress(wallet="w")
+        height = str(node.rpc.getblockcount())
+        printed = subprocess.check_output(java + ["wallet-psbt", scheme, funding, dest, str(sats // 2), "2.0", height], text=True)
+        lines = [line for line in printed.splitlines() if line and " " not in line]   # drongo may log to stdout
+        psbt, export, own = lines[-3], lines[-2], lines[-1]
+        keys_out = subprocess.check_output(java + ["wallet-keys", scheme], text=True).split()
+        keys = ([{"algorithm": "schnorr", "privkey": keys_out[1]}] if ref.scheme_is_hybrid(scheme) else []) + [{"algorithm": algo, "seed": keys_out[0]}]
+        for version, candidate in ((2, psbt), (0, export)):
+            decoded = node.rpc.decodepsbt(candidate)
+            if decoded.get("psbt_version", 0) != version:
+                raise RuntimeError(f"{scheme}: expected a PSBT v{version} from the wallet")
+            if not any(p["identifier"] == "62746378" and p["subtype"] == 0 for p in decoded["inputs"][0].get("proprietary", [])):
+                raise RuntimeError(f"{scheme}: the wallet's PSBT v{version} has no btcx leaf record")
+            signed = node.rpc.p2mrsignpsbt(candidate, keys)
+            fin = node.rpc.p2mrfinalizepsbt(signed["psbt"])
+            if not fin["complete"] or not node.rpc.testmempoolaccept([fin["hex"]])[0]["allowed"]:
+                raise RuntimeError(f"{scheme}: the node could not sign and finalize the wallet's PSBT v{version}: {fin.get('errors')}")
+        node_psbt = node.rpc.createpsbt([{"txid": txid, "vout": vout}], [{dest: round((sats - 300_000) / 1e8, 8)}])
+        node_psbt = node.rpc.p2mrupdatepsbt(node_psbt, [])
+        from_node = subprocess.check_output(java + ["wallet-sign-psbt", scheme, funding, node_psbt, height], text=True).split()[-1]
+        res = node.rpc.testmempoolaccept([from_node])[0]
+        if not res["allowed"]:
+            raise RuntimeError(f"{scheme}: the wallet's signature on the node's PSBT v2 was refused: {res.get('reject-reason')}")
+        mined = node.accept_and_mine(own)
+        fee = sats - sum(int(round(o["value"] * 1e8)) for o in node.rpc.decoderawtransaction(own)["vout"])
+        if abs(fee - 2 * mined["vsize"]) > 4:
+            raise RuntimeError(f"{scheme}: fee {fee} does not match vsize {mined['vsize']} at 2 sat/vB")
+        out[scheme] = {"vsize": mined["vsize"], "fee": fee}
+    return out
+
+
 def check_embit(node, embit_src):
     sys.path.insert(0, embit_src)
     from embit import p2mr as ep2mr, script as escript  # noqa
@@ -659,6 +714,7 @@ def main():
         checks.append(("bdk", lambda: check_bdk(node, a.bdk_example)))
     if a.drongo_classpath:
         checks.append(("drongo", lambda: check_drongo(node, a.drongo_classpath)))
+        checks.append(("drongo-wallet", lambda: check_drongo_wallet(node, a.drongo_classpath)))
     if a.bitcoinjs:
         checks.append(("bitcoinjs", lambda: check_bitcoinjs(node, a.bitcoinjs)))
     if a.sv2_pool:

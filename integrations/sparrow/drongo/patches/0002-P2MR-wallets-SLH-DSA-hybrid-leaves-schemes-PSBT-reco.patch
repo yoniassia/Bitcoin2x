@@ -1,0 +1,1791 @@
+From 527905a57abb5dc3a7544b096dd2353f7322f2d0 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 20:17:45 +0000
+Subject: [PATCH] P2MR wallets: SLH-DSA, hybrid leaves, schemes, PSBT records
+ and address pool
+
+Builds on the btcxtest/P2MR library support so that Sparrow can hold BIP 360
+P2MR wallets:
+
+* PQKey: SLH-DSA-SHA2-128s (algorithm ID 0x03) next to ML-DSA-44/87, keys and
+  deterministic signatures byte-identical to the BTCX node.
+* P2MR: the hybrid leaf <xonly> OP_CHECKSIGVERIFY <id || pq key> OP_CHECKSIGPQ,
+  whose Schnorr key is the keystore's BIP 32 key at the address path.
+* P2MRScheme: the six wallet schemes with their exact witness and input sizes,
+  used for fee estimation (Wallet.getInputWeightUnits, dummy spending inputs).
+* P2MRPSBT: the BTCX proprietary PSBT input records (identifier btcx) written
+  and read by the node's p2mrupdatepsbt, p2mrsignpsbt and p2mrfinalizepsbt, so
+  wallet PSBTs (v0 or v2) can be signed by the node and the other way round.
+* P2MRWallet and Wallet hooks: P2MR addresses, signing, finalizing and
+  validation for single key P2MR wallets with a seed. Post-quantum keys have no
+  public derivation, so each address node keeps its post-quantum public key
+  and the wallet derives an address pool whenever the seed is decrypted.
+* PSBT inputs accept P2MR witness UTXOs (still refused with silent payment
+  outputs, per BIP 375) and default P2MR inputs to SIGHASH_DEFAULT.
+
+P2MR wallets can only be created on btcxtest and regtest.
+---
+ .../com/sparrowwallet/drongo/Network.java     |   8 +
+ .../com/sparrowwallet/drongo/p2mr/P2MR.java   | 125 +++++--
+ .../sparrowwallet/drongo/p2mr/P2MRPSBT.java   | 207 ++++++++++++
+ .../sparrowwallet/drongo/p2mr/P2MRScheme.java |  90 ++++++
+ .../sparrowwallet/drongo/p2mr/P2MRWallet.java | 262 +++++++++++++++
+ .../com/sparrowwallet/drongo/p2mr/PQKey.java  |  88 +++--
+ .../drongo/policy/Miniscript.java             |   6 +
+ .../sparrowwallet/drongo/protocol/Script.java |   4 +
+ .../drongo/protocol/ScriptType.java           |   3 +-
+ .../com/sparrowwallet/drongo/psbt/PSBT.java   |  25 +-
+ .../sparrowwallet/drongo/psbt/PSBTInput.java  |  14 +-
+ .../sparrowwallet/drongo/wallet/Wallet.java   |  75 ++++-
+ .../drongo/wallet/WalletNode.java             |  18 ++
+ src/main/java/module-info.java                |   1 +
+ .../drongo/p2mr/P2MRWalletTest.java           | 304 ++++++++++++++++++
+ 15 files changed, 1184 insertions(+), 46 deletions(-)
+ create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/P2MRPSBT.java
+ create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/P2MRScheme.java
+ create mode 100644 src/main/java/com/sparrowwallet/drongo/p2mr/P2MRWallet.java
+ create mode 100644 src/test/java/com/sparrowwallet/drongo/p2mr/P2MRWalletTest.java
+
+diff --git a/src/main/java/com/sparrowwallet/drongo/Network.java b/src/main/java/com/sparrowwallet/drongo/Network.java
+index 1039501..130c97d 100644
+--- a/src/main/java/com/sparrowwallet/drongo/Network.java
++++ b/src/main/java/com/sparrowwallet/drongo/Network.java
+@@ -180,6 +180,14 @@ public enum Network {
+         return this == BTCXTEST;
+     }
+ 
++    /**
++     * Whether P2MR wallets may be created: btcxtest, and regtest for testing against a local BTCX node. Only a BTCX node enforces BIP 360
++     * on regtest; against any other node P2MR outputs there are anyone-can-spend, which costs nothing on regtest but must be shown to the user.
++     */
++    public boolean isP2MRAvailable() {
++        return this == BTCXTEST || this == REGTEST;
++    }
++
+     public boolean hasP2SHAddressPrefix(String address) {
+         return address.startsWith(p2shAddressPrefix);
+     }
+diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
+index d41c675..4d044c8 100644
+--- a/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
++++ b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MR.java
+@@ -3,6 +3,8 @@ package com.sparrowwallet.drongo.p2mr;
+ import com.sparrowwallet.drongo.Network;
+ import com.sparrowwallet.drongo.Utils;
+ import com.sparrowwallet.drongo.address.P2MRAddress;
++import com.sparrowwallet.drongo.crypto.ECKey;
++import com.sparrowwallet.drongo.crypto.SchnorrSignature;
+ import com.sparrowwallet.drongo.protocol.*;
+ 
+ import java.io.ByteArrayOutputStream;
+@@ -11,11 +13,12 @@ import java.util.Arrays;
+ import java.util.List;
+ 
+ /**
+- * BIP 360 Pay-to-Merkle-Root outputs with a single post-quantum key, following the BTCX wallet profile
++ * BIP 360 Pay-to-Merkle-Root outputs with a post-quantum key, following the BTCX wallet profile
+  * (https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/SPEC.md).
+  *
+- * The script tree has two leaves: {@code <algorithm id || pq_pubkey> OP_CHECKSIGPQ} (leaf version 0xc2) and an unspendable
+- * {@code OP_RETURN <TaggedHash("BTCX/P2MRPad", pq leaf hash)>} (0xc0), because BIP 360 lets anyone spend a depth-zero tree.
++ * The script tree has two leaves: the key leaf (version 0xc2), either {@code <algorithm id || pq_pubkey> OP_CHECKSIGPQ} or the hybrid
++ * {@code <xonly_pubkey> OP_CHECKSIGVERIFY <algorithm id || pq_pubkey> OP_CHECKSIGPQ}, and an unspendable
++ * {@code OP_RETURN <TaggedHash("BTCX/P2MRPad", key leaf hash)>} (0xc0), because BIP 360 lets anyone spend a depth-zero tree.
+  * Only spendable on networks that enforce BIP 360 (see {@link Network#isP2MREnforced()}).
+  */
+ public class P2MR {
+@@ -25,6 +28,7 @@ public class P2MR {
+ 
+     private final PQKey.Algorithm algorithm;
+     private final byte[] publicKey;
++    private final byte[] xonlyKey;
+     private final byte[] leafScript;
+     private final byte[] leafHash;
+     private final byte[] paddingScript;
+@@ -37,12 +41,24 @@ public class P2MR {
+     }
+ 
+     public P2MR(PQKey.Algorithm algorithm, byte[] publicKey) {
++        this(algorithm, publicKey, null);
++    }
++
++    /**
++     * @param xonlyKey the BIP 340 x-only key of a hybrid leaf, or null for a post-quantum only leaf
++     */
++    public P2MR(PQKey.Algorithm algorithm, byte[] publicKey, byte[] xonlyKey) {
+         if(publicKey.length != algorithm.publicKeySize) {
+             throw new IllegalArgumentException(algorithm + " public key must be " + algorithm.publicKeySize + " bytes, not " + publicKey.length);
+         }
++        if(xonlyKey != null && xonlyKey.length != 32) {
++            throw new IllegalArgumentException("x-only public key must be 32 bytes, not " + xonlyKey.length);
++        }
+         this.algorithm = algorithm;
+         this.publicKey = publicKey.clone();
+-        this.leafScript = concat(pushData(keyElement(algorithm, publicKey)), new byte[]{(byte)OP_CHECKSIGPQ});
++        this.xonlyKey = xonlyKey == null ? null : xonlyKey.clone();
++        byte[] pqCheck = concat(pushData(keyElement(algorithm, publicKey)), new byte[]{(byte)OP_CHECKSIGPQ});
++        this.leafScript = xonlyKey == null ? pqCheck : concat(concat(pushData(xonlyKey), new byte[]{(byte)ScriptOpCodes.OP_CHECKSIGVERIFY}), pqCheck);
+         this.leafHash = leafHash(leafScript, LEAF_VERSION_PQ_TAPSCRIPT);
+         this.paddingScript = concat(new byte[]{(byte)ScriptOpCodes.OP_RETURN}, pushData(Utils.taggedHash("BTCX/P2MRPad", leafHash)));
+         byte[] paddingHash = leafHash(paddingScript, LEAF_VERSION_TAPSCRIPT);
+@@ -50,6 +66,14 @@ public class P2MR {
+         this.controlBlock = concat(new byte[]{(byte)(LEAF_VERSION_PQ_TAPSCRIPT | 1)}, paddingHash);
+     }
+ 
++    /** The output of a wallet scheme: a post-quantum key, and for hybrid schemes the x-only Schnorr key. */
++    public static P2MR of(P2MRScheme scheme, byte[] pqPublicKey, byte[] xonlyKey) {
++        if(scheme.isHybrid() != (xonlyKey != null)) {
++            throw new IllegalArgumentException(scheme.getName() + (scheme.isHybrid() ? " needs" : " has no") + " Schnorr key");
++        }
++        return new P2MR(scheme.getAlgorithm(), pqPublicKey, xonlyKey);
++    }
++
+     /** The key as OP_CHECKSIGPQ pops it: the algorithm ID byte, then the raw public key. */
+     public static byte[] keyElement(PQKey.Algorithm algorithm, byte[] publicKey) {
+         return concat(new byte[]{(byte)algorithm.id}, publicKey);
+@@ -60,19 +84,26 @@ public class P2MR {
+         if(element.length == 0) {
+             throw new IllegalArgumentException("Empty post-quantum key element");
+         }
+-        for(PQKey.Algorithm algorithm : PQKey.Algorithm.values()) {
+-            if(algorithm.id == (element[0] & 0xff)) {
+-                if(element.length - 1 != algorithm.publicKeySize) {
+-                    throw new IllegalArgumentException(algorithm + " key element has a " + (element.length - 1) + " byte key");
+-                }
+-                return algorithm;
+-            }
++        PQKey.Algorithm algorithm = PQKey.Algorithm.fromId(element[0] & 0xff);
++        if(element.length - 1 != algorithm.publicKeySize) {
++            throw new IllegalArgumentException(algorithm + " key element has a " + (element.length - 1) + " byte key");
+         }
+-        throw new IllegalArgumentException("Unknown post-quantum algorithm ID " + (element[0] & 0xff));
++        return algorithm;
+     }
+ 
+     public PQKey.Algorithm getAlgorithm() { return algorithm; }
+ 
++    public boolean isHybrid() { return xonlyKey != null; }
++
++    public P2MRScheme getScheme() {
++        for(P2MRScheme scheme : P2MRScheme.values()) {
++            if(scheme.getAlgorithm() == algorithm && scheme.isHybrid() == isHybrid()) {
++                return scheme;
++            }
++        }
++        throw new IllegalStateException("No scheme for " + algorithm);
++    }
++
+     public static byte[] leafHash(byte[] script, int leafVersion) {
+         ByteArrayOutputStream bos = new ByteArrayOutputStream();
+         bos.write(leafVersion & 0xfe);
+@@ -87,12 +118,19 @@ public class P2MR {
+     }
+ 
+     public byte[] getPublicKey() { return publicKey.clone(); }
++    public byte[] getXOnlyKey() { return xonlyKey == null ? null : xonlyKey.clone(); }
++    public byte[] getKeyElement() { return keyElement(algorithm, publicKey); }
+     public byte[] getLeafScript() { return leafScript.clone(); }
+     public byte[] getLeafHash() { return leafHash.clone(); }
+     public byte[] getPaddingScript() { return paddingScript.clone(); }
+     public byte[] getMerkleRoot() { return merkleRoot.clone(); }
+     public byte[] getControlBlock() { return controlBlock.clone(); }
+ 
++    /** The keys the leaf checks, in script order, as the node's PSBT records identify them: the x-only key of a hybrid leaf, then the post-quantum key element. */
++    public List<byte[]> getKeyElements() {
++        return xonlyKey == null ? List.of(getKeyElement()) : List.of(getXOnlyKey(), getKeyElement());
++    }
++
+     public P2MRAddress getAddress() {
+         return new P2MRAddress(merkleRoot);
+     }
+@@ -101,25 +139,76 @@ public class P2MR {
+         return ScriptType.P2MR.getOutputScript(merkleRoot);
+     }
+ 
++    /** Serialized size of the spend witness, from the actual leaf. */
++    public int getWitnessSize(SigHash sigHash) {
++        int extra = sigHash == SigHash.DEFAULT ? 0 : 1;
++        List<Integer> items = new ArrayList<>();
++        items.add(algorithm.signatureSize + extra);
++        if(xonlyKey != null) {
++            items.add(64 + extra);
++        }
++        items.add(leafScript.length);
++        items.add(controlBlock.length);
++        int size = VarInt.sizeOf(items.size());
++        for(int item : items) {
++            size += VarInt.sizeOf(item) + item;
++        }
++        return size;
++    }
++
+     /** BIP 341/342 script path signature hash for this key's leaf, the message BIP 360 signs. */
+     public Sha256Hash getSignatureHash(Transaction transaction, int inputIndex, List<TransactionOutput> spentUtxos, SigHash sigHash) {
+         return transaction.hashForTaprootSignature(spentUtxos, inputIndex, true, new Script(leafScript), LEAF_VERSION_PQ_TAPSCRIPT, sigHash.value, null);
+     }
+ 
++    /** The witness [signatures in reverse key order, leaf script, control block]. */
++    public List<byte[]> getWitness(byte[] pqSignature, byte[] schnorrSignature) {
++        List<byte[]> witness = new ArrayList<>();
++        witness.add(pqSignature);
++        if(xonlyKey != null) {
++            if(schnorrSignature == null) {
++                throw new IllegalArgumentException("A hybrid leaf needs a Schnorr signature");
++            }
++            witness.add(schnorrSignature);
++        }
++        witness.add(getLeafScript());
++        witness.add(getControlBlock());
++        return witness;
++    }
++
++    /** A post-quantum signature over the sighash, with the hash type byte unless SIGHASH_DEFAULT. */
++    public static byte[] signPQ(PQKey key, Sha256Hash sighash, SigHash sigHash) {
++        byte[] signature = key.sign(sighash.getBytes());
++        return sigHash == SigHash.DEFAULT ? signature : concat(signature, new byte[]{sigHash.value});
++    }
++
++    /** A BIP 340 signature over the sighash, with the hash type byte unless SIGHASH_DEFAULT. */
++    public static byte[] signSchnorr(ECKey key, Sha256Hash sighash, SigHash sigHash) {
++        SchnorrSignature signature = key.signSchnorr(sighash);
++        if(signature == null) {
++            throw new IllegalStateException("Schnorr signing failed");
++        }
++        byte[] encoded = signature.encode();
++        return sigHash == SigHash.DEFAULT ? encoded : concat(encoded, new byte[]{sigHash.value});
++    }
++
+     /** Signs input inputIndex, which spends this key's P2MR output, and sets its witness [signature, leaf script, control block]. */
+     public static void signInput(Transaction transaction, int inputIndex, List<TransactionOutput> spentUtxos, PQKey key, SigHash sigHash) {
+-        P2MR p2mr = new P2MR(key.getPublicKey());
++        signInput(transaction, inputIndex, spentUtxos, key, null, sigHash);
++    }
++
++    /** Signs input inputIndex with the post-quantum key and, for a hybrid output, the Schnorr key, and sets its witness. */
++    public static void signInput(Transaction transaction, int inputIndex, List<TransactionOutput> spentUtxos, PQKey key, ECKey schnorrKey, SigHash sigHash) {
++        P2MR p2mr = new P2MR(key.getAlgorithm(), key.getPublicKey(), schnorrKey == null ? null : schnorrKey.getPubKeyXCoord());
+         if(!Arrays.equals(spentUtxos.get(inputIndex).getScriptBytes(), p2mr.getOutputScript().getProgram())) {
+             throw new IllegalArgumentException("Input " + inputIndex + " does not spend this key's P2MR output");
+         }
+-        byte[] signature = key.sign(p2mr.getSignatureHash(transaction, inputIndex, spentUtxos, sigHash).getBytes());
+-        if(sigHash != SigHash.DEFAULT) {
+-            signature = concat(signature, new byte[]{sigHash.value});
+-        }
++        Sha256Hash sighash = p2mr.getSignatureHash(transaction, inputIndex, spentUtxos, sigHash);
++        byte[] schnorrSignature = schnorrKey == null ? null : signSchnorr(schnorrKey, sighash, sigHash);
+         if(!transaction.isSegwit()) {
+             transaction.setSegwitFlag(Transaction.DEFAULT_SEGWIT_FLAG);
+         }
+-        List<byte[]> witness = new ArrayList<>(List.of(signature, p2mr.getLeafScript(), p2mr.getControlBlock()));
++        List<byte[]> witness = p2mr.getWitness(signPQ(key, sighash, sigHash), schnorrSignature);
+         transaction.getInputs().get(inputIndex).setWitness(new TransactionWitness(transaction, witness));
+     }
+ 
+diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRPSBT.java b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRPSBT.java
+new file mode 100644
+index 0000000..5617d1a
+--- /dev/null
++++ b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRPSBT.java
+@@ -0,0 +1,207 @@
++package com.sparrowwallet.drongo.p2mr;
++
++import com.sparrowwallet.drongo.Utils;
++import com.sparrowwallet.drongo.crypto.ECKey;
++import com.sparrowwallet.drongo.protocol.*;
++import com.sparrowwallet.drongo.psbt.PSBT;
++import com.sparrowwallet.drongo.psbt.PSBTInput;
++
++import java.io.ByteArrayOutputStream;
++import java.nio.charset.StandardCharsets;
++import java.util.*;
++
++/**
++ * The BTCX proprietary PSBT input records for P2MR leaves (type 0xFC, identifier "btcx"), as written and read by the BTCX node's
++ * p2mrupdatepsbt, p2mrsignpsbt and p2mrfinalizepsbt RPCs (https://github.com/yoniassia/Bitcoin2x/blob/master/docs/btcx-pq-leaf.md#psbt).
++ *
++ * <ul>
++ * <li>subtype 0x00 (leaf): key data is the control block, the value is the leaf script followed by the leaf version byte</li>
++ * <li>subtype 0x01 (signature): key data is the leaf hash followed by SHA256 of the key as pushed in the leaf, the value is the signature</li>
++ * </ul>
++ * Records are kept in {@link PSBTInput#getProprietary()} keyed by the hex of the key without its 0xFC type byte, so they survive
++ * parsing and serialization in both PSBT versions.
++ */
++public class P2MRPSBT {
++    public static final byte[] IDENTIFIER = "btcx".getBytes(StandardCharsets.US_ASCII);
++    public static final int SUBTYPE_LEAF = 0x00;
++    public static final int SUBTYPE_SIGNATURE = 0x01;
++
++    public record Leaf(byte[] leafScript, int leafVersion, byte[] controlBlock) {
++        public byte[] getLeafHash() {
++            return P2MR.leafHash(leafScript, leafVersion);
++        }
++    }
++
++    private static byte[] keyPrefix(int subtype) {
++        ByteArrayOutputStream bos = new ByteArrayOutputStream();
++        bos.writeBytes(new VarInt(IDENTIFIER.length).encode());
++        bos.writeBytes(IDENTIFIER);
++        bos.writeBytes(new VarInt(subtype).encode());
++        return bos.toByteArray();
++    }
++
++    private static String recordKey(int subtype, byte[] keyData) {
++        return Utils.bytesToHex(P2MR.concat(keyPrefix(subtype), keyData));
++    }
++
++    private static byte[] recordKeyData(String hexKey, int subtype) {
++        byte[] key = Utils.hexToBytes(hexKey);
++        byte[] prefix = keyPrefix(subtype);
++        if(key.length < prefix.length || !Arrays.equals(Arrays.copyOf(key, prefix.length), prefix)) {
++            return null;
++        }
++        return Arrays.copyOfRange(key, prefix.length, key.length);
++    }
++
++    /** Updater: record the leaf this input spends, as p2mrupdatepsbt does. */
++    public static void addLeaf(PSBTInput psbtInput, P2MR p2mr) {
++        byte[] value = P2MR.concat(p2mr.getLeafScript(), new byte[]{(byte)P2MR.LEAF_VERSION_PQ_TAPSCRIPT});
++        psbtInput.getProprietary().put(recordKey(SUBTYPE_LEAF, p2mr.getControlBlock()), Utils.bytesToHex(value));
++    }
++
++    public static List<Leaf> getLeaves(PSBTInput psbtInput) {
++        List<Leaf> leaves = new ArrayList<>();
++        for(Map.Entry<String, String> entry : psbtInput.getProprietary().entrySet()) {
++            byte[] controlBlock = recordKeyData(entry.getKey(), SUBTYPE_LEAF);
++            byte[] value = Utils.hexToBytes(entry.getValue());
++            if(controlBlock != null && value.length > 0) {
++                leaves.add(new Leaf(Arrays.copyOf(value, value.length - 1), value[value.length - 1] & 0xff, controlBlock));
++            }
++        }
++        return leaves;
++    }
++
++    /** Signer: record a signature by the key pushed as keyElement (algorithm id || pq key, or a 32-byte x-only key) in the given leaf. */
++    public static void addSignature(PSBTInput psbtInput, byte[] leafHash, byte[] keyElement, byte[] signature) {
++        byte[] keyData = P2MR.concat(leafHash, Sha256Hash.hash(keyElement));
++        psbtInput.getProprietary().put(recordKey(SUBTYPE_SIGNATURE, keyData), Utils.bytesToHex(signature));
++    }
++
++    public static byte[] getSignature(PSBTInput psbtInput, byte[] leafHash, byte[] keyElement) {
++        String value = psbtInput.getProprietary().get(recordKey(SUBTYPE_SIGNATURE, P2MR.concat(leafHash, Sha256Hash.hash(keyElement))));
++        return value == null ? null : Utils.hexToBytes(value);
++    }
++
++    /** Whether the key data of a proprietary input record (the key without its 0xFC type byte) belongs to a BTCX P2MR record. */
++    public static boolean isRecordKeyData(byte[] keyData) {
++        String hexKey = Utils.bytesToHex(keyData);
++        return recordKeyData(hexKey, SUBTYPE_LEAF) != null || recordKeyData(hexKey, SUBTYPE_SIGNATURE) != null;
++    }
++
++    public static boolean hasRecords(PSBTInput psbtInput) {
++        return psbtInput.getProprietary().keySet().stream().anyMatch(key -> recordKeyData(key, SUBTYPE_LEAF) != null || recordKeyData(key, SUBTYPE_SIGNATURE) != null);
++    }
++
++    public static int getSignatureCount(PSBTInput psbtInput) {
++        return (int)psbtInput.getProprietary().keySet().stream().filter(key -> recordKeyData(key, SUBTYPE_SIGNATURE) != null).count();
++    }
++
++    /**
++     * The keys a leaf checks signatures against, in script order: pushes followed by OP_CHECKSIGPQ(VERIFY) in 0xc2 leaves, and 32-byte pushes
++     * followed by OP_CHECKSIG, OP_CHECKSIGVERIFY or OP_CHECKSIGADD (the node's LeafKeys).
++     */
++    public static List<byte[]> getLeafKeys(byte[] script, int leafVersion) {
++        List<byte[]> keys = new ArrayList<>();
++        byte[] prev = null;
++        int pos = 0;
++        while(pos < script.length) {
++            int op = script[pos++] & 0xff;
++            byte[] data = null;
++            int len = -1;
++            if(op < ScriptOpCodes.OP_PUSHDATA1) {
++                len = op;
++            } else if(op == ScriptOpCodes.OP_PUSHDATA1 && pos < script.length) {
++                len = script[pos++] & 0xff;
++            } else if(op == ScriptOpCodes.OP_PUSHDATA2 && pos + 1 < script.length) {
++                len = (script[pos] & 0xff) | (script[pos + 1] & 0xff) << 8;
++                pos += 2;
++            } else if(op == ScriptOpCodes.OP_PUSHDATA4 && pos + 3 < script.length) {
++                len = (int)Utils.readUint32(script, pos);
++                pos += 4;
++            }
++            if(len >= 0) {
++                if(pos + len > script.length) {
++                    break;
++                }
++                data = Arrays.copyOfRange(script, pos, pos + len);
++                pos += len;
++            }
++            if(prev != null && data == null) {
++                boolean pq = leafVersion == P2MR.LEAF_VERSION_PQ_TAPSCRIPT && (op == P2MR.OP_CHECKSIGPQ || op == P2MR.OP_CHECKSIGPQ + 1) && prev.length > 0;
++                boolean schnorr = (op == ScriptOpCodes.OP_CHECKSIG || op == ScriptOpCodes.OP_CHECKSIGVERIFY || op == 0xba) && prev.length == 32;
++                if(pq || schnorr) {
++                    keys.add(prev);
++                }
++            }
++            prev = data;
++        }
++        return keys;
++    }
++
++    /** The outputs spent by every input, which the BIP 341 signature message commits to. */
++    public static List<TransactionOutput> getSpentOutputs(PSBT psbt) {
++        List<TransactionOutput> spent = new ArrayList<>();
++        for(int i = 0; i < psbt.getPsbtInputs().size(); i++) {
++            TransactionOutput utxo = psbt.getPsbtInputs().get(i).getUtxo();
++            if(utxo == null) {
++                throw new IllegalStateException("Input " + i + " has no UTXO; P2MR signatures commit to every spent output");
++            }
++            spent.add(utxo);
++        }
++        return spent;
++    }
++
++    /** Signer: sign the given input's P2MR leaf with this wallet's keys, adding the leaf record if it is missing. */
++    public static void sign(PSBT psbt, PSBTInput psbtInput, P2MR p2mr, PQKey pqKey, ECKey schnorrKey) {
++        int index = psbt.getPsbtInputs().indexOf(psbtInput);
++        if(index < 0 || !Arrays.equals(psbtInput.getUtxo().getScriptBytes(), p2mr.getOutputScript().getProgram())) {
++            throw new IllegalArgumentException("Input " + index + " does not spend this P2MR output");
++        }
++        if(getLeaves(psbtInput).stream().noneMatch(leaf -> Arrays.equals(leaf.leafScript(), p2mr.getLeafScript()))) {
++            addLeaf(psbtInput, p2mr);
++        }
++        SigHash sigHash = psbtInput.getSigHash() == null ? SigHash.DEFAULT : psbtInput.getSigHash();
++        Transaction transaction = psbt.getTransaction();
++        Sha256Hash sighash = p2mr.getSignatureHash(transaction, index, getSpentOutputs(psbt), sigHash);
++        addSignature(psbtInput, p2mr.getLeafHash(), p2mr.getKeyElement(), P2MR.signPQ(pqKey, sighash, sigHash));
++        if(p2mr.isHybrid()) {
++            if(schnorrKey == null || !Arrays.equals(schnorrKey.getPubKeyXCoord(), p2mr.getXOnlyKey())) {
++                throw new IllegalArgumentException("The Schnorr key does not match the hybrid leaf");
++            }
++            addSignature(psbtInput, p2mr.getLeafHash(), p2mr.getXOnlyKey(), P2MR.signSchnorr(schnorrKey, sighash, sigHash));
++        }
++    }
++
++    /**
++     * Finalizer: for the first recorded leaf whose every key has signed, set the final witness [signatures in reverse key order, leaf script,
++     * control block] and drop the BTCX records, as p2mrfinalizepsbt does. Signatures are not verified here; the node does that on broadcast.
++     *
++     * @return whether the input was finalized
++     */
++    public static boolean finalizeInput(PSBTInput psbtInput) {
++        for(Leaf leaf : getLeaves(psbtInput)) {
++            List<byte[]> keys = getLeafKeys(leaf.leafScript(), leaf.leafVersion());
++            if(keys.isEmpty()) {
++                continue;
++            }
++            List<byte[]> witness = new ArrayList<>();
++            for(int i = keys.size() - 1; i >= 0; i--) {
++                byte[] signature = getSignature(psbtInput, leaf.getLeafHash(), keys.get(i));
++                if(signature == null) {
++                    witness = null;
++                    break;
++                }
++                witness.add(signature);
++            }
++            if(witness == null) {
++                continue;
++            }
++            witness.add(leaf.leafScript());
++            witness.add(leaf.controlBlock());
++            psbtInput.setFinalScriptWitness(new TransactionWitness(null, witness));
++            psbtInput.getProprietary().keySet().removeIf(key -> recordKeyData(key, SUBTYPE_LEAF) != null || recordKeyData(key, SUBTYPE_SIGNATURE) != null);
++            return true;
++        }
++        return false;
++    }
++}
+diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRScheme.java b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRScheme.java
+new file mode 100644
+index 0000000..b2a2c98
+--- /dev/null
++++ b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRScheme.java
+@@ -0,0 +1,90 @@
++package com.sparrowwallet.drongo.p2mr;
++
++import com.sparrowwallet.drongo.protocol.VarInt;
++
++import static com.sparrowwallet.drongo.protocol.Transaction.WITNESS_SCALE_FACTOR;
++
++/**
++ * The leaf template a P2MR wallet locks all its coins to (BTCX wallet profile draft v3, integrations/SPEC.md section 5).
++ * Single-key schemes use {@code <algorithm id || pq_pubkey> OP_CHECKSIGPQ}; hybrid schemes also require a BIP 340 Schnorr
++ * signature, {@code <xonly_pubkey> OP_CHECKSIGVERIFY <algorithm id || pq_pubkey> OP_CHECKSIGPQ}, so the coins stay safe if
++ * either secp256k1 or the post-quantum scheme is broken.
++ */
++public enum P2MRScheme {
++    MLDSA87("mldsa87", PQKey.Algorithm.MLDSA87, false, "ML-DSA-87 (default, NIST level 5, CNSA 2.0)"),
++    MLDSA44("mldsa44", PQKey.Algorithm.MLDSA44, false, "ML-DSA-44 (NIST level 2, smaller)"),
++    SLHDSA128S("slhdsa128s", PQKey.Algorithm.SLHDSA128S, false, "SLH-DSA-SHA2-128s (hash-based, slow to sign)"),
++    HYBRID_MLDSA87("hybrid-mldsa87", PQKey.Algorithm.MLDSA87, true, "Hybrid: Schnorr + ML-DSA-87"),
++    HYBRID_MLDSA44("hybrid-mldsa44", PQKey.Algorithm.MLDSA44, true, "Hybrid: Schnorr + ML-DSA-44"),
++    HYBRID_SLHDSA128S("hybrid-slhdsa128s", PQKey.Algorithm.SLHDSA128S, true, "Hybrid: Schnorr + SLH-DSA-SHA2-128s");
++
++    public static final P2MRScheme DEFAULT = MLDSA87;
++
++    private final String name;
++    private final PQKey.Algorithm algorithm;
++    private final boolean hybrid;
++    private final String displayName;
++
++    P2MRScheme(String name, PQKey.Algorithm algorithm, boolean hybrid, String displayName) {
++        this.name = name;
++        this.algorithm = algorithm;
++        this.hybrid = hybrid;
++        this.displayName = displayName;
++    }
++
++    public String getName() {
++        return name;
++    }
++
++    public PQKey.Algorithm getAlgorithm() {
++        return algorithm;
++    }
++
++    public boolean isHybrid() {
++        return hybrid;
++    }
++
++    public String getDisplayName() {
++        return displayName;
++    }
++
++    /** Length of the key leaf script: the pushes, OP_CHECKSIGVERIFY for hybrid leaves, OP_CHECKSIGPQ. */
++    public int getLeafScriptSize() {
++        int keyElement = 1 + algorithm.publicKeySize;
++        int push = keyElement < 0x4c ? 1 : (keyElement <= 0xff ? 2 : 3);
++        return (hybrid ? 1 + 32 + 1 : 0) + push + keyElement + 1;
++    }
++
++    /** Serialized witness of one spend (stack item count included), with SIGHASH_DEFAULT signatures. */
++    public int getWitnessSize() {
++        int[] items = hybrid ? new int[]{algorithm.signatureSize, 64, getLeafScriptSize(), 33} : new int[]{algorithm.signatureSize, getLeafScriptSize(), 33};
++        int size = VarInt.sizeOf(items.length);
++        for(int item : items) {
++            size += VarInt.sizeOf(item) + item;
++        }
++        return size;
++    }
++
++    /** Weight units of one input spending this scheme's output: outpoint, empty scriptSig, sequence, and the witness. */
++    public int getInputWeightUnits() {
++        return (32 + 4 + 1 + 4) * WITNESS_SCALE_FACTOR + getWitnessSize();
++    }
++
++    public int getInputVbytes() {
++        return (getInputWeightUnits() + WITNESS_SCALE_FACTOR - 1) / WITNESS_SCALE_FACTOR;
++    }
++
++    public static P2MRScheme fromName(String name) {
++        for(P2MRScheme scheme : values()) {
++            if(scheme.name.equals(name)) {
++                return scheme;
++            }
++        }
++        throw new IllegalArgumentException("Unknown P2MR scheme " + name);
++    }
++
++    @Override
++    public String toString() {
++        return displayName;
++    }
++}
+diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRWallet.java b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRWallet.java
+new file mode 100644
+index 0000000..04ae2f6
+--- /dev/null
++++ b/src/main/java/com/sparrowwallet/drongo/p2mr/P2MRWallet.java
+@@ -0,0 +1,262 @@
++package com.sparrowwallet.drongo.p2mr;
++
++import com.sparrowwallet.drongo.KeyPurpose;
++import com.sparrowwallet.drongo.Network;
++import com.sparrowwallet.drongo.address.Address;
++import com.sparrowwallet.drongo.address.P2MRAddress;
++import com.sparrowwallet.drongo.crypto.ChildNumber;
++import com.sparrowwallet.drongo.crypto.ECKey;
++import com.sparrowwallet.drongo.policy.PolicyType;
++import com.sparrowwallet.drongo.protocol.*;
++import com.sparrowwallet.drongo.psbt.PSBT;
++import com.sparrowwallet.drongo.psbt.PSBTInput;
++import com.sparrowwallet.drongo.wallet.*;
++
++import java.util.*;
++
++/**
++ * P2MR (BIP 360) wallets: one software keystore with a seed, whose addresses lock to post-quantum keys derived from the seed with
++ * BTCX/PQHD/v1 (and, for hybrid schemes, also to the keystore's BIP 32 key at the same path).
++ *
++ * Post-quantum keys have no public derivation, so a P2MR wallet cannot make new addresses while its seed is encrypted. Each address node
++ * keeps its post-quantum public key once derived ({@link WalletNode#getP2MRPublicKey()}), and the wallet derives a pool of addresses ahead
++ * whenever the seed is available ({@link #extendAddressPool(Wallet, int)}).
++ */
++public class P2MRWallet {
++    /** Addresses kept derived beyond the highest used index, in multiples of the gap limit. */
++    public static final int POOL_GAP_MULTIPLE = 3;
++
++    private P2MRWallet() {
++    }
++
++    public static boolean isP2MR(Wallet wallet) {
++        return wallet != null && wallet.getScriptType() == ScriptType.P2MR;
++    }
++
++    public static P2MRScheme getScheme(Wallet wallet) {
++        return wallet.getP2MRScheme() == null ? P2MRScheme.DEFAULT : wallet.getP2MRScheme();
++    }
++
++    private static Keystore getKeystore(Wallet wallet) {
++        if(wallet.getKeystores().size() != 1) {
++            throw new IllegalStateException("A P2MR wallet has exactly one keystore");
++        }
++        return wallet.getKeystores().getFirst();
++    }
++
++    /** The account of the post-quantum derivation: the last element of the keystore derivation m/360'/coin'/account'. */
++    public static int getAccount(Wallet wallet) {
++        List<ChildNumber> derivation = getKeystore(wallet).getKeyDerivation().getDerivation();
++        return derivation.isEmpty() ? 0 : derivation.getLast().num();
++    }
++
++    /** Whether new post-quantum keys can be derived now: the keystore has a seed that is not encrypted. */
++    public static boolean canDeriveKeys(Wallet wallet) {
++        if(wallet.getKeystores().size() != 1) {
++            return false;
++        }
++        Keystore keystore = wallet.getKeystores().getFirst();
++        return keystore.hasSeed() && !keystore.getSeed().isEncrypted();
++    }
++
++    /** The highest child index of a purpose node whose post-quantum key is known, or -1. */
++    public static int getHighestDerivedIndex(WalletNode purposeNode) {
++        int highest = -1;
++        for(WalletNode child : purposeNode.getChildren()) {
++            if(child.getP2MRPublicKey() != null) {
++                highest = Math.max(highest, child.getIndex());
++            }
++        }
++        return highest;
++    }
++
++    public static PQKey getPQKey(Wallet wallet, WalletNode node) throws MnemonicException {
++        Keystore keystore = getKeystore(wallet);
++        if(!keystore.hasSeed() || keystore.getSeed().isEncrypted()) {
++            throw new IllegalStateException("The wallet seed is needed to derive post-quantum keys");
++        }
++        return PQKey.fromRootSeed(keystore.getSeed().getSeedBytes(), getScheme(wallet).getAlgorithm(), getAccount(wallet), node.getKeyPurpose().getPathIndex().num(), node.getIndex());
++    }
++
++    /** The output an address node locks to, deriving (and keeping) its post-quantum key if it is not known yet. */
++    public static P2MR getP2MR(Wallet wallet, WalletNode node) {
++        if(node.isPurposeNode()) {
++            throw new IllegalArgumentException("P2MR outputs belong to address nodes");
++        }
++        byte[] pqPublicKey = node.getP2MRPublicKey();
++        if(pqPublicKey == null) {
++            if(!canDeriveKeys(wallet)) {
++                throw new IllegalStateException("Address " + node + " has not been derived yet: unlock the wallet to extend its P2MR address pool");
++            }
++            try {
++                pqPublicKey = getPQKey(wallet, node).getPublicKey();
++            } catch(MnemonicException e) {
++                throw new IllegalStateException("Could not derive post-quantum key", e);
++            }
++            node.setP2MRPublicKey(pqPublicKey);
++        }
++        P2MRScheme scheme = getScheme(wallet);
++        byte[] xonly = scheme.isHybrid() ? getKeystore(wallet).getPubKey(node).getPubKeyXCoord() : null;
++        return P2MR.of(scheme, pqPublicKey, xonly);
++    }
++
++    /** The address of a node. Purpose nodes have no P2MR output; they get a stand-in of the same size, used only to size transactions. */
++    public static Address getAddress(Wallet wallet, WalletNode node) {
++        if(node.isPurposeNode()) {
++            return new P2MRAddress(new byte[32]);
++        }
++        return getP2MR(wallet, node).getAddress();
++    }
++
++    /**
++     * Derives addresses up to {@link #POOL_GAP_MULTIPLE} gap limits beyond the highest used index of each chain. Needs the decrypted seed.
++     *
++     * @return the number of post-quantum keys derived
++     */
++    public static int extendAddressPool(Wallet wallet) {
++        return extendAddressPool(wallet, wallet.getGapLimit() * POOL_GAP_MULTIPLE);
++    }
++
++    public static int extendAddressPool(Wallet wallet, int lookahead) {
++        if(!canDeriveKeys(wallet)) {
++            throw new IllegalStateException("The wallet seed is needed to derive post-quantum keys");
++        }
++        int derived = 0;
++        for(KeyPurpose keyPurpose : KeyPurpose.DEFAULT_PURPOSES) {
++            WalletNode purposeNode = wallet.getNode(keyPurpose);
++            Integer highestUsed = purposeNode.getHighestUsedIndex();
++            purposeNode.fillToIndex(wallet, (highestUsed == null ? -1 : highestUsed) + lookahead);
++            for(WalletNode child : purposeNode.getChildren()) {
++                if(child.getP2MRPublicKey() == null) {
++                    child.setAddress(getP2MR(wallet, child).getAddress());
++                    derived++;
++                }
++            }
++        }
++        return derived;
++    }
++
++    /** Copies the post-quantum keys and addresses derived in a decrypted copy of a wallet to the wallet itself, filling its nodes as needed. */
++    public static int copyAddressPool(Wallet from, Wallet to) {
++        int copied = 0;
++        for(KeyPurpose keyPurpose : KeyPurpose.DEFAULT_PURPOSES) {
++            WalletNode fromPurpose = from.getNode(keyPurpose);
++            WalletNode toPurpose = to.getNode(keyPurpose);
++            int highest = getHighestDerivedIndex(fromPurpose);
++            Map<Integer, WalletNode> toChildren = new HashMap<>();
++            for(WalletNode child : toPurpose.getChildren()) {
++                toChildren.put(child.getIndex(), child);
++            }
++            for(WalletNode fromChild : fromPurpose.getChildren()) {
++                if(fromChild.getIndex() > highest || fromChild.getP2MRPublicKey() == null) {
++                    continue;
++                }
++                WalletNode toChild = toChildren.get(fromChild.getIndex());
++                if(toChild == null) {
++                    toChild = new WalletNode(to, keyPurpose, fromChild.getIndex());
++                    toPurpose.getChildren().add(toChild);
++                }
++                if(toChild.getP2MRPublicKey() == null) {
++                    toChild.setP2MRPublicKey(fromChild.getP2MRPublicKey());
++                    toChild.setAddress(fromChild.getAddress());
++                    copied++;
++                }
++            }
++        }
++        return copied;
++    }
++
++    /** The number of derived addresses left beyond the highest used index on the chain with the fewest, to warn before the pool runs out. */
++    public static int getAddressPoolRemaining(Wallet wallet) {
++        int remaining = Integer.MAX_VALUE;
++        for(KeyPurpose keyPurpose : KeyPurpose.DEFAULT_PURPOSES) {
++            WalletNode purposeNode = wallet.getNode(keyPurpose);
++            Integer highestUsed = purposeNode.getHighestUsedIndex();
++            remaining = Math.min(remaining, getHighestDerivedIndex(purposeNode) - (highestUsed == null ? -1 : highestUsed));
++        }
++        return remaining;
++    }
++
++    public static boolean isAddressPoolLow(Wallet wallet) {
++        return !canDeriveKeys(wallet) && getAddressPoolRemaining(wallet) < wallet.getGapLimit();
++    }
++
++    /** Adds an input spending prevTxOut with an all-zero witness of the scheme's exact size, so transactions are sized for fees correctly. */
++    public static TransactionInput addDummySpendingInput(Transaction transaction, Wallet wallet, TransactionOutput prevTxOut) {
++        P2MRScheme scheme = getScheme(wallet);
++        List<byte[]> witness = new ArrayList<>();
++        witness.add(new byte[scheme.getAlgorithm().signatureSize]);
++        if(scheme.isHybrid()) {
++            witness.add(new byte[64]);
++        }
++        witness.add(new byte[scheme.getLeafScriptSize()]);
++        witness.add(new byte[33]);
++        TransactionInput input = transaction.addInput(prevTxOut.getHash(), prevTxOut.getIndex(), new Script(new byte[0]));
++        transaction.setSegwitFlag(Transaction.DEFAULT_SEGWIT_FLAG);
++        input.setWitness(new TransactionWitness(transaction, witness));
++        return input;
++    }
++
++    /** Signs a PSBT input spending this node's output with the keystore (whose seed must be decrypted), adding BTCX signature records. */
++    public static void sign(PSBT psbt, PSBTInput psbtInput, WalletNode node, Keystore keystore) throws MnemonicException {
++        Wallet wallet = node.getWallet();
++        P2MR p2mr = getP2MR(wallet, node);
++        PQKey pqKey = getPQKey(wallet, node);
++        if(!Arrays.equals(pqKey.getPublicKey(), p2mr.getPublicKey())) {
++            throw new IllegalStateException("The post-quantum key derived from the seed does not match the address " + node);
++        }
++        ECKey schnorrKey = p2mr.isHybrid() ? keystore.getKey(node) : null;
++        P2MRPSBT.sign(psbt, psbtInput, p2mr, pqKey, schnorrKey);
++    }
++
++    /** Whether every key of the input's recorded leaf has signed it, or it is already final. */
++    public static boolean isSigned(PSBTInput psbtInput) {
++        if(psbtInput.isFinalized()) {
++            return true;
++        }
++        for(P2MRPSBT.Leaf leaf : P2MRPSBT.getLeaves(psbtInput)) {
++            List<byte[]> keys = P2MRPSBT.getLeafKeys(leaf.leafScript(), leaf.leafVersion());
++            if(!keys.isEmpty() && keys.stream().allMatch(key -> P2MRPSBT.getSignature(psbtInput, leaf.getLeafHash(), key) != null)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /** Updater: records the leaf of every input spending one of this wallet's P2MR outputs whose key is known, as p2mrupdatepsbt does. */
++    public static void addLeafRecords(PSBT psbt, Map<PSBTInput, WalletNode> signingNodes) {
++        for(Map.Entry<PSBTInput, WalletNode> entry : signingNodes.entrySet()) {
++            WalletNode node = entry.getValue();
++            if(isP2MR(node.getWallet()) && !entry.getKey().isFinalized() && (node.getP2MRPublicKey() != null || canDeriveKeys(node.getWallet()))) {
++                P2MR p2mr = getP2MR(node.getWallet(), node);
++                if(P2MRPSBT.getLeaves(entry.getKey()).stream().noneMatch(leaf -> Arrays.equals(leaf.leafScript(), p2mr.getLeafScript()))) {
++                    P2MRPSBT.addLeaf(entry.getKey(), p2mr);
++                }
++            }
++        }
++    }
++
++    /** Whether P2MR wallets can be created on this network. */
++    public static boolean isAvailable(Network network) {
++        return network.isP2MRAvailable();
++    }
++
++    /** Why a wallet cannot be a P2MR wallet, or null if it can. */
++    public static String getUnsupportedReason(Wallet wallet) {
++        if(wallet.getPolicyType() != PolicyType.SINGLE_HD) {
++            return "P2MR wallets are single signature only (no multisig template is specified yet)";
++        }
++        if(wallet.getKeystores().size() != 1) {
++            return "A P2MR wallet has exactly one keystore";
++        }
++        Keystore keystore = wallet.getKeystores().getFirst();
++        if(!keystore.hasSeed()) {
++            return "P2MR wallets need a seed (BIP39 or Electrum): post-quantum keys derive from it, and have no xpub, hardware wallet or watch-only form";
++        }
++        List<ChildNumber> derivation = keystore.getKeyDerivation() == null ? List.of() : keystore.getKeyDerivation().getDerivation();
++        if(derivation.size() != 3 || derivation.get(0).num() != 360 || !derivation.get(0).isHardened() || !derivation.get(1).isHardened() || !derivation.get(2).isHardened()) {
++            return "P2MR wallets use the derivation m/360'/coin'/account'";
++        }
++        return null;
++    }
++}
+diff --git a/src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java b/src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java
+index 7a6f601..6c17ad2 100644
+--- a/src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java
++++ b/src/main/java/com/sparrowwallet/drongo/p2mr/PQKey.java
+@@ -7,31 +7,51 @@ import org.bouncycastle.pqc.crypto.mldsa.MLDSAParameters;
+ import org.bouncycastle.pqc.crypto.mldsa.MLDSAPrivateKeyParameters;
+ import org.bouncycastle.pqc.crypto.mldsa.MLDSAPublicKeyParameters;
+ import org.bouncycastle.pqc.crypto.mldsa.MLDSASigner;
++import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAKeyGenerationParameters;
++import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAKeyPairGenerator;
++import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAParameters;
++import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAPrivateKeyParameters;
++import org.bouncycastle.pqc.crypto.slhdsa.SLHDSAPublicKeyParameters;
++import org.bouncycastle.pqc.crypto.slhdsa.SLHDSASigner;
+ 
+ import java.io.ByteArrayOutputStream;
+ import java.nio.ByteBuffer;
+ import java.nio.ByteOrder;
+ import java.nio.charset.StandardCharsets;
++import java.security.SecureRandom;
++import java.util.Arrays;
+ 
+ /**
+- * A post-quantum (FIPS 204 ML-DSA) key for BIP 360 P2MR leaves, generated from a 32-byte seed
++ * A post-quantum key (FIPS 204 ML-DSA or FIPS 205 SLH-DSA-SHA2-128s) for BIP 360 P2MR leaves, generated from a 32-byte seed
+  * exactly as the BTCX node's pqkeygen RPC does, and signing deterministically like its signp2mrtransaction.
+  */
+ public class PQKey {
+     public enum Algorithm {
+-        MLDSA44(0x01, 1312, 2420, MLDSAParameters.ml_dsa_44),
+-        MLDSA87(0x02, 2592, 4627, MLDSAParameters.ml_dsa_87);
++        MLDSA44(0x01, "mldsa44", "ML-DSA-44", 1312, 2420, MLDSAParameters.ml_dsa_44, null),
++        MLDSA87(0x02, "mldsa87", "ML-DSA-87", 2592, 4627, MLDSAParameters.ml_dsa_87, null),
++        SLHDSA128S(0x03, "slhdsa128s", "SLH-DSA-SHA2-128s", 32, 7856, null, SLHDSAParameters.sha2_128s);
+ 
+         public final int id;
++        public final String name;
++        public final String displayName;
+         public final int publicKeySize;
+         public final int signatureSize;
+-        private final MLDSAParameters parameters;
++        private final MLDSAParameters mldsaParameters;
++        private final SLHDSAParameters slhdsaParameters;
+ 
+-        Algorithm(int id, int publicKeySize, int signatureSize, MLDSAParameters parameters) {
++        Algorithm(int id, String name, String displayName, int publicKeySize, int signatureSize, MLDSAParameters mldsaParameters, SLHDSAParameters slhdsaParameters) {
+             this.id = id;
++            this.name = name;
++            this.displayName = displayName;
+             this.publicKeySize = publicKeySize;
+             this.signatureSize = signatureSize;
+-            this.parameters = parameters;
++            this.mldsaParameters = mldsaParameters;
++            this.slhdsaParameters = slhdsaParameters;
++        }
++
++        /** Size of the seed expansion fed to key generation: ML-DSA's xi, or SLH-DSA's SK.seed || SK.prf || PK.seed. */
++        public int expandedSeedSize() {
++            return slhdsaParameters != null ? 48 : 32;
+         }
+ 
+         public static Algorithm fromPublicKeySize(int size) {
+@@ -42,16 +62,35 @@ public class PQKey {
+             }
+             throw new IllegalArgumentException("Unknown post-quantum public key size " + size);
+         }
++
++        public static Algorithm fromId(int id) {
++            for(Algorithm algorithm : values()) {
++                if(algorithm.id == id) {
++                    return algorithm;
++                }
++            }
++            throw new IllegalArgumentException("Unknown post-quantum algorithm ID " + id);
++        }
+     }
+ 
+     private final Algorithm algorithm;
+     private final byte[] seed;
+-    private final MLDSAPrivateKeyParameters privateKey;
++    private final MLDSAPrivateKeyParameters mldsaKey;
++    private final SLHDSAPrivateKeyParameters slhdsaKey;
+ 
+     private PQKey(Algorithm algorithm, byte[] seed) {
+         this.algorithm = algorithm;
+         this.seed = seed.clone();
+-        this.privateKey = new MLDSAPrivateKeyParameters(algorithm.parameters, expandSeed(algorithm, seed));
++        byte[] xi = expandSeed(algorithm, seed);
++        if(algorithm.slhdsaParameters != null) {
++            SLHDSAKeyPairGenerator generator = new SLHDSAKeyPairGenerator();
++            generator.init(new SLHDSAKeyGenerationParameters(new SecureRandom(), algorithm.slhdsaParameters));
++            this.slhdsaKey = (SLHDSAPrivateKeyParameters)generator.internalGenerateKeyPair(Arrays.copyOfRange(xi, 0, 16), Arrays.copyOfRange(xi, 16, 32), Arrays.copyOfRange(xi, 32, 48)).getPrivate();
++            this.mldsaKey = null;
++        } else {
++            this.mldsaKey = new MLDSAPrivateKeyParameters(algorithm.mldsaParameters, xi);
++            this.slhdsaKey = null;
++        }
+     }
+ 
+     public static PQKey fromSeed(Algorithm algorithm, byte[] seed) {
+@@ -78,14 +117,14 @@ public class PQKey {
+         return fromSeed(algorithm, hdSeed(rootSeed, algorithm, account, change, index));
+     }
+ 
+-    /** SHAKE256("BTCX/pqc/keygen/v1" || algorithm id || seed), the FIPS 204 key generation seed. */
++    /** SHAKE256("BTCX/pqc/keygen/v1" || algorithm id || seed), the FIPS 204 / FIPS 205 key generation input. */
+     public static byte[] expandSeed(Algorithm algorithm, byte[] seed) {
+         SHAKEDigest shake = new SHAKEDigest(256);
+         byte[] tag = "BTCX/pqc/keygen/v1".getBytes(StandardCharsets.US_ASCII);
+         shake.update(tag, 0, tag.length);
+         shake.update((byte)algorithm.id);
+         shake.update(seed, 0, seed.length);
+-        byte[] xi = new byte[32];
++        byte[] xi = new byte[algorithm.expandedSeedSize()];
+         shake.doFinal(xi, 0, xi.length);
+         return xi;
+     }
+@@ -99,25 +138,38 @@ public class PQKey {
+     }
+ 
+     public byte[] getPublicKey() {
+-        return privateKey.getPublicKey();
++        return slhdsaKey != null ? slhdsaKey.getPublicKey() : mldsaKey.getPublicKey();
+     }
+ 
+-    /** Pure-mode ML-DSA, empty context, deterministic (rnd = 0^32), over a 32-byte signature hash. */
++    /** Pure mode, empty context, deterministic (ML-DSA rnd = 0^32, SLH-DSA opt_rand = PK.seed), over a 32-byte signature hash. */
+     public byte[] sign(byte[] message) {
+-        MLDSASigner signer = new MLDSASigner();
+-        signer.init(true, privateKey);
+-        signer.update(message, 0, message.length);
+         try {
++            if(slhdsaKey != null) {
++                SLHDSASigner signer = new SLHDSASigner();
++                signer.init(true, slhdsaKey);
++                return signer.generateSignature(message);
++            }
++            MLDSASigner signer = new MLDSASigner();
++            signer.init(true, mldsaKey);
++            signer.update(message, 0, message.length);
+             return signer.generateSignature();
+         } catch(CryptoException e) {
+-            throw new IllegalStateException("ML-DSA signing failed", e);
++            throw new IllegalStateException(algorithm.displayName + " signing failed", e);
+         }
+     }
+ 
+     public static boolean verify(byte[] publicKey, byte[] signature, byte[] message) {
+-        Algorithm algorithm = Algorithm.fromPublicKeySize(publicKey.length);
++        return verify(Algorithm.fromPublicKeySize(publicKey.length), publicKey, signature, message);
++    }
++
++    public static boolean verify(Algorithm algorithm, byte[] publicKey, byte[] signature, byte[] message) {
++        if(algorithm.slhdsaParameters != null) {
++            SLHDSASigner verifier = new SLHDSASigner();
++            verifier.init(false, new SLHDSAPublicKeyParameters(algorithm.slhdsaParameters, publicKey));
++            return verifier.verifySignature(message, signature);
++        }
+         MLDSASigner verifier = new MLDSASigner();
+-        verifier.init(false, new MLDSAPublicKeyParameters(algorithm.parameters, publicKey));
++        verifier.init(false, new MLDSAPublicKeyParameters(algorithm.mldsaParameters, publicKey));
+         verifier.update(message, 0, message.length);
+         return verifier.verifySignature(signature);
+     }
+diff --git a/src/main/java/com/sparrowwallet/drongo/policy/Miniscript.java b/src/main/java/com/sparrowwallet/drongo/policy/Miniscript.java
+index f6af699..9d295a3 100644
+--- a/src/main/java/com/sparrowwallet/drongo/policy/Miniscript.java
++++ b/src/main/java/com/sparrowwallet/drongo/policy/Miniscript.java
+@@ -7,6 +7,8 @@ public class Miniscript {
+     private static final Pattern KEYHASH_PATTERN = Pattern.compile("pkh?\\(");
+     private static final Pattern TAPROOT_PATTERN = Pattern.compile("tr\\(");
+     private static final Pattern SILENT_PAYMENTS_PATTERN = Pattern.compile("sp\\(");
++    //The policy of a single key P2MR wallet (ScriptType.P2MR), which has no descriptor yet
++    private static final Pattern P2MR_PATTERN = Pattern.compile("^addr\\(");
+     private static final Pattern MULTI_PATTERN = Pattern.compile("multi\\((\\d+)");
+ 
+     private String script;
+@@ -39,6 +41,10 @@ public class Miniscript {
+             return 1;
+         }
+ 
++        if(P2MR_PATTERN.matcher(script).find()) {
++            return 1;
++        }
++
+         Matcher multiMatcher = MULTI_PATTERN.matcher(script);
+         if(multiMatcher.find()) {
+             String threshold = multiMatcher.group(1);
+diff --git a/src/main/java/com/sparrowwallet/drongo/protocol/Script.java b/src/main/java/com/sparrowwallet/drongo/protocol/Script.java
+index 9c74698..50ce76b 100644
+--- a/src/main/java/com/sparrowwallet/drongo/protocol/Script.java
++++ b/src/main/java/com/sparrowwallet/drongo/protocol/Script.java
+@@ -229,6 +229,10 @@ public class Script {
+             return new Address[]{P2A.getAddress(P2A.getDataFromScript(this))};
+         }
+ 
++        if(P2MR.isScriptType(this)) {
++            return new Address[]{P2MR.getAddress(P2MR.getDataFromScript(this))};
++        }
++
+         throw new NonStandardScriptException("Cannot find addresses in non standard script: " + toString());
+     }
+ 
+diff --git a/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java b/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java
+index 24883c9..a183f04 100644
+--- a/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java
++++ b/src/main/java/com/sparrowwallet/drongo/protocol/ScriptType.java
+@@ -1454,7 +1454,8 @@ public enum ScriptType {
+ 
+         @Override
+         public List<PolicyType> getAllowedPolicyTypes() {
+-            return Collections.emptyList();
++            //Single key post-quantum wallets, only where P2MR wallets can be tested (see com.sparrowwallet.drongo.p2mr.P2MRWallet)
++            return Network.get().isP2MRAvailable() ? List.of(SINGLE_HD) : Collections.emptyList();
+         }
+     };
+ 
+diff --git a/src/main/java/com/sparrowwallet/drongo/psbt/PSBT.java b/src/main/java/com/sparrowwallet/drongo/psbt/PSBT.java
+index f646fc2..310a7e0 100644
+--- a/src/main/java/com/sparrowwallet/drongo/psbt/PSBT.java
++++ b/src/main/java/com/sparrowwallet/drongo/psbt/PSBT.java
+@@ -4,6 +4,8 @@ import com.sparrowwallet.drongo.ExtendedKey;
+ import com.sparrowwallet.drongo.KeyDerivation;
+ import com.sparrowwallet.drongo.Utils;
+ import com.sparrowwallet.drongo.crypto.ECKey;
++import com.sparrowwallet.drongo.p2mr.P2MRPSBT;
++import com.sparrowwallet.drongo.p2mr.P2MRWallet;
+ import com.sparrowwallet.drongo.policy.PolicyType;
+ import com.sparrowwallet.drongo.protocol.*;
+ import com.sparrowwallet.drongo.silentpayments.*;
+@@ -158,7 +160,7 @@ public class PSBT {
+             }
+ 
+             Script witnessScript = null;
+-            if(txInput.getWitness() != null) {
++            if(txInput.getWitness() != null && signingWallet.getScriptType() != ScriptType.P2MR) {
+                 witnessScript = txInput.getWitness().getWitnessScript();
+             }
+ 
+@@ -180,6 +182,10 @@ public class PSBT {
+             PSBTInput psbtInput = new PSBTInput(this, signingWallet.getScriptType(), inputIndex, utxo, utxoIndex, txInput.getSequenceNumber(),
+                     redeemScript, witnessScript, derivedPublicKeys, Collections.emptyMap(), tapInternalKey, alwaysIncludeNonWitnessTx, silentPaymentsTweak, spSpendDerivations);
+             psbtInputs.add(psbtInput);
++            if(signingWallet.getScriptType() == ScriptType.P2MR) {
++                //The leaf the input spends, so that any BTCX signer (including the node's p2mrsignpsbt) can sign it
++                P2MRWallet.addLeafRecords(this, Map.of(psbtInput, walletNode));
++            }
+         }
+ 
+         for(int outputIndex = 0; outputIndex < walletTransactionOutputs.size(); outputIndex++) {
+@@ -206,7 +212,7 @@ public class PSBT {
+                 }
+ 
+                 Script witnessScript = null;
+-                if(spendingInput.getWitness() != null) {
++                if(spendingInput.getWitness() != null && recipientWallet.getScriptType() != ScriptType.P2MR) {
+                     witnessScript = spendingInput.getWitness().getWitnessScript();
+                 }
+ 
+@@ -305,6 +311,7 @@ public class PSBT {
+                         if(seenOutputs == outputs) {
+                             currentState = STATE_END;
+                             parseOutputEntries(outputEntryLists);
++                            checkSilentPaymentInputVersions();
+                         }
+                         break;
+                     case STATE_END:
+@@ -757,6 +764,14 @@ public class PSBT {
+      * @param inputPublicKeys Map of PSBTInput to their public keys for verification
+      * @throws PSBTProofException if validation fails
+      */
++    //BIP 375: a PSBT paying silent payment outputs cannot spend segwit version 2 or higher outputs; P2MR (BIP 360) witness UTXOs parse, so refuse them here
++    private void checkSilentPaymentInputVersions() throws PSBTParseException {
++        if(getPsbtOutputs().stream().anyMatch(output -> output.getSilentPaymentAddress() != null)
++                && getPsbtInputs().stream().anyMatch(input -> input.getWitnessUtxo() != null && SilentPaymentUtils.isInvalidSegwitOutput(input.getWitnessUtxo().getScript()))) {
++            throw new PSBTParseException("Silent payment outputs cannot be paid by a transaction spending a segwit version 2 or higher output");
++        }
++    }
++
+     public void validateSilentPayments(Map<TransactionInput, ECKey> inputPublicKeys) throws PSBTProofException {
+         Set<ECKey> scanKeys = getPsbtOutputs().stream().filter(output -> output.getSilentPaymentAddress() != null)
+                 .map(output -> output.getSilentPaymentAddress().getScanKey()).collect(Collectors.toCollection(LinkedHashSet::new));
+@@ -986,7 +1001,9 @@ public class PSBT {
+         for(PSBTInput psbtInput : getPsbtInputs()) {
+             List<PSBTEntry> inputEntries = psbtInput.getInputEntries(getPsbtVersion());
+             for(PSBTEntry entry : inputEntries) {
+-                if((includeXpubs || (entry.getKeyType() != PSBT_IN_BIP32_DERIVATION && entry.getKeyType() != PSBT_IN_PROPRIETARY
++                //BTCX P2MR records hold the leaf and signatures every P2MR signer and finalizer needs, so they stay when xpubs are left out
++                boolean p2mrRecord = entry.getKeyType() == PSBT_IN_PROPRIETARY && P2MRPSBT.isRecordKeyData(entry.getKeyData());
++                if((includeXpubs || p2mrRecord || (entry.getKeyType() != PSBT_IN_BIP32_DERIVATION && entry.getKeyType() != PSBT_IN_PROPRIETARY
+                         && entry.getKeyType() != PSBT_IN_TAP_INTERNAL_KEY && entry.getKeyType() != PSBT_IN_TAP_BIP32_DERIVATION
+                         && entry.getKeyType() != PSBT_IN_SP_SPEND_BIP32_DERIVATION))
+                         && (includeNonWitnessUtxos || entry.getKeyType() != PSBT_IN_NON_WITNESS_UTXO)) {
+@@ -1241,7 +1258,7 @@ public class PSBT {
+             psbtInput.getDerivedPublicKeys().clear();
+             psbtInput.getTapDerivedPublicKeys().clear();
+             psbtInput.setTapInternalKey(null);
+-            psbtInput.getProprietary().clear();
++            psbtInput.getProprietary().keySet().removeIf(keyData -> !P2MRPSBT.isRecordKeyData(Utils.hexToBytes(keyData)));
+             psbtInput.getSilentPaymentsSpendDerivations().clear();
+             psbtInput.setSilentPaymentsTweak(null);
+             psbtInput.getSilentPaymentsEcdhShares().clear();
+diff --git a/src/main/java/com/sparrowwallet/drongo/psbt/PSBTInput.java b/src/main/java/com/sparrowwallet/drongo/psbt/PSBTInput.java
+index 6ee5ada..eb7e84e 100644
+--- a/src/main/java/com/sparrowwallet/drongo/psbt/PSBTInput.java
++++ b/src/main/java/com/sparrowwallet/drongo/psbt/PSBTInput.java
+@@ -3,6 +3,8 @@ package com.sparrowwallet.drongo.psbt;
+ import com.sparrowwallet.drongo.KeyDerivation;
+ import com.sparrowwallet.drongo.Utils;
+ import com.sparrowwallet.drongo.crypto.ECKey;
++import com.sparrowwallet.drongo.p2mr.P2MRPSBT;
++import com.sparrowwallet.drongo.p2mr.P2MRWallet;
+ import com.sparrowwallet.drongo.protocol.*;
+ import com.sparrowwallet.drongo.silentpayments.SilentPaymentsDLEQProof;
+ import org.slf4j.Logger;
+@@ -116,7 +118,7 @@ public class PSBTInput {
+             tapDerivedPublicKeys.put(this.tapInternalKey, Map.of(tapKeyDerivation, Collections.emptyList()));
+         }
+ 
+-        this.sigHash = (scriptType == P2TR ? SigHash.DEFAULT : SigHash.ALL);
++        this.sigHash = (scriptType == P2TR || scriptType == P2MR ? SigHash.DEFAULT : SigHash.ALL);
+ 
+         //Populate PSBTv2 fields if parent PSBT is v2
+         if(psbt.getPsbtVersion() >= 2) {
+@@ -167,7 +169,7 @@ public class PSBTInput {
+                     if(witnessTxOutput.getValue() < 0 || witnessTxOutput.getValue() > Transaction.MAX_SATOSHIS) {
+                         throw new PSBTParseException("Witness UTXO amount is out of range: " + witnessTxOutput.getValue());
+                     }
+-                    if(!P2SH.isScriptType(witnessTxOutput.getScript()) && !P2WPKH.isScriptType(witnessTxOutput.getScript()) && !P2WSH.isScriptType(witnessTxOutput.getScript()) && !P2TR.isScriptType(witnessTxOutput.getScript())) {
++                    if(!P2SH.isScriptType(witnessTxOutput.getScript()) && !P2WPKH.isScriptType(witnessTxOutput.getScript()) && !P2WSH.isScriptType(witnessTxOutput.getScript()) && !P2TR.isScriptType(witnessTxOutput.getScript()) && !P2MR.isScriptType(witnessTxOutput.getScript())) {
+                         throw new PSBTParseException("Witness UTXO provided for non-witness or unknown input");
+                     }
+                     this.witnessUtxo = witnessTxOutput;
+@@ -660,6 +662,10 @@ public class PSBTInput {
+         return partialSignatures.get(publicKey);
+     }
+ 
++    public PSBT getPsbt() {
++        return psbt;
++    }
++
+     public SigHash getSigHash() {
+         return sigHash;
+     }
+@@ -881,6 +887,8 @@ public class PSBTInput {
+     public boolean isSigned() {
+         if(getTapKeyPathSignature() != null) {
+             return true;
++        } else if(!isFinalized() && P2MRPSBT.hasRecords(this)) {
++            return P2MRWallet.isSigned(this);
+         } else if(!getPartialSignatures().isEmpty()) {
+             try {
+                 //All partial sigs are already verified
+@@ -908,7 +916,7 @@ public class PSBTInput {
+     }
+ 
+     private SigHash getDefaultSigHash() {
+-        if(isTaproot()) {
++        if(isTaproot() || (getUtxo() != null && getScriptType() == P2MR)) {
+             return SigHash.DEFAULT;
+         }
+ 
+diff --git a/src/main/java/com/sparrowwallet/drongo/wallet/Wallet.java b/src/main/java/com/sparrowwallet/drongo/wallet/Wallet.java
+index fc0ce21..c6ac80a 100644
+--- a/src/main/java/com/sparrowwallet/drongo/wallet/Wallet.java
++++ b/src/main/java/com/sparrowwallet/drongo/wallet/Wallet.java
+@@ -7,6 +7,9 @@ import com.sparrowwallet.drongo.crypto.ChildNumber;
+ import com.sparrowwallet.drongo.crypto.DeterministicKey;
+ import com.sparrowwallet.drongo.crypto.ECKey;
+ import com.sparrowwallet.drongo.crypto.Key;
++import com.sparrowwallet.drongo.p2mr.P2MRPSBT;
++import com.sparrowwallet.drongo.p2mr.P2MRScheme;
++import com.sparrowwallet.drongo.p2mr.P2MRWallet;
+ import com.sparrowwallet.drongo.policy.Policy;
+ import com.sparrowwallet.drongo.policy.PolicyType;
+ import com.sparrowwallet.drongo.protocol.*;
+@@ -40,6 +43,7 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+     private Network network = Network.getCanonical();
+     private PolicyType policyType;
+     private ScriptType scriptType;
++    private P2MRScheme p2mrScheme;
+     private Policy defaultPolicy;
+     private List<Keystore> keystores = new ArrayList<>();
+     private final TreeSet<WalletNode> purposeNodes = new TreeSet<>();
+@@ -430,6 +434,15 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+         this.scriptType = scriptType;
+     }
+ 
++    /** The leaf template of a P2MR wallet's outputs, or null for other wallets (and P2MR wallets using the default). */
++    public P2MRScheme getP2MRScheme() {
++        return p2mrScheme;
++    }
++
++    public void setP2MRScheme(P2MRScheme p2mrScheme) {
++        this.p2mrScheme = p2mrScheme;
++    }
++
+     public Policy getDefaultPolicy() {
+         return defaultPolicy;
+     }
+@@ -707,6 +720,11 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+             }
+         }
+ 
++        if(scriptType == P2MR && !node.getChildren().isEmpty()) {
++            //The derived P2MR address pool is used up and the seed is encrypted: reuse the last address rather than invent one (see P2MRWallet)
++            return node.getChildren().stream().reduce((first, second) -> second).orElseThrow();
++        }
++
+         throw new IllegalStateException("Could not fill nodes to index " + index);
+     }
+ 
+@@ -728,6 +746,10 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+     }
+ 
+     public Address getAddress(WalletNode node) {
++        if(scriptType == P2MR) {
++            return P2MRWallet.getAddress(this, node);
++        }
++
+         if(policyType == PolicyType.SINGLE_HD || policyType == PolicyType.SINGLE_SP) {
+             ECKey pubKey = node.getPubKey();
+             return scriptType.getAddress(policyType, pubKey);
+@@ -741,6 +763,10 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+     }
+ 
+     public Script getOutputScript(WalletNode node) {
++        if(scriptType == P2MR) {
++            return node.getAddress().getOutputScript();
++        }
++
+         if(policyType == PolicyType.SINGLE_HD || policyType == PolicyType.SINGLE_SP) {
+             ECKey pubKey = node.getPubKey();
+             return scriptType.getOutputScript(policyType, pubKey);
+@@ -754,6 +780,10 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+     }
+ 
+     public String getOutputDescriptor(WalletNode node) {
++        if(scriptType == P2MR) {
++            return OutputDescriptor.toDescriptorString(node.getAddress());
++        }
++
+         if(policyType == PolicyType.SINGLE_HD || policyType == PolicyType.SINGLE_SP) {
+             ECKey pubKey = node.getPubKey();
+             return scriptType.getOutputDescriptor(policyType, pubKey);
+@@ -1043,6 +1073,10 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+      * @return the number of weight units (WU)
+      */
+     public int getInputWeightUnits() {
++        if(scriptType == P2MR) {
++            return P2MRWallet.getScheme(this).getInputWeightUnits();
++        }
++
+         //Estimate assuming an input spending from the parent receive node - it does not matter this node has no real utxos
+         WalletNode receiveNode = new WalletNode(this, KeyPurpose.RECEIVE);
+ 
+@@ -1299,7 +1333,9 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+ 
+     public static TransactionInput addDummySpendingInput(Transaction transaction, WalletNode walletNode, TransactionOutput prevTxOut) {
+         Wallet signingWallet = walletNode.getWallet();
+-        if(signingWallet.getPolicyType().equals(PolicyType.SINGLE_HD) || signingWallet.getPolicyType().equals(PolicyType.SINGLE_SP)) {
++        if(signingWallet.getScriptType() == P2MR) {
++            return P2MRWallet.addDummySpendingInput(transaction, signingWallet, prevTxOut);
++        } else if(signingWallet.getPolicyType().equals(PolicyType.SINGLE_HD) || signingWallet.getPolicyType().equals(PolicyType.SINGLE_SP)) {
+             ECKey pubKey = walletNode.getPubKey();
+             return signingWallet.getScriptType().addSpendingInput(signingWallet.getPolicyType(), transaction, prevTxOut, pubKey, TransactionSignature.dummy(signingWallet.getScriptType().getSignatureType()));
+         } else if(signingWallet.getPolicyType().equals(PolicyType.MULTI_HD)) {
+@@ -1566,6 +1602,14 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+         for(TransactionInput txInput : signingNodes.keySet()) {
+             WalletNode walletNode = signingNodes.get(txInput);
+             Wallet signingWallet = walletNode.getWallet();
++            if(signingWallet.getScriptType() == P2MR) {
++                Map<TransactionSignature, Keystore> p2mrSignatures = new LinkedHashMap<>();
++                if(txInput.hasWitness() && txInput.getWitness().getPushCount() >= 3) {
++                    p2mrSignatures.put(TransactionSignature.dummy(TransactionSignature.Type.SCHNORR), signingWallet.getKeystores().getFirst());
++                }
++                signedKeystores.put(txInput, p2mrSignatures);
++                continue;
++            }
+             Map<ECKey, Keystore> keystoreKeysForNode = signingWallet.getKeystores().stream()
+                     .collect(Collectors.toMap(keystore -> signingWallet.getScriptType().getOutputKey(signingWallet.getPolicyType(), keystore.getPubKey(walletNode)), Function.identity(),
+                             (u, v) -> {
+@@ -1862,6 +1906,15 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+         for(PSBTInput psbtInput : signingNodes.keySet()) {
+             WalletNode walletNode = signingNodes.get(psbtInput);
+             Wallet signingWallet = walletNode.getWallet();
++            if(signingWallet.getScriptType() == P2MR) {
++                //Post-quantum signatures are not TransactionSignatures: a signed input is shown as signed by the wallet's only keystore
++                Map<TransactionSignature, Keystore> p2mrSignatures = new LinkedHashMap<>();
++                if(P2MRWallet.isSigned(psbtInput)) {
++                    p2mrSignatures.put(TransactionSignature.dummy(TransactionSignature.Type.SCHNORR), signingWallet.getKeystores().getFirst());
++                }
++                signedKeystores.put(psbtInput, p2mrSignatures);
++                continue;
++            }
+             Map<ECKey, Keystore> keystoreKeysForNode = signingWallet.getKeystores().stream()
+                     .collect(Collectors.toMap(keystore -> signingWallet.getScriptType().getOutputKey(signingWallet.getPolicyType(), keystore.getPubKey(walletNode)), Function.identity(),
+                             (u, v) -> {
+@@ -1903,7 +1956,12 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+                 if(keystore.hasPrivateKey()) {
+                     PSBTInput psbtInput = signingEntry.getKey();
+ 
+-                    if(!psbtInput.isSigned()) {
++                    if(signingWallet.getScriptType() == P2MR) {
++                        if(!P2MRWallet.isSigned(psbtInput)) {
++                            PSBT psbt = psbtInput.getPsbt();
++                            P2MRWallet.sign(psbt, psbtInput, signingEntry.getValue(), keystore);
++                        }
++                    } else if(!psbtInput.isSigned()) {
+                         if(psbtInput.getSilentPaymentsTweak() != null && keystore.getSilentPaymentScanAddress() != null && signingWallet.getPolicyType() == PolicyType.SINGLE_SP) {
+                             ECKey spendPrivKey = keystore.getSpendPrivateKey(psbtInput.getSilentPaymentsSpendDerivations());
+                             psbtInput.signSilentPayments(spendPrivKey);
+@@ -2101,6 +2159,11 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+ 
+             WalletNode signingNode = signingNodes.get(psbtInput);
+ 
++            if((signingNode != null && signingNode.getWallet().getScriptType() == P2MR) || (signingNode == null && P2MRPSBT.hasRecords(psbtInput))) {
++                P2MRPSBT.finalizeInput(psbtInput);
++                continue;
++            }
++
+             //Transaction parent on PSBT utxo might be null in a witness tx, so get utxo tx hash and utxo index from PSBT tx input
+             TransactionOutput utxo = new TransactionOutput(null, psbtInput.getUtxo().getValue(), psbtInput.getUtxo().getScript()) {
+                 @Override
+@@ -2347,6 +2410,13 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+             throw new InvalidWalletException(scriptType.getName() + " wallets support a maximum of " + scriptType.getMaxCosigners() + " cosigners, but this wallet has " + keystores.size());
+         }
+ 
++        if(scriptType == P2MR) {
++            String reason = P2MRWallet.getUnsupportedReason(this);
++            if(reason != null) {
++                throw new InvalidWalletException(reason);
++            }
++        }
++
+         if(policyType.equals(PolicyType.SINGLE_HD) && keystores.getFirst().getExtendedPublicKey() == null) {
+             throw new InvalidWalletException(policyType + " wallet needs an extended public key");
+         }
+@@ -2494,6 +2564,7 @@ public class Wallet extends Persistable implements Comparable<Wallet> {
+         }
+         copy.setPolicyType(policyType);
+         copy.setScriptType(scriptType);
++        copy.setP2MRScheme(p2mrScheme);
+         copy.setDefaultPolicy(defaultPolicy.copy());
+         for(Keystore keystore : keystores) {
+             copy.getKeystores().add(keystore.copy());
+diff --git a/src/main/java/com/sparrowwallet/drongo/wallet/WalletNode.java b/src/main/java/com/sparrowwallet/drongo/wallet/WalletNode.java
+index 64a28d6..5724e7f 100644
+--- a/src/main/java/com/sparrowwallet/drongo/wallet/WalletNode.java
++++ b/src/main/java/com/sparrowwallet/drongo/wallet/WalletNode.java
+@@ -5,9 +5,11 @@ import com.sparrowwallet.drongo.KeyPurpose;
+ import com.sparrowwallet.drongo.address.Address;
+ import com.sparrowwallet.drongo.crypto.ChildNumber;
+ import com.sparrowwallet.drongo.crypto.ECKey;
++import com.sparrowwallet.drongo.p2mr.P2MRWallet;
+ import com.sparrowwallet.drongo.policy.PolicyType;
+ import com.sparrowwallet.drongo.protocol.HashIndex;
+ import com.sparrowwallet.drongo.protocol.Script;
++import com.sparrowwallet.drongo.protocol.ScriptType;
+ 
+ import java.util.*;
+ import java.util.stream.Collectors;
+@@ -17,6 +19,8 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
+     private String label;
+     private Address address;
+     private byte[] silentPaymentTweak;
++    //The post-quantum public key of a P2MR address, kept because it cannot be derived again without the seed
++    private byte[] p2mrPublicKey;
+     private TreeSet<WalletNode> children = new TreeSet<>();
+     private TreeSet<BlockTransactionHashIndex> transactionOutputs = new TreeSet<>();
+ 
+@@ -121,6 +125,14 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
+         this.silentPaymentTweak = silentPaymentTweak;
+     }
+ 
++    public byte[] getP2MRPublicKey() {
++        return p2mrPublicKey;
++    }
++
++    public void setP2MRPublicKey(byte[] p2mrPublicKey) {
++        this.p2mrPublicKey = p2mrPublicKey;
++    }
++
+     public Long getValue() {
+         if(transactionOutputs == null) {
+             return null;
+@@ -270,6 +282,11 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
+             return Collections.emptySet();
+         }
+ 
++        if(wallet.getScriptType() == ScriptType.P2MR && !P2MRWallet.canDeriveKeys(wallet)) {
++            //P2MR addresses come from post-quantum keys that only the decrypted seed can derive, so stay within the derived address pool
++            index = Math.min(index, P2MRWallet.getHighestDerivedIndex(this));
++        }
++
+         //Optimization to check if child nodes already monotonically increment to the desired index
+         int indexCheck = 0;
+         for(WalletNode childNode : getChildren()) {
+@@ -427,6 +444,7 @@ public class WalletNode extends Persistable implements Comparable<WalletNode> {
+         copy.setLabel(label);
+         copy.setAddress(address);
+         copy.setSilentPaymentTweak(silentPaymentTweak);
++        copy.setP2MRPublicKey(p2mrPublicKey);
+ 
+         for(WalletNode child : getChildren()) {
+             copy.children.add(child.copy(walletCopy));
+diff --git a/src/main/java/module-info.java b/src/main/java/module-info.java
+index 15e3f9b..f54498f 100644
+--- a/src/main/java/module-info.java
++++ b/src/main/java/module-info.java
+@@ -22,5 +22,6 @@ open module com.sparrowwallet.drongo {
+     exports com.sparrowwallet.drongo.wallet.bip93;
+     exports com.sparrowwallet.drongo.wallet.slip39;
+     exports com.sparrowwallet.drongo.silentpayments;
++    exports com.sparrowwallet.drongo.p2mr;
+     exports org.bitcoin;
+ }
+\ No newline at end of file
+diff --git a/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRWalletTest.java b/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRWalletTest.java
+new file mode 100644
+index 0000000..100fe90
+--- /dev/null
++++ b/src/test/java/com/sparrowwallet/drongo/p2mr/P2MRWalletTest.java
+@@ -0,0 +1,304 @@
++package com.sparrowwallet.drongo.p2mr;
++
++import com.sparrowwallet.drongo.KeyDerivation;
++import com.sparrowwallet.drongo.KeyPurpose;
++import com.sparrowwallet.drongo.Network;
++import com.sparrowwallet.drongo.Utils;
++import com.sparrowwallet.drongo.address.Address;
++import com.sparrowwallet.drongo.crypto.ECKey;
++import com.sparrowwallet.drongo.crypto.Key;
++import com.sparrowwallet.drongo.crypto.SchnorrSignature;
++import com.sparrowwallet.drongo.crypto.ScryptKeyDeriver;
++import com.sparrowwallet.drongo.policy.Policy;
++import com.sparrowwallet.drongo.policy.PolicyType;
++import com.sparrowwallet.drongo.protocol.*;
++import com.sparrowwallet.drongo.psbt.PSBT;
++import com.sparrowwallet.drongo.psbt.PSBTInput;
++import com.sparrowwallet.drongo.wallet.*;
++import org.junit.jupiter.api.AfterEach;
++import org.junit.jupiter.api.Assertions;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import java.util.*;
++
++/**
++ * P2MR wallets: schemes, address derivation, the address pool and PSBT signing.
++ * Expected addresses come from integrations/_reference/btcx_p2mr.py in yoniassia/Bitcoin2x for the BIP39 test mnemonic below.
++ */
++public class P2MRWalletTest {
++    private static final String MNEMONIC = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
++
++    //scheme, receive/0 regtest address, change/3 regtest address
++    private static final String[][] ADDRESSES = {
++            {"mldsa87", "bcrt1zsd9ffr92jtvundjf0p89depf2nxf5c3v74tz3jjtpkm02q9hy2fqc5jwhw", "bcrt1zwr90mjveluvgl9ru9zmdkmh49yzsv2ehzy6mvkk4jdueh9lzdj8s2ejpep"},
++            {"mldsa44", "bcrt1z963k4p62vezufjtzkyccm5f0msqmp9ll6xqf54xlugm09exdztkqvwrzaw", "bcrt1ze94xx759dn92aamrc2ekz4rtv60879fddzzq7cafggsyrn3fh27q8dg0jx"},
++            {"slhdsa128s", "bcrt1zlzyt82lxexg7gej4ns4z2xqndjwsancvy7fvxly0uaaetvpul8kspcr8cm", "bcrt1z3q6y3flaggx2c43ze2apcv08xxjse49fs0gcx68d2nxwshlxyngs6s83hf"},
++            {"hybrid-mldsa87", "bcrt1ztqt23zjxgfyvszmcam4fxu2tc9upc523ys4jtf9hqtcszt5yw6sqct4wtg", "bcrt1zt9gjdethl636th0rkwq9llce33zf0vhqan5lppd05kwtpvmrgg2s6vw2vk"},
++            {"hybrid-mldsa44", "bcrt1zlw63hhkp6mmd0ut284cdkcfrwv9kuapdke8dmn29dzxkgtsjqqmq424xhs", "bcrt1z5vvutkhgmp7vq6ra7pjhxvchvh9fj8ecj9gmt6jct7uj9hqs536q2qlh7z"},
++            {"hybrid-slhdsa128s", "bcrt1zvx272egnmsym3nanaeuk9ragy9f5rvpm8trfzkrra4pv3g9q7m3q9qzvl4", "bcrt1z80jthtavp66a0ajsgcn9hakpq5nh3fnm2zfm4altlmsqs6s6yzwsw9nnuv"}
++    };
++
++    //integrations/vectors/btcx-wallet-vectors.json input_size
++    private static final Object[][] INPUT_SIZES = {
++            {"mldsa87", 7265, 1858}, {"mldsa44", 3778, 986}, {"slhdsa128s", 7930, 2024},
++            {"hybrid-mldsa87", 7364, 1882}, {"hybrid-mldsa44", 3877, 1011}, {"hybrid-slhdsa128s", 8029, 2049}
++    };
++
++    @BeforeEach
++    public void setUp() {
++        Network.set(Network.REGTEST);
++    }
++
++    @AfterEach
++    public void tearDown() {
++        Network.set(null);
++    }
++
++    static Wallet createWallet(P2MRScheme scheme) throws MnemonicException {
++        DeterministicSeed seed = new DeterministicSeed(MNEMONIC, "", 0, DeterministicSeed.Type.BIP39);
++        Wallet wallet = new Wallet("p2mr-" + scheme.getName());
++        wallet.setPolicyType(PolicyType.SINGLE_HD);
++        wallet.setScriptType(ScriptType.P2MR);
++        wallet.setP2MRScheme(scheme);
++        wallet.getKeystores().add(Keystore.fromSeed(seed, PolicyType.SINGLE_HD, KeyDerivation.parsePath("m/360'/1'/0'")));
++        wallet.setDefaultPolicy(Policy.getPolicy(PolicyType.SINGLE_HD, ScriptType.P2MR, wallet.getKeystores(), 1));
++        wallet.setGapLimit(5);
++        wallet.setStoredBlockHeight(106);
++        return wallet;
++    }
++
++    @Test
++    public void slhdsaMatchesNodePinnedVector() {
++        //core/src/test/pqc_tests.cpp pinned_vectors: seed 00..1f, message 80..9f
++        byte[] seed = new byte[32];
++        byte[] msg = new byte[32];
++        for(int i = 0; i < 32; i++) {
++            seed[i] = (byte)i;
++            msg[i] = (byte)(0x80 + i);
++        }
++        Assertions.assertEquals("cecfd2bcd627a3a87a18d33484a1b905210f67f0626f9653de0422b51b8cce29aa882579ef2dfe701ab37ff70c2d74f7", Utils.bytesToHex(PQKey.expandSeed(PQKey.Algorithm.SLHDSA128S, seed)));
++        PQKey key = PQKey.fromSeed(PQKey.Algorithm.SLHDSA128S, seed);
++        Assertions.assertEquals("aa882579ef2dfe701ab37ff70c2d74f7076b1e8de03503ef59c5f90de4a4046d", Utils.bytesToHex(key.getPublicKey()));
++        byte[] sig = key.sign(msg);
++        Assertions.assertEquals(7856, sig.length);
++        Assertions.assertEquals("719762c3017b2bb65dbad7a316bd389ffbc7ae21586600c785121baa52b91744", Utils.bytesToHex(Sha256Hash.hash(sig)), "deterministic SLH-DSA must match the node");
++        Assertions.assertTrue(PQKey.verify(key.getPublicKey(), sig, msg));
++        Assertions.assertFalse(PQKey.verify(key.getPublicKey(), sig, new byte[32]));
++        Assertions.assertEquals(PQKey.Algorithm.SLHDSA128S, P2MR.parseKeyElement(P2MR.keyElement(PQKey.Algorithm.SLHDSA128S, key.getPublicKey())));
++    }
++
++    @Test
++    public void schemeSizes() {
++        for(Object[] v : INPUT_SIZES) {
++            P2MRScheme scheme = P2MRScheme.fromName((String)v[0]);
++            Assertions.assertEquals(v[1], scheme.getWitnessSize(), scheme.getName());
++            Assertions.assertEquals(v[2], scheme.getInputVbytes(), scheme.getName());
++        }
++        byte[] pk = new byte[PQKey.Algorithm.MLDSA44.publicKeySize];
++        P2MR hybrid = new P2MR(PQKey.Algorithm.MLDSA44, pk, new byte[32]);
++        Assertions.assertEquals(P2MRScheme.HYBRID_MLDSA44.getLeafScriptSize(), hybrid.getLeafScript().length);
++        Assertions.assertEquals(P2MRScheme.HYBRID_MLDSA44.getWitnessSize(), hybrid.getWitnessSize(SigHash.DEFAULT));
++        Assertions.assertEquals(P2MRScheme.HYBRID_MLDSA44, hybrid.getScheme());
++        Assertions.assertEquals(2, P2MRPSBT.getLeafKeys(hybrid.getLeafScript(), P2MR.LEAF_VERSION_PQ_TAPSCRIPT).size());
++        Assertions.assertEquals(0, P2MRPSBT.getLeafKeys(hybrid.getLeafScript(), P2MR.LEAF_VERSION_TAPSCRIPT).size() - 1, "only the Schnorr key counts in a 0xc0 leaf");
++    }
++
++    @Test
++    public void walletAddressesMatchReference() throws Exception {
++        for(String[] v : ADDRESSES) {
++            Wallet wallet = createWallet(P2MRScheme.fromName(v[0]));
++            Assertions.assertDoesNotThrow(wallet::checkWallet, v[0]);
++            WalletNode receive0 = wallet.getFreshNode(KeyPurpose.RECEIVE);
++            Assertions.assertEquals(v[1], receive0.getAddress().toString(), v[0]);
++            Assertions.assertEquals(ScriptType.P2MR, receive0.getAddress().getScriptType());
++            Assertions.assertNotNull(receive0.getP2MRPublicKey());
++            WalletNode change3 = node(wallet, KeyPurpose.CHANGE, 3);
++            Assertions.assertEquals(v[2], change3.getAddress().toString(), v[0]);
++            Assertions.assertEquals("addr(" + v[1] + ")", wallet.getOutputDescriptor(receive0));
++            Assertions.assertEquals(receive0.getAddress(), receive0.getOutputScript().getToAddress(), "P2MR outputs resolve to their address");
++            Assertions.assertEquals(P2MRScheme.fromName(v[0]).getInputWeightUnits(), wallet.getInputWeightUnits());
++        }
++    }
++
++    @Test
++    public void unsupportedWallets() throws Exception {
++        Wallet wallet = createWallet(P2MRScheme.DEFAULT);
++        wallet.getKeystores().getFirst().setKeyDerivation(new KeyDerivation(wallet.getKeystores().getFirst().getKeyDerivation().getMasterFingerprint(), "m/84'/1'/0'"));
++        Assertions.assertFalse(wallet.isValid(), "P2MR wallets use m/360'/coin'/account'");
++        Wallet watchOnly = createWallet(P2MRScheme.DEFAULT);
++        watchOnly.getKeystores().getFirst().setSeed(null);
++        Assertions.assertNotNull(P2MRWallet.getUnsupportedReason(watchOnly));
++        Assertions.assertFalse(watchOnly.isValid(), "P2MR wallets need a seed");
++        Network.set(Network.MAINNET);
++        Assertions.assertFalse(ScriptType.getAddressableScriptTypes(PolicyType.SINGLE_HD).contains(ScriptType.P2MR));
++        Network.set(Network.BTCXTEST);
++        Assertions.assertTrue(ScriptType.getAddressableScriptTypes(PolicyType.SINGLE_HD).contains(ScriptType.P2MR));
++        Assertions.assertFalse(Network.REGTEST.isP2MREnforced());
++        Assertions.assertTrue(Network.REGTEST.isP2MRAvailable());
++        Assertions.assertFalse(Network.SIGNET.isP2MRAvailable());
++    }
++
++    @Test
++    public void addressPool() throws Exception {
++        Wallet wallet = createWallet(P2MRScheme.MLDSA44);
++        int derived = P2MRWallet.extendAddressPool(wallet);
++        Assertions.assertEquals(2 * wallet.getGapLimit() * P2MRWallet.POOL_GAP_MULTIPLE, derived);
++        Assertions.assertEquals(0, P2MRWallet.extendAddressPool(wallet));
++        String receive0 = wallet.getFreshNode(KeyPurpose.RECEIVE).getAddress().toString();
++
++        Key key = new ScryptKeyDeriver().deriveKey("password");
++        wallet.encrypt(key);
++        Assertions.assertFalse(P2MRWallet.canDeriveKeys(wallet));
++        WalletNode receive = wallet.getNode(KeyPurpose.RECEIVE);
++        int highest = P2MRWallet.getHighestDerivedIndex(receive);
++        Assertions.assertEquals(wallet.getGapLimit() * P2MRWallet.POOL_GAP_MULTIPLE - 1, highest);
++        Assertions.assertTrue(receive.fillToIndex(highest + 10).isEmpty(), "no address may be made up without the seed");
++        Assertions.assertThrows(IllegalStateException.class, () -> P2MRWallet.getP2MR(wallet, new WalletNode(wallet, KeyPurpose.RECEIVE, highest + 1)));
++        Assertions.assertEquals(receive0, wallet.getFreshNode(KeyPurpose.RECEIVE).getAddress().toString());
++        Assertions.assertFalse(P2MRWallet.isAddressPoolLow(wallet));
++
++        //Use the whole pool: the fresh node is then the last derived one, and the wallet says the pool is low
++        for(WalletNode child : receive.getChildren()) {
++            child.getTransactionOutputs().add(new BlockTransactionHashIndex(Sha256Hash.ZERO_HASH, 1, new Date(), 0L, child.getIndex(), 1000L));
++        }
++        Assertions.assertEquals(highest, wallet.getFreshNode(KeyPurpose.RECEIVE).getIndex());
++        Assertions.assertTrue(P2MRWallet.isAddressPoolLow(wallet));
++
++        //Unlock a copy, extend it there and bring the new addresses back, as the app does after the password is entered
++        Wallet copy = wallet.copy();
++        copy.decrypt(key);
++        Assertions.assertTrue(P2MRWallet.extendAddressPool(copy) > 0);
++        int copied = P2MRWallet.copyAddressPool(copy, wallet);
++        Assertions.assertTrue(copied >= wallet.getGapLimit() * P2MRWallet.POOL_GAP_MULTIPLE);
++        Assertions.assertFalse(P2MRWallet.isAddressPoolLow(wallet));
++        Assertions.assertEquals(highest + 1, wallet.getFreshNode(KeyPurpose.RECEIVE).getIndex());
++        Assertions.assertEquals(node(copy, KeyPurpose.RECEIVE, highest + 1).getAddress(), wallet.getFreshNode(KeyPurpose.RECEIVE).getAddress());
++    }
++
++    private static WalletNode node(Wallet wallet, KeyPurpose keyPurpose, int index) {
++        WalletNode purposeNode = wallet.getNode(keyPurpose);
++        purposeNode.fillToIndex(wallet, index);
++        return purposeNode.getChildren().stream().filter(child -> child.getIndex() == index).findFirst().orElseThrow();
++    }
++
++    /** The PSBT_GLOBAL_VERSION record, 0 if absent. */
++    private static int psbtVersion(PSBT psbt) {
++        String hex = Utils.bytesToHex(psbt.serialize());
++        return hex.contains("01fb0402000000") ? 2 : 0;
++    }
++
++    private static Transaction fund(Wallet wallet, WalletNode node, long value) {
++        Transaction funding = new Transaction();
++        funding.addInput(Sha256Hash.ZERO_HASH, 0, new Script(new byte[0]));
++        funding.addOutput(value, node.getAddress());
++        wallet.updateTransactions(Map.of(funding.getTxId(), new BlockTransaction(funding.getTxId(), 100, new Date(), 0L, funding)));
++        node.getTransactionOutputs().add(new BlockTransactionHashIndex(funding.getTxId(), 100, new Date(), 0L, 0, value));
++        return funding;
++    }
++
++    private static PSBT createPSBT(Wallet wallet, Address payTo, long amount, double feeRate) throws InsufficientFundsException {
++        TransactionParameters params = new TransactionParameters(List.of(new PriorityUtxoSelector(106)), Collections.emptyList(),
++                List.of(new Payment(payTo, "test", amount, false)), Collections.emptyList(), Collections.emptySet(), feeRate, 1.0d, 1.0d, null, 106, false, false, true);
++        return wallet.createWalletTransaction(params).createPSBT();
++    }
++
++    @Test
++    public void signAndFinalisePSBT() throws Exception {
++        for(P2MRScheme scheme : List.of(P2MRScheme.MLDSA44, P2MRScheme.HYBRID_MLDSA44, P2MRScheme.SLHDSA128S)) {
++            Wallet wallet = createWallet(scheme);
++            P2MRWallet.extendAddressPool(wallet);
++            WalletNode node = wallet.getFreshNode(KeyPurpose.RECEIVE);
++            fund(wallet, node, 1_000_000L);
++            Address payTo = Address.fromString("bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080");
++            double feeRate = 2.0;
++            PSBT psbt = createPSBT(wallet, payTo, 500_000L, feeRate);
++            Assertions.assertEquals(2, psbtVersion(psbt), "Sparrow creates PSBT v2 by default, like Bitcoin Core");
++            PSBTInput psbtInput = psbt.getPsbtInputs().getFirst();
++            Assertions.assertNotNull(psbtInput.getUtxo());
++            List<P2MRPSBT.Leaf> leaves = P2MRPSBT.getLeaves(psbtInput);
++            Assertions.assertEquals(1, leaves.size(), "the unsigned PSBT records the leaf for external signers (p2mrsignpsbt)");
++            P2MR p2mr = P2MRWallet.getP2MR(wallet, node);
++            Assertions.assertArrayEquals(p2mr.getLeafScript(), leaves.getFirst().leafScript());
++            Assertions.assertArrayEquals(p2mr.getControlBlock(), leaves.getFirst().controlBlock());
++
++            //Survives serialization in both PSBT versions
++            PSBT reparsed = PSBT.fromString(psbt.toBase64String());
++            Assertions.assertEquals(1, P2MRPSBT.getLeaves(reparsed.getPsbtInputs().getFirst()).size());
++            Assertions.assertEquals(1, P2MRPSBT.getLeaves(PSBT.fromString(Base64.getEncoder().encodeToString(psbt.serialize(false, true))).getPsbtInputs().getFirst()).size(), "kept without xpubs");
++            Assertions.assertEquals(1, P2MRPSBT.getLeaves(psbt.getPublicCopy().getPsbtInputs().getFirst()).size(), "kept in public copies");
++            Assertions.assertEquals(1, P2MRPSBT.getLeaves(PSBT.fromString(psbt.getForExport().toBase64String()).getPsbtInputs().getFirst()).size(), "kept in v0 exports");
++            reparsed.convertVersion(0);
++            PSBT v0 = PSBT.fromString(reparsed.toBase64String());
++            Assertions.assertEquals(0, psbtVersion(v0));
++            Assertions.assertEquals(1, P2MRPSBT.getLeaves(v0.getPsbtInputs().getFirst()).size());
++
++            Assertions.assertTrue(wallet.canSign(v0));
++            Assertions.assertTrue(wallet.getSignedKeystores(v0).get(v0.getPsbtInputs().getFirst()).isEmpty());
++            Assertions.assertFalse(v0.isSigned());
++            wallet.sign(v0);
++            Assertions.assertTrue(v0.isSigned(), "a PSBT whose P2MR inputs carry every signature record is signed");
++            PSBTInput signedInput = v0.getPsbtInputs().getFirst();
++            Assertions.assertEquals(scheme.isHybrid() ? 2 : 1, P2MRPSBT.getSignatureCount(signedInput));
++            Assertions.assertTrue(P2MRWallet.isSigned(signedInput));
++            Assertions.assertEquals(1, wallet.getSignedKeystores(v0).get(signedInput).size());
++
++            //A copy that keeps only the signature records finalizes outside the wallet too, as with a PSBT signed by the node
++            PSBT external = PSBT.fromString(v0.toBase64String());
++            Assertions.assertTrue(P2MRPSBT.finalizeInput(external.getPsbtInputs().getFirst()));
++
++            wallet.finalise(v0);
++            Assertions.assertTrue(v0.isFinalized());
++            Assertions.assertFalse(P2MRPSBT.hasRecords(v0.getPsbtInputs().getFirst()), "finalizing drops the btcx records");
++            Transaction tx = v0.extractTransaction();
++            List<byte[]> witness = tx.getInputs().getFirst().getWitness().getPushes();
++            Assertions.assertEquals(scheme.isHybrid() ? 4 : 3, witness.size());
++            Assertions.assertEquals(scheme.getAlgorithm().signatureSize, witness.get(0).length, "SIGHASH_DEFAULT adds no hash type byte");
++            Sha256Hash sighash = p2mr.getSignatureHash(tx, 0, List.of(new TransactionOutput(null, 1_000_000L, node.getOutputScript())), SigHash.DEFAULT);
++            Assertions.assertTrue(PQKey.verify(scheme.getAlgorithm(), p2mr.getPublicKey(), witness.get(0), sighash.getBytes()), scheme.getName());
++            if(scheme.isHybrid()) {
++                Assertions.assertTrue(SchnorrSignature.decode(witness.get(1)).verify(sighash.getBytes(), p2mr.getXOnlyKey()));
++            }
++            Assertions.assertArrayEquals(p2mr.getLeafScript(), witness.get(witness.size() - 2));
++            Assertions.assertArrayEquals(p2mr.getControlBlock(), witness.get(witness.size() - 1));
++
++            //The fee was estimated from the real witness size
++            long fee = 1_000_000L - tx.getOutputs().stream().mapToLong(TransactionOutput::getValue).sum();
++            Assertions.assertTrue(Math.abs(fee - tx.getVirtualSize() * feeRate) <= 2 * feeRate, scheme.getName() + " fee " + fee + " for vsize " + tx.getVirtualSize());
++            Assertions.assertTrue(tx.getVirtualSize() >= scheme.getInputVbytes(), scheme.getName());
++            Assertions.assertEquals(1, wallet.getSignedKeystores(tx).get(tx.getInputs().getFirst()).size());
++        }
++    }
++
++    @Test
++    public void encryptedWalletExportsLeavesAndSignsDecrypted() throws Exception {
++        Wallet wallet = createWallet(P2MRScheme.HYBRID_MLDSA44);
++        P2MRWallet.extendAddressPool(wallet);
++        WalletNode node = wallet.getFreshNode(KeyPurpose.RECEIVE);
++        fund(wallet, node, 300_000L);
++        Key key = new ScryptKeyDeriver().deriveKey("password");
++        wallet.encrypt(key);
++        PSBT psbt = createPSBT(wallet, node.getAddress(), 100_000L, 1.0);
++        Assertions.assertEquals(1, P2MRPSBT.getLeaves(psbt.getPsbtInputs().getFirst()).size(), "cached keys give the leaf without the seed");
++        Wallet decrypted = wallet.copy();
++        decrypted.decrypt(key);
++        decrypted.sign(psbt);
++        decrypted.finalise(psbt);
++        Assertions.assertTrue(psbt.isFinalized());
++        Assertions.assertEquals(4, psbt.extractTransaction().getInputs().getFirst().getWitness().getPushes().size());
++    }
++
++    @Test
++    public void leafKeysOfOtherScripts() {
++        byte[] pk = new byte[PQKey.Algorithm.SLHDSA128S.publicKeySize];
++        P2MR single = new P2MR(PQKey.Algorithm.SLHDSA128S, pk);
++        List<byte[]> keys = P2MRPSBT.getLeafKeys(single.getLeafScript(), P2MR.LEAF_VERSION_PQ_TAPSCRIPT);
++        Assertions.assertEquals(1, keys.size());
++        Assertions.assertArrayEquals(single.getKeyElement(), keys.getFirst());
++        //A Schnorr-only BIP 342 leaf: <xonly> OP_CHECKSIG
++        ECKey ecKey = ECKey.fromPrivate(Utils.hexToBytes("0000000000000000000000000000000000000000000000000000000000000003"));
++        byte[] script = P2MR.concat(P2MR.pushData(ecKey.getPubKeyXCoord()), new byte[]{(byte)ScriptOpCodes.OP_CHECKSIG});
++        Assertions.assertEquals(1, P2MRPSBT.getLeafKeys(script, P2MR.LEAF_VERSION_TAPSCRIPT).size());
++        Assertions.assertTrue(P2MRPSBT.getLeafKeys(new byte[]{0x4d, 0x10}, P2MR.LEAF_VERSION_PQ_TAPSCRIPT).isEmpty(), "truncated scripts have no keys");
++    }
++}
+-- 
+2.43.0
+
