@@ -76,9 +76,9 @@ jobs:
         run: cargo test --release --locked
 
   drongo:
-    name: Sparrow (drongo) patch
+    name: Sparrow and drongo patches
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -91,8 +91,8 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-drongo-${{ runner.os }}-${{ hashFiles('integrations/sparrow/drongo/upstream.env', 'integrations/sparrow/drongo/patches/**') }}
-          restore-keys: gradle-drongo-${{ runner.os }}-
+          key: gradle-sparrow-${{ runner.os }}-${{ hashFiles('integrations/sparrow/drongo/upstream.env', 'integrations/sparrow/drongo/patches/**', 'integrations/sparrow/upstream.env', 'integrations/sparrow/patches/**') }}
+          restore-keys: gradle-sparrow-${{ runner.os }}-
       - name: Apply
         run: |
           integrations/tools/apply.sh integrations/sparrow/drongo "$WORK"
@@ -102,6 +102,13 @@ jobs:
         run: |
           ./gradlew -q testClasses || { sleep 60; ./gradlew -q testClasses; }   # one retry of the download step for a Maven Central 429
           ./gradlew test
+      - name: Sparrow tests (all, with the P2MR GUI smoke test under Xvfb)
+        working-directory: work/sparrow
+        run: |
+          git submodule update --init lark
+          rm -rf drongo && cp -r ../drongo drongo
+          ./gradlew -q compileTestJava || { sleep 60; ./gradlew -q compileTestJava; }
+          xvfb-run -a ./gradlew :test
 
   ckpool:
     name: ckpool patch
