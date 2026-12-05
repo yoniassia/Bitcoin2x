@@ -1,0 +1,3478 @@
+From ca64cb453d8b6ced29217f0ad92463a8b11d1a76 Mon Sep 17 00:00:00 2001
+From: btcx <btcx@localhost>
+Date: Sat, 5 Dec 2026 21:08:34 +0000
+Subject: [PATCH 2/3] Add the P2MR post-quantum wallet type (BIP 360, test
+ networks only)
+
+A new wallet type, 'p2mr', for BIP 360 Pay-to-Merkle-Root outputs spent with
+the BTCX post-quantum leaf (OP_CHECKSIGPQ, leaf version 0xc2). Only on
+--btcxtest and --regtest; creating or opening one anywhere else is refused.
+
+* electrum/p2mr.py: the six wallet schemes (ML-DSA-87 default, ML-DSA-44,
+  SLH-DSA-SHA2-128s, and the hybrid Schnorr + each), the hybrid template,
+  leaf parsing, witness assembly, per-scheme input sizes, and the PSBT
+  proprietary 'btcx' records. electrum/slhdsa.py: SLH-DSA-SHA2-128s in
+  pure Python.
+* keystore.P2MR_KeyStore: Electrum or BIP 39 seed and passphrase, encrypted
+  like any software keystore, plus the scheme. wallet.P2MR_Wallet: no xpubs,
+  so a pool of addresses (2 x gap limit past the last used) is derived while
+  the seed is available (creation, signing, unlocking, an explicit
+  extend_address_pool) and its public keys stored; when the wallet is locked
+  and the pool is exhausted it stops instead of inventing addresses.
+  create_p2mr_wallet(), create/restore --p2mr_scheme.
+* transaction: PartialTxInput carries the btcx leaf and signature records
+  (parse, serialize, combine, finalize to final_script_witness, size hint),
+  a leaf record must commit to the spent output, and PSBT version 2
+  (BIP 370) is imported by converting it to version 0.
+* wizard: UI-agnostic flow for the new wallet type (seed, scheme, password).
+* tests: shared wallet vectors (single key, SLH-DSA, hybrid, input sizes),
+  wallets per scheme, pool, signing with independent verification, fee
+  estimates, RBF, PSBT export/import/v2, wizard logic, and a regtest
+  end-to-end test against a BTCX node (BITCOIND=...) that also round-trips
+  PSBTs through p2mrupdatepsbt, p2mrsignpsbt and p2mrfinalizepsbt.
+---
+ electrum/commands.py         |  39 +-
+ electrum/keystore.py         | 133 +++++-
+ electrum/p2mr.py             | 414 ++++++++++++++++-
+ electrum/slhdsa.py           | 365 +++++++++++++++
+ electrum/transaction.py      | 210 ++++++++-
+ electrum/wallet.py           | 332 +++++++++++++-
+ electrum/wizard.py           |  49 +-
+ tests/btcx-p2mr-vectors.json | 350 ++++++++++++++-
+ tests/test_p2mr_regtest.py   | 277 ++++++++++++
+ tests/test_p2mr_wallet.py    | 850 +++++++++++++++++++++++++++++++++++
+ 10 files changed, 2985 insertions(+), 34 deletions(-)
+ create mode 100644 electrum/slhdsa.py
+ create mode 100644 tests/test_p2mr_regtest.py
+ create mode 100644 tests/test_p2mr_wallet.py
+
+diff --git a/electrum/commands.py b/electrum/commands.py
+index a6e2b5f61..c70ee7c2b 100644
+--- a/electrum/commands.py
++++ b/electrum/commands.py
+@@ -63,7 +63,7 @@ from . import transaction
+ from .invoices import Invoice, PR_PAID, PR_UNPAID, PR_EXPIRED
+ from .synchronizer import Notifier
+ from .wallet import (
+-    Abstract_Wallet, create_new_wallet, restore_wallet_from_text, Deterministic_Wallet, BumpFeeStrategy,
++    Abstract_Wallet, create_new_wallet, create_p2mr_wallet, restore_wallet_from_text, Deterministic_Wallet, BumpFeeStrategy,
+     Imported_Wallet
+ )
+ from .address_synchronizer import TX_HEIGHT_LOCAL
+@@ -301,14 +301,29 @@ class Commands(Logger):
+         return await self.daemon._stop_wallet(wallet_path)
+ 
+     @command('')
+-    async def create(self, passphrase=None, password=None, encrypt_file=True, seed_type=None, wallet_path=None):
++    async def create(self, passphrase=None, password=None, encrypt_file=True, seed_type=None, wallet_path=None,
++                     p2mr_scheme=None):
+         """Create a new wallet.
+         If you want to be prompted for an argument, type '?' or ':' (concealed)
+ 
+         arg:str:passphrase:Seed extension
+         arg:str:seed_type:The type of wallet to create, e.g. 'standard' or 'segwit'
+         arg:bool:encrypt_file:Whether the file on disk should be encrypted with the provided password
+-        """
++        arg:str:p2mr_scheme:Create a post-quantum BIP 360 (P2MR) wallet instead (btcxtest and regtest only): mldsa87, mldsa44, slhdsa128s, hybrid-mldsa87, hybrid-mldsa44 or hybrid-slhdsa128s
++        """
++        if p2mr_scheme:
++            d = create_p2mr_wallet(
++                path=wallet_path,
++                scheme=p2mr_scheme,
++                passphrase=passphrase,
++                password=password,
++                encrypt_file=encrypt_file,
++                config=self.config)
++            return {
++                'seed': d['seed'],
++                'path': d['wallet'].storage.get_path(),
++                'msg': d['msg'],
++            }
+         d = create_new_wallet(
+             path=wallet_path,
+             passphrase=passphrase,
+@@ -323,7 +338,7 @@ class Commands(Logger):
+         }
+ 
+     @command('')
+-    async def restore(self, text, passphrase=None, password=None, encrypt_file=True, wallet_path=None):
++    async def restore(self, text, passphrase=None, password=None, encrypt_file=True, wallet_path=None, p2mr_scheme=None):
+         """Restore a wallet from text. Text can be a seed phrase, a master
+         public key, a master private key, a list of bitcoin addresses
+         or bitcoin private keys.
+@@ -332,7 +347,21 @@ class Commands(Logger):
+         arg:str:text:seed phrase
+         arg:str:passphrase:Seed extension
+         arg:bool:encrypt_file:Whether the file on disk should be encrypted with the provided password
+-        """
++        arg:str:p2mr_scheme:Restore a post-quantum BIP 360 (P2MR) wallet from an Electrum seed or BIP 39 mnemonic (btcxtest and regtest only): mldsa87, mldsa44, slhdsa128s, hybrid-mldsa87, hybrid-mldsa44 or hybrid-slhdsa128s
++        """
++        if p2mr_scheme:
++            d = create_p2mr_wallet(
++                path=wallet_path,
++                scheme=p2mr_scheme,
++                seed=text,
++                passphrase=passphrase,
++                password=password,
++                encrypt_file=encrypt_file,
++                config=self.config)
++            return {
++                'path': d['wallet'].storage.get_path(),
++                'msg': d['msg'],
++            }
+         # TODO create a separate command that blocks until wallet is synced
+         d = restore_wallet_from_text(
+             text,
+diff --git a/electrum/keystore.py b/electrum/keystore.py
+index cf1481045..3de907ffb 100644
+--- a/electrum/keystore.py
++++ b/electrum/keystore.py
+@@ -749,6 +749,137 @@ class BIP32_KeyStore(Xpub, Deterministic_KeyStore):
+         return node.to_xprv()
+ 
+ 
++class P2MR_KeyStore(Deterministic_KeyStore):
++    """Keystore of a BIP 360 P2MR wallet with post-quantum keys (BTCX profile, see electrum/p2mr.py).
++
++    Holds the wallet's seed (an Electrum seed or a BIP 39 mnemonic) and passphrase, encrypted like in other
++    software keystores, and the signature scheme. There is no xpub: post-quantum keys come from a hash-only
++    derivation of the root seed, so addresses can only be derived while the seed is decrypted. The wallet
++    derives a pool of addresses in advance and stores their public data; see wallet.P2MR_Wallet.
++    """
++
++    type = 'p2mr'
++
++    def __init__(self, d: dict):
++        Deterministic_KeyStore.__init__(self, d)
++        self.scheme = d.get('scheme', 'mldsa87')
++        self.account = int(d.get('account', 0))
++        self.root_fingerprint = d.get('root_fingerprint')  # type: Optional[str]  # hex, BIP 32 root key fingerprint
++
++    def dump(self):
++        d = Deterministic_KeyStore.dump(self)
++        d['scheme'] = self.scheme
++        d['account'] = self.account
++        d['root_fingerprint'] = self.root_fingerprint
++        return d
++
++    def format_seed(self, seed):
++        return ' '.join(seed.split())
++
++    def set_seed(self, seed: str, *, seed_type: str, passphrase: Optional[str]) -> None:
++        """seed_type: an Electrum seed type ('standard', 'segwit') or 'bip39'."""
++        from . import p2mr
++        if seed_type not in ('standard', 'segwit', 'bip39'):
++            raise BitcoinException(f'unsupported seed type for a P2MR wallet: {seed_type!r}')
++        self.seed = self.format_seed(seed)
++        self.passphrase = passphrase or ''
++        self._seed_type = seed_type
++        self.root_fingerprint = self._calc_root_fingerprint(p2mr.root_seed_from_keystore(self, None))
++
++    @staticmethod
++    def _calc_root_fingerprint(root_seed: bytes) -> str:
++        return BIP32Node.from_rootseed(root_seed, xtype='standard').calc_fingerprint_of_this_node().hex()
++
++    def get_root_seed(self, password) -> bytes:
++        """The BIP 32 root seed the post-quantum and Schnorr keys derive from. Raises InvalidPassword."""
++        from . import p2mr
++        try:
++            root_seed = p2mr.root_seed_from_keystore(self, password)
++        except (CiphertextFormatError, UnicodeDecodeError) as e:
++            raise InvalidPassword() from e
++        if self.root_fingerprint and self._calc_root_fingerprint(root_seed) != self.root_fingerprint:
++            raise InvalidPassword()
++        return root_seed
++
++    @also_test_none_password
++    def check_password(self, password):
++        self.get_root_seed(password)
++
++    def update_password(self, old_password, new_password):
++        self.check_password(old_password)
++        if new_password == '':
++            new_password = None
++        decoded = self.get_seed(old_password)
++        self.seed = pw_encode(decoded, new_password, version=PW_HASH_VERSION_LATEST)
++        if self.passphrase:
++            decoded = self.get_passphrase(old_password)
++            self.passphrase = pw_encode(decoded, new_password, version=PW_HASH_VERSION_LATEST)
++        self.pw_hash_version = PW_HASH_VERSION_LATEST
++
++    def get_type_text(self):
++        from . import p2mr
++        return f'p2mr {p2mr.SCHEME_NAMES.get(self.scheme, self.scheme)}'
++
++    def derive_outputs(self, password, ranges: Sequence[Tuple[int, int, int]]):
++        """[(change, index, P2MROutput)] for every (change, start, stop) range; the seed is decrypted once."""
++        from . import p2mr
++        root_seed = self.get_root_seed(password)
++        root_node = BIP32Node.from_rootseed(root_seed, xtype='standard') if p2mr.scheme_is_hybrid(self.scheme) else None
++        out = []
++        for change, start, stop in ranges:
++            for index in range(start, stop):
++                keys = p2mr.derive_scheme_keys(root_seed, self.scheme, change, index, account=self.account, _root_node=root_node)
++                out.append((change, index, keys.output()))
++        return out
++
++    def derive_keys(self, root_seed: bytes, change: int, index: int):
++        from . import p2mr
++        return p2mr.derive_scheme_keys(root_seed, self.scheme, change, index, account=self.account)
++
++    def get_private_key(self, sequence, password):
++        raise UserFacingException(_("Post-quantum P2MR keys cannot be exported as private keys."))
++
++    def sign_message(self, sequence, message, password, *, script_type=None) -> bytes:
++        raise UserFacingException(_("Message signing is not supported for post-quantum P2MR wallets."))
++
++    def decrypt_message(self, sequence, message, password) -> bytes:
++        raise UserFacingException(_("Message encryption is not supported for post-quantum P2MR wallets."))
++
++    def get_pubkey_derivation(self, pubkey, txinout, *, only_der_suffix=True):
++        return None
++
++    def get_pubkey_provider(self, sequence):
++        return None
++
++    def can_sign_txin(self, txin, *, ignore_watching_only: bool = False) -> bool:
++        if not ignore_watching_only and self.is_watching_only():
++            return False
++        return isinstance(txin, PartialTxInput) and txin.p2mr_path is not None and not txin.is_complete()
++
++    def can_sign(self, tx, *, ignore_watching_only: bool = False) -> bool:
++        if not ignore_watching_only and self.is_watching_only():
++            return False
++        return isinstance(tx, PartialTransaction) and any(self.can_sign_txin(txin) for txin in tx.inputs())
++
++    def sign_transaction(self, tx, password):
++        """Adds btcx signature records for every input the wallet marked (txin.p2mr_path), see wallet.add_input_info."""
++        from . import p2mr
++        if self.is_watching_only():
++            return
++        root_seed = self.get_root_seed(password)  # raises InvalidPassword
++        sighash_data = None
++        root_node = BIP32Node.from_rootseed(root_seed, xtype='standard') if p2mr.scheme_is_hybrid(self.scheme) else None
++        for i, txin in enumerate(tx.inputs()):
++            if not self.can_sign_txin(txin):
++                continue
++            change, index = txin.p2mr_path
++            keys = p2mr.derive_scheme_keys(root_seed, self.scheme, change, index, account=self.account, _root_node=root_node)
++            if sighash_data is None:
++                sighash_data = p2mr.sighash_inputs_from_partial_tx(tx)
++            p2mr.sign_partial_tx_input(tx, i, keys, _sighash_data=sighash_data)
++        tx.invalidate_ser_cache()
++
++
+ def _is_maybe_old_hex_seed(text: Any) -> bool:
+     # Accept any hex str, even odd length. (though not in the wizard as a user-input hex-seed!)
+     # We only ever generated "old" seeds whose hex-char-len is a multiple of 8 (see old_mnemonic.mn_encode),
+@@ -1145,7 +1276,7 @@ def load_keystore(db: 'WalletDB', name: str) -> KeyStore:
+         raise WalletFileException(
+             'Wallet format requires update.\n'
+             'Cannot find keystore for name {}'.format(name))
+-    keystore_constructors = {ks.type: ks for ks in [Old_KeyStore, Imported_KeyStore, BIP32_KeyStore]}
++    keystore_constructors = {ks.type: ks for ks in [Old_KeyStore, Imported_KeyStore, BIP32_KeyStore, P2MR_KeyStore]}
+     keystore_constructors['hardware'] = hardware_keystore
+     try:
+         ks_constructor = keystore_constructors[t]
+diff --git a/electrum/p2mr.py b/electrum/p2mr.py
+index 1bdd40dba..131e3e67f 100644
+--- a/electrum/p2mr.py
++++ b/electrum/p2mr.py
+@@ -8,8 +8,12 @@ Implements the BTCX wallet profile (https://github.com/yoniassia/Bitcoin2x/blob/
+ * a single-key P2MR output: a leaf (version 0xc2) `<algo_id || pq_pubkey> OP_CHECKSIGPQ`,
+   paired with a deterministic, unspendable OP_RETURN leaf so that the tree is
+   never depth zero (BIP 360 lets anyone spend a depth-zero tree);
+-* ML-DSA-44 / ML-DSA-87 (FIPS 204) keys derived from a 32-byte seed, and the
+-  hash-only HD derivation of those seeds from the wallet's root seed;
++* the hybrid output: `<xonly> OP_CHECKSIGVERIFY <algo_id || pq_pubkey> OP_CHECKSIGPQ`,
++  which needs a Schnorr and a post-quantum signature;
++* ML-DSA-44 / ML-DSA-87 (FIPS 204) and SLH-DSA-SHA2-128s (FIPS 205) keys derived
++  from a 32-byte seed, and the hash-only HD derivation of those seeds from the
++  wallet's root seed;
++* the six wallet schemes, their input sizes, and the PSBT `btcx` proprietary records;
+ * the BIP 341/342 script-path signature message, which BIP 360 reuses;
+ * signing a spend of such outputs.
+ 
+@@ -18,6 +22,8 @@ P2MR is only consensus-valid on networks that enforce BIP 360 (in Electrum:
+ BIP 360 itself; it is the BTCX post-quantum leaf extension.
+ 
+ ML-DSA comes from the `cryptography` package (46.0 or newer, OpenSSL 3.5+).
++SLH-DSA-SHA2-128s is not in `cryptography`; electrum/slhdsa.py implements it in
++pure Python (key generation about 0.25 s, signing about 2 s).
+ """
+ 
+ from __future__ import annotations
+@@ -25,12 +31,14 @@ from __future__ import annotations
+ import hashlib
+ import struct
+ from dataclasses import dataclass
+-from typing import List, Optional, Sequence, Tuple, TYPE_CHECKING
++from typing import List, Mapping, Optional, Sequence, Tuple, TYPE_CHECKING
+ 
+ from . import constants, segwit_addr
+ 
+ if TYPE_CHECKING:
++    import electrum_ecc as ecc
+     from .keystore import KeyStore
++    from .transaction import PartialTransaction
+ 
+ 
+ # --------------------------------------------------------------------------
+@@ -192,15 +200,31 @@ class PQKey:
+     def sign(self, msg32: bytes) -> bytes:
+         """Pure-mode signature with an empty context over the 32-byte signature hash.
+ 
+-        `cryptography` signs hedged (random rnd); Bitcoin Core's pqkeygen/signp2mrtransaction
+-        sign deterministically. Both verify identically; only the signature bytes differ.
++        `cryptography` signs ML-DSA hedged (random rnd); Bitcoin Core's pqkeygen and
++        signp2mrtransaction sign deterministically. Both verify identically; only the
++        signature bytes differ. SLH-DSA signs deterministically, like the node.
+         """
+         return self._priv.sign(msg32)
+ 
+ 
++class _SLHDSAPrivateKey:
++    """SLH-DSA-SHA2-128s secret key, signing deterministically like the node (opt_rand = PK.seed)."""
++
++    def __init__(self, sk: bytes):
++        self.sk = sk
++
++    def sign(self, msg: bytes) -> bytes:
++        from . import slhdsa
++        return slhdsa.sign(msg, self.sk)
++
++
+ def pq_keygen(algo: str, seed: bytes) -> PQKey:
++    if algo == "slhdsa128s":
++        from . import slhdsa
++        sk, pk = slhdsa.keygen_from_expanded(expand_seed(algo, seed))
++        return PQKey(algo, seed, pk, _SLHDSAPrivateKey(sk))
+     if algo not in ("mldsa44", "mldsa87"):
+-        raise NotImplementedError(f"{algo}: only ML-DSA-44 and ML-DSA-87 are supported here")
++        raise ValueError(f"unknown post-quantum algorithm {algo}")
+     from cryptography.hazmat.primitives import serialization
+     priv = _mldsa_class(algo).from_seed_bytes(expand_seed(algo, seed))
+     pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+@@ -208,9 +232,12 @@ def pq_keygen(algo: str, seed: bytes) -> PQKey:
+ 
+ 
+ def pq_verify(pubkey: bytes, sig: bytes, msg32: bytes, algo: Optional[str] = None) -> bool:
++    algo = algo or algo_from_pubkey(pubkey)
++    if algo == "slhdsa128s":
++        from . import slhdsa
++        return slhdsa.verify(msg32, sig, pubkey)
+     from cryptography.exceptions import InvalidSignature
+     from cryptography.hazmat.primitives.asymmetric import mldsa
+-    algo = algo or algo_from_pubkey(pubkey)
+     cls = {"mldsa44": mldsa.MLDSA44PublicKey, "mldsa87": mldsa.MLDSA87PublicKey}.get(algo)
+     if cls is None:
+         raise NotImplementedError(algo)
+@@ -275,6 +302,297 @@ def single_key_p2mr(pubkey: bytes, algo: Optional[str] = None) -> SingleKeyP2MR:
+                          control_block(LEAF_PQ_TAPSCRIPT, [ph]))
+ 
+ 
++# --------------------------------------------------------------------------
++# The hybrid template (SPEC.md, draft v3): Schnorr AND post-quantum signatures
++# --------------------------------------------------------------------------
++
++OP_CHECKSIGVERIFY = 0xAD
++
++
++def hybrid_leaf_script(xonly: bytes, pq_pubkey: bytes, algo: str) -> bytes:
++    """<xonly_pubkey> OP_CHECKSIGVERIFY <algo_id || pq_pubkey> OP_CHECKSIGPQ, in a 0xc2 leaf.
++
++    The output stays safe if either secp256k1 or the post-quantum scheme is broken.
++    """
++    if len(xonly) != 32:
++        raise ValueError("x-only public key must be 32 bytes")
++    return push_data(xonly) + bytes([OP_CHECKSIGVERIFY]) + push_data(pq_key_element(algo, pq_pubkey)) + bytes([OP_CHECKSIGPQ])
++
++
++@dataclass
++class HybridP2MR:
++    algo: str
++    xonly: bytes
++    pq_pubkey: bytes
++    leaf_script: bytes
++    leaf_hash: bytes
++    padding_script: bytes
++    merkle_root: bytes
++    script_pubkey: bytes
++    control_block: bytes
++
++    def address(self, *, net=None) -> str:
++        return p2mr_address(self.merkle_root, net=net)
++
++
++def hybrid_p2mr(xonly: bytes, pq_pubkey: bytes, algo: str) -> HybridP2MR:
++    """The hybrid leaf plus the same deterministic padding leaf as the single-key template."""
++    script = hybrid_leaf_script(xonly, pq_pubkey, algo)
++    lh = tapleaf_hash(script, LEAF_PQ_TAPSCRIPT)
++    pad = padding_leaf_script(lh)
++    ph = tapleaf_hash(pad, LEAF_TAPSCRIPT)
++    root = tapbranch_hash(lh, ph)
++    return HybridP2MR(algo, xonly, pq_pubkey, script, lh, pad, root, p2mr_script_pubkey(root),
++                      control_block(LEAF_PQ_TAPSCRIPT, [ph]))
++
++
++# --------------------------------------------------------------------------
++# Wallet schemes: what a wallet offers when creating a P2MR wallet
++# --------------------------------------------------------------------------
++
++SCHEMES = ("mldsa87", "mldsa44", "slhdsa128s", "hybrid-mldsa87", "hybrid-mldsa44", "hybrid-slhdsa128s")
++DEFAULT_SCHEME = "mldsa87"
++SCHEME_NAMES = {
++    "mldsa87": "ML-DSA-87 (default, CNSA 2.0)",
++    "mldsa44": "ML-DSA-44",
++    "slhdsa128s": "SLH-DSA-SHA2-128s (slow signing)",
++    "hybrid-mldsa87": "Hybrid Schnorr + ML-DSA-87",
++    "hybrid-mldsa44": "Hybrid Schnorr + ML-DSA-44",
++    "hybrid-slhdsa128s": "Hybrid Schnorr + SLH-DSA-SHA2-128s",
++}
++HYBRID_COIN_TYPE = 1       # BIP 44 coin type of every test network, SPEC.md 2.1
++HARDENED = 0x80000000
++
++
++def check_scheme(scheme: str) -> str:
++    if scheme not in SCHEMES:
++        raise ValueError(f"unknown P2MR scheme {scheme!r}")
++    return scheme
++
++
++def scheme_algo(scheme: str) -> str:
++    return check_scheme(scheme)[len("hybrid-"):] if scheme.startswith("hybrid-") else scheme
++
++
++def scheme_is_hybrid(scheme: str) -> bool:
++    return check_scheme(scheme).startswith("hybrid-")
++
++
++def scheme_signing_seconds(scheme: str) -> float:
++    """Rough time one signature takes in this implementation (SLH-DSA is pure Python)."""
++    return 2.0 if scheme_algo(scheme) == "slhdsa128s" else 0.01
++
++
++def estimate_witness_size(scheme: str = DEFAULT_SCHEME, hash_type: int = 0) -> int:
++    """Serialized witness of one spend of the scheme's leaf (stack count included)."""
++    algo = scheme_algo(scheme)
++    _, pk, sig = ALGOS[algo]
++    sig += 1 if hash_type else 0
++    if scheme_is_hybrid(scheme):
++        script = len(hybrid_leaf_script(b"\x01" * 32, b"\x00" * pk, algo))
++        items = [sig, 64 + (1 if hash_type else 0), script, 33]
++    else:
++        script = len(pq_leaf_script(b"\x00" * pk, algo))
++        items = [sig, script, 33]
++    return len(compact_size(len(items))) + sum(len(compact_size(n)) + n for n in items)
++
++
++def estimate_input_vsize(scheme: str = DEFAULT_SCHEME) -> int:
++    """Virtual size of one P2MR input of this scheme, for fee estimation (rounded up)."""
++    non_witness = 32 + 4 + 1 + 4
++    return (non_witness * 4 + estimate_witness_size(scheme) + 3) // 4
++
++
++@dataclass
++class P2MROutput:
++    """Everything public about one wallet address: the leaf, the tree and the output it commits to."""
++    scheme: str
++    algo: str
++    pubkey: bytes                # the post-quantum public key
++    xonly: Optional[bytes]       # the Schnorr key of a hybrid scheme
++    leaf_script: bytes
++    leaf_hash: bytes
++    padding_script: bytes
++    merkle_root: bytes
++    script_pubkey: bytes
++    control_block: bytes
++
++    def address(self, *, net=None) -> str:
++        return p2mr_address(self.merkle_root, net=net)
++
++    @property
++    def algo_id(self) -> int:
++        return ALGOS[self.algo][0]
++
++    @property
++    def padding_leaf_hash(self) -> bytes:
++        return tapleaf_hash(self.padding_script, LEAF_TAPSCRIPT)
++
++    def key_elements(self) -> List[bytes]:
++        """The keys the leaf checks, in script order."""
++        return leaf_key_elements(self.leaf_script)
++
++    def witness_size(self) -> int:
++        return estimate_witness_size(self.scheme)
++
++    def input_vsize(self) -> int:
++        return estimate_input_vsize(self.scheme)
++
++
++def p2mr_output(scheme: str, pq_pubkey: bytes, xonly: Optional[bytes] = None) -> P2MROutput:
++    algo = scheme_algo(scheme)
++    if scheme_is_hybrid(scheme):
++        if xonly is None:
++            raise ValueError("hybrid schemes need the x-only Schnorr key")
++        t = hybrid_p2mr(xonly, pq_pubkey, algo)
++    else:
++        xonly = None
++        t = single_key_p2mr(pq_pubkey, algo)
++    return P2MROutput(scheme, algo, pq_pubkey, xonly, t.leaf_script, t.leaf_hash, t.padding_script,
++                      t.merkle_root, t.script_pubkey, t.control_block)
++
++
++def _read_push(script: bytes, pos: int) -> Tuple[bytes, int]:
++    op = script[pos]
++    if op < 0x4C:
++        n, start = op, pos + 1
++    elif op == 0x4C:
++        n, start = script[pos + 1], pos + 2
++    elif op == 0x4D:
++        n, start = struct.unpack_from("<H", script, pos + 1)[0], pos + 3
++    elif op == 0x4E:
++        n, start = struct.unpack_from("<I", script, pos + 1)[0], pos + 5
++    else:
++        raise ValueError("not a data push")
++    if start + n > len(script):
++        raise ValueError("truncated push")
++    return script[start:start + n], start + n
++
++
++def leaf_key_elements(script: bytes) -> List[bytes]:
++    """Key elements, in script order, of a single-key or hybrid BTCX leaf; ValueError for any other script."""
++    try:
++        keys = []
++        pos = 0
++        first, pos = _read_push(script, pos)
++        if script[pos] == OP_CHECKSIGVERIFY:
++            if len(first) != 32:
++                raise ValueError("bad x-only key")
++            keys.append(first)
++            pos += 1
++            first, pos = _read_push(script, pos)
++        parse_pq_key_element(first)
++        keys.append(first)
++        if script[pos:] != bytes([OP_CHECKSIGPQ]):
++            raise ValueError("trailing bytes after OP_CHECKSIGPQ")
++        return keys
++    except (IndexError, struct.error) as e:
++        raise ValueError("not a BTCX P2MR key leaf") from e
++
++
++def parse_leaf_script(script: bytes) -> Tuple[str, bytes, Optional[bytes]]:
++    """(scheme, pq public key, x-only key or None) of a single-key or hybrid BTCX leaf."""
++    keys = leaf_key_elements(script)
++    algo, pq = parse_pq_key_element(keys[-1])
++    if len(keys) == 2:
++        return "hybrid-" + algo, pq, keys[0]
++    return algo, pq, None
++
++
++def estimate_witness_size_for_leaf(script: bytes, control_block_: bytes, hash_type: int = 0) -> int:
++    scheme, _, xonly = parse_leaf_script(script)
++    sig = ALGOS[scheme_algo(scheme)][2] + (1 if hash_type else 0)
++    items = [sig] + ([64 + (1 if hash_type else 0)] if xonly else []) + [len(script), len(control_block_)]
++    return len(compact_size(len(items))) + sum(len(compact_size(n)) + n for n in items)
++
++
++def build_witness(leaf_script: bytes, control_block_: bytes, sigs: Mapping[bytes, bytes],
++                  leaf_version: int = LEAF_PQ_TAPSCRIPT) -> Optional[List[bytes]]:
++    """Witness [sig for the last key, ..., sig for the first key, leaf, control block], the order the
++    node's p2mrfinalizepsbt uses, or None while a signature is missing.
++
++    `sigs` maps leaf_hash || SHA256(key element) to a signature, as in the PSBT `btcx` records.
++    """
++    leaf_hash = tapleaf_hash(leaf_script, leaf_version)
++    items = []
++    for key in reversed(leaf_key_elements(leaf_script)):
++        sig = sigs.get(leaf_hash + sha256(key))
++        if not sig:
++            return None
++        items.append(sig)
++    return items + [leaf_script, control_block_]
++
++
++@dataclass
++class PQInputInfo:
++    scheme: str
++    witness_size: int      # serialized witness: real if the input is signed, else estimated
++    is_estimate: bool
++
++    @property
++    def vsize(self) -> int:
++        """Virtual size of the input: outpoint, sequence and an empty scriptSig, plus the witness at a quarter."""
++        return (41 * 4 + self.witness_size + 3) // 4
++
++
++def pq_input_info(txin) -> Optional[PQInputInfo]:
++    """Scheme and witness size of a P2MR input that a post-quantum or hybrid leaf spends, or None.
++
++    Works on a signed input (reads the witness) and on a PSBT input (reads the btcx leaf record).
++    """
++    spk = txin.scriptpubkey
++    if spk is None or not is_p2mr_script(spk):
++        return None
++    try:
++        witness = txin.witness_elements()
++        if len(witness) >= 2:
++            scheme, _, _ = parse_leaf_script(witness[-2])
++            return PQInputInfo(scheme, len(txin.witness), False)
++        for control_block_, leaf in getattr(txin, 'btcx_leaves', {}).items():
++            scheme, _, _ = parse_leaf_script(leaf[:-1])
++            return PQInputInfo(scheme, estimate_witness_size_for_leaf(leaf[:-1], control_block_), True)
++    except ValueError:
++        pass
++    return None
++
++
++# --------------------------------------------------------------------------
++# PSBT: BTCX proprietary input records (docs/btcx-pq-leaf.md#psbt)
++# --------------------------------------------------------------------------
++
++PSBT_IN_PROPRIETARY = 0xFC
++BTCX_PSBT_ID = b"btcx"
++BTCX_PSBT_IN_LEAF = 0x00   # key data: control block; value: leaf script || leaf version
++BTCX_PSBT_IN_SIG = 0x01    # key data: leaf hash || SHA256(key element); value: signature (+ hash type byte)
++
++
++def btcx_psbt_key(subtype: int, keydata: bytes) -> bytes:
++    """The full PSBT key (without its length prefix) of a BTCX proprietary input record."""
++    return (bytes([PSBT_IN_PROPRIETARY]) + compact_size(len(BTCX_PSBT_ID)) + BTCX_PSBT_ID
++            + compact_size(subtype) + keydata)
++
++
++def parse_btcx_psbt_key(kt: int, key: bytes) -> Optional[Tuple[int, bytes]]:
++    """(subtype, key data) of a BTCX proprietary input record, from the key type and the rest of the key
++    as the PSBT parser splits them, or None for any other record."""
++    prefix = compact_size(len(BTCX_PSBT_ID)) + BTCX_PSBT_ID
++    if kt != PSBT_IN_PROPRIETARY or not key.startswith(prefix) or len(key) <= len(prefix):
++        return None
++    subtype = key[len(prefix)]
++    if subtype >= 0xFD:
++        return None
++    return subtype, key[len(prefix) + 1:]
++
++
++def btcx_leaf_record_for(out: P2MROutput) -> Tuple[bytes, bytes]:
++    """(control block, leaf script || leaf version): the subtype 0x00 record for one wallet address."""
++    return out.control_block, out.leaf_script + bytes([LEAF_PQ_TAPSCRIPT])
++
++
++def btcx_sig_key(leaf_hash: bytes, key_element: bytes) -> bytes:
++    return leaf_hash + sha256(key_element)
++
++
+ # --------------------------------------------------------------------------
+ # Transactions and the BIP 341/342 script-path signature message
+ # --------------------------------------------------------------------------
+@@ -379,15 +697,6 @@ def sign_single_key_input(tx: Tx, index: int, spent: Sequence[TxOut], key: PQKey
+     return tx.vin[index].witness
+ 
+ 
+-def estimate_input_vsize(algo: str = DEFAULT_ALGO) -> int:
+-    """Virtual size of one single-key P2MR input, for fee estimation."""
+-    _, pk, sig = ALGOS[algo]
+-    script = len(pq_leaf_script(b"\x00" * pk))
+-    witness = 1 + len(compact_size(sig)) + sig + len(compact_size(script)) + script + 1 + 33
+-    non_witness = 32 + 4 + 1 + 4
+-    return (non_witness * 4 + witness + 3) // 4
+-
+-
+ # --------------------------------------------------------------------------
+ # Wallet glue
+ # --------------------------------------------------------------------------
+@@ -413,7 +722,8 @@ def root_seed_from_keystore(keystore: 'KeyStore', password: Optional[str]) -> by
+         raise Exception("P2MR keys are derived from the wallet seed; this wallet has no seed")
+     mnemonic = keystore.get_seed(password)
+     passphrase = keystore.get_passphrase(password)
+-    if keystore.get_seed_type():
++    seed_type = keystore.get_seed_type()
++    if seed_type and seed_type != 'bip39':
+         return Mnemonic.mnemonic_to_seed(mnemonic, passphrase=passphrase)
+     return bip39_to_seed(mnemonic, passphrase=passphrase)
+ 
+@@ -421,3 +731,73 @@ def root_seed_from_keystore(keystore: 'KeyStore', password: Optional[str]) -> by
+ def derive_key(root_seed: bytes, index: int, *, change: bool = False, account: int = 0,
+                algo: str = DEFAULT_ALGO) -> PQKey:
+     return pq_keygen(algo, pq_hd_seed(root_seed, algo, account, int(change), index))
++
++
++def hybrid_schnorr_path(account: int, change: int, index: int, coin_type: int = HYBRID_COIN_TYPE) -> List[int]:
++    """m/360'/coin'/account'/change/index: the hybrid template's Schnorr key (SPEC.md 2.1)."""
++    return [360 | HARDENED, coin_type | HARDENED, account | HARDENED, change, index]
++
++
++@dataclass
++class P2MRKeys:
++    """The secrets behind one wallet address."""
++    scheme: str
++    pq: PQKey
++    schnorr: Optional['ecc.ECPrivkey'] = None
++
++    @property
++    def xonly(self) -> Optional[bytes]:
++        return self.schnorr.get_public_key_bytes(compressed=True)[1:] if self.schnorr else None
++
++    def output(self) -> P2MROutput:
++        return p2mr_output(self.scheme, self.pq.pubkey, self.xonly)
++
++
++def derive_scheme_keys(root_seed: bytes, scheme: str, change: int, index: int, *, account: int = 0,
++                       _root_node=None) -> P2MRKeys:
++    """Post-quantum key (and the Schnorr key of a hybrid scheme) of one wallet address."""
++    algo = scheme_algo(scheme)
++    pq = derive_key(root_seed, index, change=bool(change), account=account, algo=algo)
++    schnorr = None
++    if scheme_is_hybrid(scheme):
++        from .bip32 import BIP32Node
++        root = _root_node or BIP32Node.from_rootseed(root_seed, xtype='standard')
++        schnorr = root.subkey_at_private_derivation(hybrid_schnorr_path(account, change, index)).eckey
++    return P2MRKeys(scheme, pq, schnorr)
++
++
++class P2MRSigningError(Exception):
++    pass
++
++
++def sighash_inputs_from_partial_tx(tx: 'PartialTransaction') -> Tuple[Tx, List[TxOut]]:
++    """The transaction and the spent outputs in the form tapscript_sighash needs."""
++    spent = []
++    for i, txin in enumerate(tx.inputs()):
++        spk, value = txin.scriptpubkey, txin.value_sats()
++        if spk is None or value is None:
++            raise P2MRSigningError(f"input {i}: amount or scriptPubKey unknown. A post-quantum signature "
++                                   f"commits to every spent output, so the PSBT needs the UTXO of every input")
++        spent.append(TxOut(value, spk))
++    ptx = Tx(tx.version, [TxIn(txin.prevout.txid, txin.prevout.out_idx, txin.nsequence)
++                          for txin in tx.inputs()],
++             [TxOut(o.value, o.scriptpubkey) for o in tx.outputs()], tx.locktime)
++    return ptx, spent
++
++
++def sign_partial_tx_input(tx: 'PartialTransaction', index: int, keys: P2MRKeys, *,
++                          _sighash_data: Optional[Tuple[Tx, List[TxOut]]] = None) -> None:
++    """Add this address's signature records (btcx subtype 0x01) to input `index`."""
++    txin = tx.inputs()[index]
++    out = keys.output()
++    if txin.scriptpubkey != out.script_pubkey:
++        raise P2MRSigningError(f"input {index} does not pay to the P2MR output of the wallet's key")
++    hash_type = txin.sighash if txin.sighash is not None else SIGHASH_DEFAULT
++    ptx, spent = _sighash_data or sighash_inputs_from_partial_tx(tx)
++    msg = tapscript_sighash(ptx, index, spent, out.leaf_hash, hash_type)
++    suffix = bytes([hash_type]) if hash_type != SIGHASH_DEFAULT else b""
++    txin.btcx_leaves[out.control_block] = out.leaf_script + bytes([LEAF_PQ_TAPSCRIPT])
++    pq_elem = pq_key_element(keys.pq.algo, keys.pq.pubkey)
++    txin.btcx_sigs[btcx_sig_key(out.leaf_hash, pq_elem)] = keys.pq.sign(msg) + suffix
++    if keys.schnorr is not None:
++        txin.btcx_sigs[btcx_sig_key(out.leaf_hash, out.xonly)] = keys.schnorr.schnorr_sign(msg) + suffix
+diff --git a/electrum/slhdsa.py b/electrum/slhdsa.py
+new file mode 100644
+index 000000000..91a294d0c
+--- /dev/null
++++ b/electrum/slhdsa.py
+@@ -0,0 +1,365 @@
++# SPDX-License-Identifier: MIT
++"""SLH-DSA-SHA2-128s (FIPS 205) in pure Python, for BTCX post-quantum P2MR leaves.
++
++Only the parameter set BTCX uses (algorithm ID 0x03), only what a wallet needs:
++key generation from the 48-byte seed (slh_keygen_internal), pure-mode signing
++with an empty context, deterministic (opt_rand = PK.seed) like the BTCX node,
++and verification. Standard library only (hashlib, hmac).
++
++It is slow: key generation takes about a second and signing several seconds.
++That is the price of SLH-DSA-128s ("s" = small signatures, slow signing) in
++Python; the wallets that use this file say so in their UI.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import hmac
++from typing import List, Optional, Tuple
++
++N = 16          # security parameter (bytes)
++H = 63          # total tree height
++D = 7           # hypertree layers
++HP = 9          # height of one XMSS tree
++A = 12          # FORS tree height
++K = 14          # FORS trees
++LG_W = 4
++W = 16
++M = 30          # message digest bytes
++LEN1 = 32
++LEN2 = 3
++LEN = LEN1 + LEN2
++
++PUBKEY_SIZE = 2 * N
++SECKEY_SIZE = 4 * N
++SIG_SIZE = N + K * (A + 1) * N + (H + D * LEN) * N   # 7856
++
++WOTS_HASH, WOTS_PK, TREE, FORS_TREE, FORS_ROOTS, WOTS_PRF, FORS_PRF = range(7)
++
++
++class _Adrs:
++    """A FIPS 205 address; only the compressed 22-byte form (ADRSc) is ever hashed."""
++    __slots__ = ("layer", "tree", "type", "w1", "w2", "w3")
++
++    def __init__(self):
++        self.layer = 0
++        self.tree = 0
++        self.type = 0
++        self.w1 = self.w2 = self.w3 = 0
++
++    def copy(self) -> "_Adrs":
++        a = _Adrs()
++        a.layer, a.tree, a.type, a.w1, a.w2, a.w3 = self.layer, self.tree, self.type, self.w1, self.w2, self.w3
++        return a
++
++    def set_type_and_clear(self, t: int) -> None:
++        self.type = t
++        self.w1 = self.w2 = self.w3 = 0
++
++    def compressed(self) -> bytes:
++        return (bytes([self.layer & 0xFF]) + (self.tree & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "big") + bytes([self.type])
++                + self.w1.to_bytes(4, "big") + self.w2.to_bytes(4, "big") + self.w3.to_bytes(4, "big"))
++
++
++class _Ctx:
++    """Hash functions keyed by PK.seed (FIPS 205 section 11.2.1, SHA2 for category 1)."""
++
++    def __init__(self, pk_seed: bytes):
++        self.pk_seed = pk_seed
++        self._base = hashlib.sha256(pk_seed + bytes(64 - N))
++
++    def _h(self, adrs: _Adrs, data: bytes) -> bytes:
++        h = self._base.copy()
++        h.update(adrs.compressed() + data)
++        return h.digest()[:N]
++
++    F = _h
++    Hf = _h
++    T = _h
++
++    def prf(self, sk_seed: bytes, adrs: _Adrs) -> bytes:
++        return self._h(adrs, sk_seed)
++
++
++def _base_2b(x: bytes, b: int, out_len: int) -> List[int]:
++    out, i, bits, total = [], 0, 0, 0
++    for _ in range(out_len):
++        while bits < b:
++            total = (total << 8) | x[i]
++            i += 1
++            bits += 8
++        bits -= b
++        out.append((total >> bits) & ((1 << b) - 1))
++    return out
++
++
++def _mgf1_sha256(seed: bytes, length: int) -> bytes:
++    out, c = b"", 0
++    while len(out) < length:
++        out += hashlib.sha256(seed + c.to_bytes(4, "big")).digest()
++        c += 1
++    return out[:length]
++
++
++def _chain(ctx: _Ctx, x: bytes, i: int, s: int, adrs: _Adrs) -> bytes:
++    for j in range(i, i + s):
++        adrs.w3 = j
++        x = ctx.F(adrs, x)
++    return x
++
++
++def _wots_msg(m: bytes) -> List[int]:
++    msg = _base_2b(m, LG_W, LEN1)
++    csum = sum(W - 1 - v for v in msg)
++    csum <<= (8 - ((LEN2 * LG_W) % 8)) % 8
++    return msg + _base_2b(csum.to_bytes((LEN2 * LG_W + 7) // 8, "big"), LG_W, LEN2)
++
++
++def _wots_sk_adrs(adrs: _Adrs) -> _Adrs:
++    sk = adrs.copy()
++    sk.set_type_and_clear(WOTS_PRF)
++    sk.w1 = adrs.w1
++    return sk
++
++
++def _wots_pk_from_chains(ctx: _Ctx, adrs: _Adrs, tops: List[bytes]) -> bytes:
++    pk_adrs = adrs.copy()
++    pk_adrs.set_type_and_clear(WOTS_PK)
++    pk_adrs.w1 = adrs.w1
++    return ctx.T(pk_adrs, b"".join(tops))
++
++
++def _wots_pkgen(ctx: _Ctx, sk_seed: bytes, adrs: _Adrs) -> bytes:
++    sk_adrs = _wots_sk_adrs(adrs)
++    tops = []
++    for i in range(LEN):
++        sk_adrs.w2 = i
++        sk = ctx.prf(sk_seed, sk_adrs)
++        adrs.w2 = i
++        tops.append(_chain(ctx, sk, 0, W - 1, adrs))
++    return _wots_pk_from_chains(ctx, adrs, tops)
++
++
++def _wots_sign(ctx: _Ctx, m: bytes, sk_seed: bytes, adrs: _Adrs) -> bytes:
++    msg = _wots_msg(m)
++    sk_adrs = _wots_sk_adrs(adrs)
++    sig = []
++    for i in range(LEN):
++        sk_adrs.w2 = i
++        sk = ctx.prf(sk_seed, sk_adrs)
++        adrs.w2 = i
++        sig.append(_chain(ctx, sk, 0, msg[i], adrs))
++    return b"".join(sig)
++
++
++def _wots_pk_from_sig(ctx: _Ctx, sig: bytes, m: bytes, adrs: _Adrs) -> bytes:
++    msg = _wots_msg(m)
++    tops = []
++    for i in range(LEN):
++        adrs.w2 = i
++        tops.append(_chain(ctx, sig[i * N:(i + 1) * N], msg[i], W - 1 - msg[i], adrs))
++    return _wots_pk_from_chains(ctx, adrs, tops)
++
++
++def _xmss_node(ctx: _Ctx, sk_seed: bytes, i: int, z: int, adrs: _Adrs) -> bytes:
++    if z == 0:
++        adrs.set_type_and_clear(WOTS_HASH)
++        adrs.w1 = i
++        return _wots_pkgen(ctx, sk_seed, adrs)
++    left = _xmss_node(ctx, sk_seed, 2 * i, z - 1, adrs)
++    right = _xmss_node(ctx, sk_seed, 2 * i + 1, z - 1, adrs)
++    adrs.set_type_and_clear(TREE)
++    adrs.w2 = z
++    adrs.w3 = i
++    return ctx.Hf(adrs, left + right)
++
++
++def _xmss_sign(ctx: _Ctx, m: bytes, sk_seed: bytes, idx: int, adrs: _Adrs) -> bytes:
++    auth = [_xmss_node(ctx, sk_seed, (idx >> j) ^ 1, j, adrs) for j in range(HP)]
++    adrs.set_type_and_clear(WOTS_HASH)
++    adrs.w1 = idx
++    return _wots_sign(ctx, m, sk_seed, adrs) + b"".join(auth)
++
++
++def _xmss_pk_from_sig(ctx: _Ctx, idx: int, sig: bytes, m: bytes, adrs: _Adrs) -> bytes:
++    adrs.set_type_and_clear(WOTS_HASH)
++    adrs.w1 = idx
++    node = _wots_pk_from_sig(ctx, sig[:LEN * N], m, adrs)
++    auth = sig[LEN * N:]
++    adrs.set_type_and_clear(TREE)
++    adrs.w3 = idx
++    for k in range(HP):
++        adrs.w2 = k + 1
++        a = auth[k * N:(k + 1) * N]
++        if (idx >> k) & 1 == 0:
++            adrs.w3 = adrs.w3 // 2
++            node = ctx.Hf(adrs, node + a)
++        else:
++            adrs.w3 = (adrs.w3 - 1) // 2
++            node = ctx.Hf(adrs, a + node)
++    return node
++
++
++def _ht_sign(ctx: _Ctx, m: bytes, sk_seed: bytes, idx_tree: int, idx_leaf: int) -> bytes:
++    adrs = _Adrs()
++    adrs.tree = idx_tree
++    sig = _xmss_sign(ctx, m, sk_seed, idx_leaf, adrs)
++    out = sig
++    root = _xmss_pk_from_sig(ctx, idx_leaf, sig, m, adrs)
++    for j in range(1, D):
++        idx_leaf = idx_tree & ((1 << HP) - 1)
++        idx_tree >>= HP
++        adrs.layer = j
++        adrs.tree = idx_tree
++        sig = _xmss_sign(ctx, root, sk_seed, idx_leaf, adrs)
++        out += sig
++        if j < D - 1:
++            root = _xmss_pk_from_sig(ctx, idx_leaf, sig, root, adrs)
++    return out
++
++
++def _ht_verify(ctx: _Ctx, m: bytes, sig: bytes, idx_tree: int, idx_leaf: int, pk_root: bytes) -> bool:
++    adrs = _Adrs()
++    adrs.tree = idx_tree
++    step = (HP + LEN) * N
++    node = _xmss_pk_from_sig(ctx, idx_leaf, sig[:step], m, adrs)
++    for j in range(1, D):
++        idx_leaf = idx_tree & ((1 << HP) - 1)
++        idx_tree >>= HP
++        adrs.layer = j
++        adrs.tree = idx_tree
++        node = _xmss_pk_from_sig(ctx, idx_leaf, sig[j * step:(j + 1) * step], node, adrs)
++    return node == pk_root
++
++
++def _fors_sk(ctx: _Ctx, sk_seed: bytes, adrs: _Adrs, idx: int) -> bytes:
++    sk_adrs = adrs.copy()
++    sk_adrs.set_type_and_clear(FORS_PRF)
++    sk_adrs.w1 = adrs.w1
++    sk_adrs.w3 = idx
++    return ctx.prf(sk_seed, sk_adrs)
++
++
++def _fors_node(ctx: _Ctx, sk_seed: bytes, i: int, z: int, adrs: _Adrs) -> bytes:
++    if z == 0:
++        sk = _fors_sk(ctx, sk_seed, adrs, i)
++        adrs.w2 = 0
++        adrs.w3 = i
++        return ctx.F(adrs, sk)
++    left = _fors_node(ctx, sk_seed, 2 * i, z - 1, adrs)
++    right = _fors_node(ctx, sk_seed, 2 * i + 1, z - 1, adrs)
++    adrs.w2 = z
++    adrs.w3 = i
++    return ctx.Hf(adrs, left + right)
++
++
++def _fors_sign(ctx: _Ctx, md: bytes, sk_seed: bytes, adrs: _Adrs) -> bytes:
++    out = b""
++    for i, idx in enumerate(_base_2b(md, A, K)):
++        out += _fors_sk(ctx, sk_seed, adrs, (i << A) + idx)
++        for j in range(A):
++            out += _fors_node(ctx, sk_seed, (i << (A - j)) + ((idx >> j) ^ 1), j, adrs)
++    return out
++
++
++def _fors_pk_from_sig(ctx: _Ctx, sig: bytes, md: bytes, adrs: _Adrs) -> bytes:
++    roots = []
++    for i, idx in enumerate(_base_2b(md, A, K)):
++        part = sig[i * (A + 1) * N:(i + 1) * (A + 1) * N]
++        adrs.w2 = 0
++        adrs.w3 = (i << A) + idx
++        node = ctx.F(adrs, part[:N])
++        for j in range(A):
++            a = part[(j + 1) * N:(j + 2) * N]
++            adrs.w2 = j + 1
++            if (idx >> j) & 1 == 0:
++                adrs.w3 = adrs.w3 // 2
++                node = ctx.Hf(adrs, node + a)
++            else:
++                adrs.w3 = (adrs.w3 - 1) // 2
++                node = ctx.Hf(adrs, a + node)
++        roots.append(node)
++    pk_adrs = adrs.copy()
++    pk_adrs.set_type_and_clear(FORS_ROOTS)
++    pk_adrs.w1 = adrs.w1
++    return ctx.T(pk_adrs, b"".join(roots))
++
++
++def _digest_indices(digest: bytes) -> Tuple[bytes, int, int]:
++    ka = (K * A + 7) // 8                    # 21
++    tb = (H - H // D + 7) // 8               # 7
++    lb = (H // D + 7) // 8                   # 2
++    md = digest[:ka]
++    idx_tree = int.from_bytes(digest[ka:ka + tb], "big") & ((1 << (H - H // D)) - 1)
++    idx_leaf = int.from_bytes(digest[ka + tb:ka + tb + lb], "big") & ((1 << (H // D)) - 1)
++    return md, idx_tree, idx_leaf
++
++
++def _h_msg(r: bytes, pk_seed: bytes, pk_root: bytes, m: bytes) -> bytes:
++    return _mgf1_sha256(r + pk_seed + hashlib.sha256(r + pk_seed + pk_root + m).digest(), M)
++
++
++def keygen_internal(sk_seed: bytes, sk_prf: bytes, pk_seed: bytes) -> Tuple[bytes, bytes]:
++    """FIPS 205 slh_keygen_internal. Returns (secret key, public key)."""
++    if not len(sk_seed) == len(sk_prf) == len(pk_seed) == N:
++        raise ValueError("SLH-DSA-SHA2-128s seeds are 16 bytes each")
++    ctx = _Ctx(pk_seed)
++    adrs = _Adrs()
++    adrs.layer = D - 1
++    pk_root = _xmss_node(ctx, sk_seed, 0, HP, adrs)
++    return sk_seed + sk_prf + pk_seed + pk_root, pk_seed + pk_root
++
++
++def keygen_from_expanded(xi: bytes) -> Tuple[bytes, bytes]:
++    """Key pair from the 48-byte BTCX seed expansion SK.seed || SK.prf || PK.seed."""
++    if len(xi) != 3 * N:
++        raise ValueError("expanded seed must be 48 bytes")
++    return keygen_internal(xi[:N], xi[N:2 * N], xi[2 * N:])
++
++
++def sign_internal(m: bytes, sk: bytes, addrnd: Optional[bytes] = None) -> bytes:
++    """FIPS 205 slh_sign_internal; addrnd None is the deterministic variant (opt_rand = PK.seed)."""
++    if len(sk) != SECKEY_SIZE:
++        raise ValueError("bad secret key size")
++    sk_seed, sk_prf, pk_seed, pk_root = sk[:N], sk[N:2 * N], sk[2 * N:3 * N], sk[3 * N:]
++    ctx = _Ctx(pk_seed)
++    opt_rand = pk_seed if addrnd is None else addrnd
++    r = hmac.new(sk_prf, opt_rand + m, hashlib.sha256).digest()[:N]
++    md, idx_tree, idx_leaf = _digest_indices(_h_msg(r, pk_seed, pk_root, m))
++    adrs = _Adrs()
++    adrs.tree = idx_tree
++    adrs.set_type_and_clear(FORS_TREE)
++    adrs.w1 = idx_leaf
++    sig_fors = _fors_sign(ctx, md, sk_seed, adrs)
++    pk_fors = _fors_pk_from_sig(ctx, sig_fors, md, adrs)
++    return r + sig_fors + _ht_sign(ctx, pk_fors, sk_seed, idx_tree, idx_leaf)
++
++
++def verify_internal(m: bytes, sig: bytes, pk: bytes) -> bool:
++    if len(sig) != SIG_SIZE or len(pk) != PUBKEY_SIZE:
++        return False
++    pk_seed, pk_root = pk[:N], pk[N:]
++    ctx = _Ctx(pk_seed)
++    r = sig[:N]
++    fors_len = K * (A + 1) * N
++    sig_fors, sig_ht = sig[N:N + fors_len], sig[N + fors_len:]
++    md, idx_tree, idx_leaf = _digest_indices(_h_msg(r, pk_seed, pk_root, m))
++    adrs = _Adrs()
++    adrs.tree = idx_tree
++    adrs.set_type_and_clear(FORS_TREE)
++    adrs.w1 = idx_leaf
++    pk_fors = _fors_pk_from_sig(ctx, sig_fors, md, adrs)
++    return _ht_verify(ctx, pk_fors, sig_ht, idx_tree, idx_leaf, pk_root)
++
++
++def sign(msg: bytes, sk: bytes, ctx: bytes = b"", addrnd: Optional[bytes] = None) -> bytes:
++    """Pure-mode slh_sign. BTCX signs a 32-byte sighash with an empty context."""
++    if len(ctx) > 255:
++        raise ValueError("context too long")
++    return sign_internal(bytes([0, len(ctx)]) + ctx + msg, sk, addrnd)
++
++
++def verify(msg: bytes, sig: bytes, pk: bytes, ctx: bytes = b"") -> bool:
++    if len(ctx) > 255:
++        return False
++    return verify_internal(bytes([0, len(ctx)]) + ctx + msg, sig, pk)
+diff --git a/electrum/transaction.py b/electrum/transaction.py
+index 5c84a35f8..9d0c65f4d 100644
+--- a/electrum/transaction.py
++++ b/electrum/transaction.py
+@@ -41,7 +41,7 @@ import re
+ import electrum_ecc as ecc
+ from electrum_ecc.util import bip340_tagged_hash
+ 
+-from . import bitcoin, bip32
++from . import bitcoin, bip32, p2mr
+ from .bip32 import BIP32Node
+ from .util import to_bytes, bfh, chunks, is_hex_str, parse_max_spend
+ from .bitcoin import (
+@@ -1020,6 +1020,9 @@ class Transaction:
+         if estimate_size and hasattr(txin, 'make_witness'):
+             txin.witness_sizehint = len(txin.make_witness(DUMMY_DER_SIG))
+ 
++        if txin.btcx_leaves and (p2mr_witness := txin.get_p2mr_witness_elements()) is not None:
++            return construct_witness(p2mr_witness)
++
+         if estimate_size and txin.witness_sizehint is not None:
+             return bytes(txin.witness_sizehint)
+ 
+@@ -1705,6 +1708,10 @@ class PartialTxInput(TxInput, PSBTSection):
+         self.tap_merkle_root = None  # type: Optional[bytes]
+         self.slip_19_ownership_proof = None  # type: Optional[bytes]
+         self._unknown = {}  # type: Dict[bytes, bytes]
++        # BIP 360 P2MR with BTCX post-quantum leaves, see electrum/p2mr.py. PSBT proprietary records (0xFC, "btcx"):
++        self.btcx_leaves = {}  # type: Dict[bytes, bytes]  # control block -> leaf script || leaf version
++        self.btcx_sigs = {}  # type: Dict[bytes, bytes]  # leaf hash || SHA256(key element) -> signature
++        self.p2mr_path = None  # type: Optional[Tuple[int, int]]  # (is_change, index), set by P2MR wallets, not serialized
+ 
+         self._script_descriptor = None  # type: Optional[Descriptor]
+         self.is_mine = False  # type: bool  # whether the wallet considers the input to be ismine
+@@ -1760,6 +1767,8 @@ class PartialTxInput(TxInput, PSBTSection):
+             'bip32_paths': {pubkey.hex(): (xfp.hex(), bip32.convert_bip32_intpath_to_strpath(path))
+                             for pubkey, (xfp, path) in self.bip32_paths.items()},
+             'slip_19_ownership_proof': self.slip_19_ownership_proof.hex() if self.slip_19_ownership_proof else None,
++            'btcx_leaves': {cb.hex(): leaf.hex() for cb, leaf in self.btcx_leaves.items()},
++            'btcx_sigs': {k.hex(): sig.hex() for k, sig in self.btcx_sigs.items()},
+             'unknown_psbt_fields': {key.hex(): val.hex() for key, val in self._unknown.items()},
+         })
+         return d
+@@ -1808,6 +1817,15 @@ class PartialTxInput(TxInput, PSBTSection):
+             if self.address != addr:
+                 raise PSBTInputConsistencyFailure(f"PSBT input validation: "
+                                                   f"If a redeemScript is provided, the scriptPubKey must be for that redeemScript")
++        if self.btcx_leaves and (spk := self.scriptpubkey) is not None and p2mr.is_p2mr_script(spk):
++            for control_block, leaf in self.btcx_leaves.items():
++                try:
++                    root = p2mr.merkle_root_from_control_block(control_block, p2mr.tapleaf_hash(leaf[:-1], leaf[-1]))
++                except (ValueError, IndexError) as e:
++                    raise PSBTInputConsistencyFailure(f"PSBT input validation: invalid btcx leaf record: {e}") from e
++                if root != spk[2:]:
++                    raise PSBTInputConsistencyFailure(f"PSBT input validation: "
++                                                      f"a btcx leaf record does not commit to the scriptPubKey of the input")
+         if self.witness_script:
+             if self.redeem_script:
+                 if self.redeem_script != bitcoin.p2wsh_nested_script(self.witness_script):
+@@ -1893,6 +1911,24 @@ class PartialTxInput(TxInput, PSBTSection):
+                 raise SerializationError(f"duplicate key: {repr(kt)}")
+             self.slip_19_ownership_proof = val
+             if key: raise SerializationError(f"key for {repr(kt)} must be empty")
++        elif (btcx := p2mr.parse_btcx_psbt_key(kt, key)) is not None and btcx[0] in (p2mr.BTCX_PSBT_IN_LEAF, p2mr.BTCX_PSBT_IN_SIG):
++            subtype, keydata = btcx
++            if subtype == p2mr.BTCX_PSBT_IN_LEAF:
++                if keydata in self.btcx_leaves:
++                    raise SerializationError(f"duplicate btcx leaf record")
++                if len(val) < 2:
++                    raise SerializationError(f"btcx leaf record value too short")
++                self.btcx_leaves[keydata] = val
++                try:
++                    self.witness_sizehint = p2mr.estimate_witness_size_for_leaf(val[:-1], keydata)
++                except ValueError:
++                    pass  # a leaf we do not know how to satisfy. Kept as is, and not signed.
++            else:
++                if len(keydata) != 64:
++                    raise SerializationError(f"btcx signature record key has unexpected length: {len(keydata)}")
++                if keydata in self.btcx_sigs:
++                    raise SerializationError(f"duplicate btcx signature record")
++                self.btcx_sigs[keydata] = val
+         else:
+             full_key = self.get_fullkey_from_keytype_and_key(kt, key)
+             if full_key in self._unknown:
+@@ -1925,6 +1961,10 @@ class PartialTxInput(TxInput, PSBTSection):
+             wr(PSBTInputType.FINAL_SCRIPTWITNESS, self.witness)
+         if self.slip_19_ownership_proof:
+             wr(PSBTInputType.SLIP19_OWNERSHIP_PROOF, self.slip_19_ownership_proof)
++        for control_block, leaf in sorted(self.btcx_leaves.items()):
++            wr(p2mr.PSBT_IN_PROPRIETARY, leaf, key=p2mr.btcx_psbt_key(p2mr.BTCX_PSBT_IN_LEAF, control_block)[1:])
++        for sig_key, sig in sorted(self.btcx_sigs.items()):
++            wr(p2mr.PSBT_IN_PROPRIETARY, sig, key=p2mr.btcx_psbt_key(p2mr.BTCX_PSBT_IN_SIG, sig_key)[1:])
+         for full_key, val in sorted(self._unknown.items()):
+             key_type, key = self.get_keytype_and_key_from_fullkey(full_key)
+             wr(key_type, val, key=key)
+@@ -1967,6 +2007,8 @@ class PartialTxInput(TxInput, PSBTSection):
+             return True
+         if self.has_witness() and self.is_native_segwit():
+             return True
++        if self.get_p2mr_witness_elements() is not None:
++            return True
+         if desc := self.script_descriptor:
+             try:
+                 desc.satisfy(allow_dummy=False, sigdata=self.sigs_ecdsa)
+@@ -1979,8 +2021,37 @@ class PartialTxInput(TxInput, PSBTSection):
+     def get_satisfaction_progress(self) -> Tuple[int, int]:
+         if desc := self.script_descriptor:
+             return desc.get_satisfaction_progress(sigdata=self.sigs_ecdsa)
++        if self.btcx_leaves:
++            best = (0, 0)
++            for control_block, leaf in self.btcx_leaves.items():
++                try:
++                    leaf_hash = p2mr.tapleaf_hash(leaf[:-1], leaf[-1])
++                    keys = p2mr.leaf_key_elements(leaf[:-1])
++                except ValueError:
++                    continue
++                have = sum(1 for k in keys if p2mr.btcx_sig_key(leaf_hash, k) in self.btcx_sigs)
++                if (have, len(keys)) > best:
++                    best = (have, len(keys))
++            return best
+         return 0, 0
+ 
++    def is_p2mr(self) -> bool:
++        spk = self.scriptpubkey
++        return spk is not None and p2mr.is_p2mr_script(spk)
++
++    def get_p2mr_witness_elements(self) -> Optional[List[bytes]]:
++        """Witness stack built from the btcx leaf and signature records, if one leaf is fully signed."""
++        for control_block, leaf in self.btcx_leaves.items():
++            if leaf[-1] != p2mr.LEAF_PQ_TAPSCRIPT:
++                continue
++            try:
++                items = p2mr.build_witness(leaf[:-1], control_block, self.btcx_sigs, leaf[-1])
++            except ValueError:
++                continue
++            if items is not None:
++                return items
++        return None
++
+     def finalize(self) -> None:
+         def clear_fields_when_finalized():
+             # BIP-174: "All other data except the UTXO and unknown fields in the
+@@ -1991,6 +2062,8 @@ class PartialTxInput(TxInput, PSBTSection):
+             self.sighash = None
+             self.bip32_paths = {}
+             self.redeem_script = None
++            self.btcx_leaves = {}
++            self.btcx_sigs = {}
+             # FIXME: side effect interferes with make_witness
+             # self.witness_script = None
+ 
+@@ -2021,6 +2094,10 @@ class PartialTxInput(TxInput, PSBTSection):
+             if other_txin.tap_merkle_root is not None:
+                 self.tap_merkle_root = other_txin.tap_merkle_root
+             self.bip32_paths.update(other_txin.bip32_paths)
++            self.btcx_leaves.update(other_txin.btcx_leaves)
++            self.btcx_sigs.update(other_txin.btcx_sigs)
++            if other_txin.witness_sizehint is not None and self.witness_sizehint is None:
++                self.witness_sizehint = other_txin.witness_sizehint
+             if other_txin.redeem_script is not None:
+                 self.redeem_script = other_txin.redeem_script
+             if other_txin.witness_script is not None:
+@@ -2096,6 +2173,7 @@ class PartialTxInput(TxInput, PSBTSection):
+     def already_has_some_signatures(self) -> bool:
+         """Returns whether progress has been made towards completing this input."""
+         return (bool(self.sigs_ecdsa)
++                or bool(self.btcx_sigs)
+                 or self.tap_key_sig is not None
+                 or self.script_sig is not None
+                 or self.witness is not None)
+@@ -2269,6 +2347,7 @@ class PartialTransaction(Transaction):
+             raw = base64.b64decode(raw, validate=True)
+         if not isinstance(raw, (bytes, bytearray)) or raw[0:5] != b'psbt\xff':
+             raise BadHeaderMagic("bad magic")
++        raw = psbt_v2_to_v0(raw)  # no-op unless this is a BIP-370 (version 2) PSBT
+ 
+         tx = None  # type: Optional[PartialTransaction]
+ 
+@@ -2712,6 +2791,7 @@ class PartialTransaction(Transaction):
+         for txin in self.inputs():
+             txin.sigs_ecdsa = {}
+             txin.tap_key_sig = None
++            txin.btcx_sigs = {}
+             txin.script_sig = None
+             txin.witness = None
+         assert not self.is_complete()
+@@ -2730,3 +2810,131 @@ def unpack_bip32_root_fingerprint_and_int_path(path: bytes) -> Tuple[bytes, Sequ
+     xfp = path[0:4]
+     int_path = [int.from_bytes(b, byteorder='little', signed=False) for b in chunks(path[4:], 4)]
+     return xfp, int_path
++
++
++class _PSBTv2GlobalType(IntEnum):
++    TX_VERSION = 2
++    FALLBACK_LOCKTIME = 3
++    INPUT_COUNT = 4
++    OUTPUT_COUNT = 5
++    TX_MODIFIABLE = 6
++
++
++class _PSBTv2InputType(IntEnum):
++    PREVIOUS_TXID = 0x0e
++    OUTPUT_INDEX = 0x0f
++    SEQUENCE = 0x10
++    REQUIRED_TIME_LOCKTIME = 0x11
++    REQUIRED_HEIGHT_LOCKTIME = 0x12
++
++
++class _PSBTv2OutputType(IntEnum):
++    AMOUNT = 3
++    SCRIPT = 4
++
++
++def _psbt_v2_compute_locktime(inputs: Sequence[Mapping[int, bytes]], fallback: Optional[int]) -> int:
++    # BIP-370 "Determining Lock Time", as implemented by Bitcoin Core (ComputeLockTime)
++    time_lock = height_lock = None
++    time_possible = height_possible = True
++    for kvs in inputs:
++        time_v = kvs.get(_PSBTv2InputType.REQUIRED_TIME_LOCKTIME)
++        height_v = kvs.get(_PSBTv2InputType.REQUIRED_HEIGHT_LOCKTIME)
++        time_v = struct.unpack("<I", time_v)[0] if time_v is not None else None
++        height_v = struct.unpack("<I", height_v)[0] if height_v is not None else None
++        if time_v is not None and height_v is None:
++            height_possible = False
++        elif time_v is None and height_v is not None:
++            time_possible = False
++        if time_v is not None:
++            time_lock = max(time_lock or 0, time_v)
++        if height_v is not None:
++            height_lock = max(height_lock or 0, height_v)
++        if not time_possible and not height_possible:
++            raise SerializationError("PSBT v2 inputs require both a time-based and a height-based locktime")
++    if height_possible and height_lock:
++        return height_lock
++    if time_possible and time_lock:
++        return time_lock
++    return fallback or 0
++
++
++def psbt_v2_to_v0(raw: Union[bytes, bytearray]) -> Union[bytes, bytearray]:
++    """Converts a BIP-370 (version 2) PSBT into the equivalent version 0 PSBT, which is what the
++    rest of this module reads. A version 0 PSBT is returned as is.
++
++    The unsigned transaction is rebuilt from the per-input and per-output fields. All other records,
++    including proprietary and unknown ones, are carried over unchanged.
++    """
++    def read_map(fd) -> List[Tuple[int, bytes, bytes]]:
++        kvs = []
++        while True:
++            try:
++                kvs.append(PSBTSection.get_next_kv_from_fd(fd))
++            except StopIteration:
++                return kvs
++
++    with io.BytesIO(raw[5:]) as fd:
++        global_kvs = read_map(fd)
++        versions = [val for kt, key, val in global_kvs if kt == PSBTGlobalType.VERSION]
++        if not versions or int.from_bytes(versions[0], 'little') != 2:
++            return raw
++        gmap = {}
++        for kt, key, val in global_kvs:
++            if kt == PSBTGlobalType.UNSIGNED_TX:
++                raise SerializationError("PSBT version 2 must not contain PSBT_GLOBAL_UNSIGNED_TX")
++            if kt in set(_PSBTv2GlobalType):
++                if key:
++                    raise SerializationError(f"key for PSBT global type {kt} must be empty")
++                gmap[kt] = val
++        try:
++            n_in = deser_compact_size(io.BytesIO(gmap[_PSBTv2GlobalType.INPUT_COUNT]))
++            n_out = deser_compact_size(io.BytesIO(gmap[_PSBTv2GlobalType.OUTPUT_COUNT]))
++            tx_version = struct.unpack("<i", gmap[_PSBTv2GlobalType.TX_VERSION])[0]
++        except (KeyError, struct.error):
++            raise SerializationError("PSBT version 2 is missing a required global field") from None
++        fallback = gmap.get(_PSBTv2GlobalType.FALLBACK_LOCKTIME)
++        fallback = struct.unpack("<I", fallback)[0] if fallback is not None else None
++        in_maps = [read_map(fd) for _ in range(n_in)]
++        out_maps = [read_map(fd) for _ in range(n_out)]
++        if fd.read(1) != b'':
++            raise SerializationError("extra junk at the end of PSBT")
++
++    v2_in_types = set(_PSBTv2InputType)
++    v2_out_types = set(_PSBTv2OutputType)
++    in_fields = [{kt: val for kt, key, val in m if kt in v2_in_types} for m in in_maps]
++    out_fields = [{kt: val for kt, key, val in m if kt in v2_out_types} for m in out_maps]
++    try:
++        tx = struct.pack("<i", tx_version) + var_int(n_in)
++        for f in in_fields:
++            txid, vout = f[_PSBTv2InputType.PREVIOUS_TXID], f[_PSBTv2InputType.OUTPUT_INDEX]
++            seq = f.get(_PSBTv2InputType.SEQUENCE, b"\xff\xff\xff\xff")
++            if len(txid) != 32 or len(vout) != 4 or len(seq) != 4:
++                raise SerializationError("PSBT version 2 input field has unexpected length")
++            tx += txid + vout + b"\x00" + seq
++        tx += var_int(n_out)
++        for f in out_fields:
++            amount, script = f[_PSBTv2OutputType.AMOUNT], f[_PSBTv2OutputType.SCRIPT]
++            if len(amount) != 8:
++                raise SerializationError("PSBT version 2 output amount has unexpected length")
++            tx += amount + var_int(len(script)) + script
++    except KeyError:
++        raise SerializationError("PSBT version 2 input or output is missing a required field") from None
++    tx += struct.pack("<I", _psbt_v2_compute_locktime(in_fields, fallback))
++
++    global_types_to_drop = set(_PSBTv2GlobalType) | {PSBTGlobalType.VERSION}
++    with io.BytesIO() as out:
++        wr = PSBTSection.create_psbt_writer(out)
++        out.write(b'psbt\xff')
++        wr(PSBTGlobalType.UNSIGNED_TX, tx)
++        for kt, key, val in global_kvs:
++            if kt not in global_types_to_drop:
++                wr(kt, val, key=key)
++        out.write(b'\x00')
++        for maps, drop in ((in_maps, v2_in_types), (out_maps, v2_out_types)):
++            for m in maps:
++                for kt, key, val in m:
++                    if kt not in drop:
++                        wr(kt, val, key=key)
++                out.write(b'\x00')
++        return out.getvalue()
+diff --git a/electrum/wallet.py b/electrum/wallet.py
+index 3095fc82c..0ae6bcfb5 100644
+--- a/electrum/wallet.py
++++ b/electrum/wallet.py
+@@ -47,7 +47,7 @@ import base64
+ import electrum_ecc as ecc
+ from aiorpcx import ignore_after, run_in_thread
+ 
+-from . import util, keystore, transaction, bitcoin, coinchooser, bip32, descriptor
++from . import util, keystore, transaction, bitcoin, coinchooser, bip32, descriptor, p2mr
+ from . import constants
+ from . import crandom
+ from . import crypto
+@@ -2360,6 +2360,10 @@ class Abstract_Wallet(ABC, Logger, EventListener):
+     def can_export(self):
+         return not self.is_watching_only() and hasattr(self.keystore, 'get_private_key')
+ 
++    def supports_messages(self) -> bool:
++        """Whether the keys can sign and decrypt messages (ECDSA message signatures and ECIES)."""
++        return True
++
+     def get_bumpfee_strategies_for_tx(
+         self,
+         *,
+@@ -4473,6 +4477,219 @@ class Standard_Wallet(Simple_Wallet, Deterministic_Wallet):
+ 
+ 
+ 
++class P2MRPoolLocked(UserFacingException):
++    """The wallet needs the password to derive more P2MR addresses."""
++    def __init__(self):
++        UserFacingException.__init__(
++            self, _("Unlock the wallet to extend the address pool: new post-quantum addresses can only be "
++                    "derived while the seed is decrypted."))
++
++
++class P2MR_Wallet(Simple_Wallet, Deterministic_Wallet):
++    """BIP 360 Pay-to-Merkle-Root wallet with post-quantum keys (BTCX profile, see electrum/p2mr.py).
++
++    Only for networks that enforce BIP 360 (--btcxtest, or --regtest against a BTCX node).
++    There are no xpubs: a P2MR key comes from a hash-only derivation of the root seed, so an address can
++    only be derived while the keystore's seed is decrypted. The wallet therefore keeps a pool of addresses
++    derived in advance, POOL_FACTOR times the gap limit past the last used address, tops it up whenever the
++    password is available (creation, signing, unlocking) and, when it runs out, stops: it never hands out
++    an address it has not derived. For every address in the pool it stores the public keys (and no secret),
++    from which the leaf, the tree, the control block and PSBT records can be rebuilt without the password.
++    """
++    wallet_type = 'p2mr'
++    txin_type = 'p2mr'
++    POOL_FACTOR = 2
++
++    def __init__(self, db, *, config):
++        self._p2mr_keys = db.get_dict('p2mr_keys')  # type: Dict[str, Dict[str, str]]  # address -> {'pq', 'x'} hex
++        self._p2mr_password = None  # type: Optional[str]  # only while extend_address_pool runs
++        Deterministic_Wallet.__init__(self, db, config=config)
++
++    def load_keystore(self):
++        if not p2mr.is_p2mr_network():
++            raise WalletFileException(_("P2MR wallets can only be used on networks that enforce BIP 360 "
++                                        "(--btcxtest, or --regtest against a BTCX node)."))
++        ks = load_keystore(self.db, 'keystore')
++        if not isinstance(ks, keystore.P2MR_KeyStore):
++            raise WalletFileException(f"unexpected keystore type {type(ks)} in a p2mr wallet")
++        self.keystore = ks  # type: keystore.P2MR_KeyStore
++
++    # --- scheme and per-address public data
++
++    @property
++    def p2mr_scheme(self) -> str:
++        return self.keystore.scheme
++
++    def get_p2mr_output(self, address: str) -> p2mr.P2MROutput:
++        """Leaf, tree, control block and output of one of our addresses. Needs no password."""
++        e = self._p2mr_keys.get(address)
++        if e is None:
++            raise UserFacingException(f"no post-quantum key data for address {address}")
++        out = p2mr.p2mr_output(self.p2mr_scheme, bytes.fromhex(e['pq']), bytes.fromhex(e['x']) if e.get('x') else None)
++        if out.address() != address:
++            raise InternalAddressCorruption()
++        return out
++
++    def get_public_key(self, address):
++        return self.get_p2mr_output(address).pubkey.hex()
++
++    def get_address_path_str(self, address):
++        return None  # post-quantum keys have no BIP 32 path, see p2mr.pq_hd_seed
++
++    def get_public_keys(self, address: str) -> Sequence[str]:
++        out = self.get_p2mr_output(address)
++        return ([out.xonly.hex()] if out.xonly else []) + [out.pubkey.hex()]
++
++    def get_txin_type(self, address=None):
++        return self.txin_type
++
++    def get_master_public_key(self):
++        return None
++
++    def get_master_public_keys(self):
++        return []
++
++    def get_fingerprint(self):
++        return self.keystore.root_fingerprint or ''
++
++    def get_public_keys_with_deriv_info(self, address: str):
++        return {}
++
++    def get_script_descriptor_for_address(self, address: str) -> Optional[Descriptor]:
++        return None
++
++    def _add_txinout_derivation_info(self, txinout, address, *, only_der_suffix):
++        pass
++
++    def _learn_derivation_path_for_address_from_txinout(self, txinout, address) -> bool:
++        return False
++
++    def can_enable_disable_keystore(self, ks) -> bool:
++        return False
++
++    def can_export(self):
++        return False
++
++    def supports_messages(self) -> bool:
++        return False
++
++    def export_private_key(self, address: str, password: Optional[str]) -> str:
++        raise UserFacingException(_("Post-quantum P2MR keys cannot be exported as private keys."))
++
++    def export_private_key_for_path(self, path, password) -> str:
++        raise UserFacingException(_("Post-quantum P2MR keys cannot be exported as private keys."))
++
++    def sign_message(self, *, address: str, message: str, password, strip_inputs: bool = True) -> bytes:
++        raise UserFacingException(_("Message signing is not supported for post-quantum P2MR wallets."))
++
++    def decrypt_message(self, *, pubkey: str, message: str, password) -> bytes:
++        raise UserFacingException(_("Message encryption is not supported for post-quantum P2MR wallets."))
++
++    def pubkeys_to_address(self, pubkeys):
++        pubkeys = [bytes.fromhex(p) for p in pubkeys]
++        return p2mr.p2mr_output(self.p2mr_scheme, pubkeys[-1], pubkeys[0] if len(pubkeys) == 2 else None).address()
++
++    def check_address_for_corruption(self, addr):
++        if addr and self.is_mine(addr):
++            self.get_p2mr_output(addr)  # raises InternalAddressCorruption if the stored keys do not give addr
++
++    # --- address pool
++
++    def _p2mr_pool_limit(self, for_change: bool) -> int:
++        return self.POOL_FACTOR * (self.gap_limit_for_change if for_change else self.gap_limit)
++
++    def _p2mr_password_for_derivation(self) -> Optional[str]:
++        if not self.has_keystore_encryption():
++            return None
++        if self._p2mr_password is not None:
++            return self._p2mr_password
++        if self._password_in_memory is not None:
++            return self._password_in_memory
++        raise P2MRPoolLocked()
++
++    def derive_pubkeys(self, c, i):
++        out = self._derive_output(int(c), i)
++        return ([out.xonly.hex()] if out.xonly else []) + [out.pubkey.hex()]
++
++    def _derive_output(self, change: int, index: int) -> p2mr.P2MROutput:
++        password = self._p2mr_password_for_derivation()
++        (_c, _i, out), = self.keystore.derive_outputs(password, [(change, index, index + 1)])
++        self._p2mr_keys[out.address()] = {'pq': out.pubkey.hex(), **({'x': out.xonly.hex()} if out.xonly else {})}
++        return out
++
++    def derive_address(self, for_change: int, n: int) -> str:
++        return self._derive_output(int(for_change), n).address()
++
++    def _p2mr_wants_more_addresses(self, for_change: bool) -> bool:
++        limit = self._p2mr_pool_limit(for_change)
++        num_addr = self.db.num_change_addresses() if for_change else self.db.num_receiving_addresses()
++        if num_addr < limit:
++            return True
++        last_few = self.get_change_addresses(slice_start=-limit) if for_change else self.get_receiving_addresses(slice_start=-limit)
++        return any(map(self.adb.address_is_old, last_few))
++
++    def synchronize_sequence(self, for_change: bool) -> int:
++        count = 0  # num new addresses we generated
++        while self._p2mr_wants_more_addresses(for_change):
++            try:
++                self.create_new_address(for_change)
++            except P2MRPoolLocked:
++                break
++            count += 1
++        return count
++
++    def p2mr_pool_needs_unlock(self) -> bool:
++        """Whether the pool should grow but cannot, because the seed is encrypted and the wallet locked."""
++        if not self._p2mr_wants_any_more() or not self.has_keystore_encryption():
++            return False
++        return self._password_in_memory is None
++
++    def _p2mr_wants_any_more(self) -> bool:
++        return self._p2mr_wants_more_addresses(False) or self._p2mr_wants_more_addresses(True)
++
++    def p2mr_unused_receiving_addresses(self) -> int:
++        """Receiving addresses at the end of the pool that were never used."""
++        return self.num_unused_trailing_addresses(self.get_receiving_addresses())
++
++    def extend_address_pool(self, password: Optional[str]) -> int:
++        """Derive the addresses the pool is missing. Needs the password if the keystore is encrypted.
++        Returns the number of new addresses. The caller saves the wallet db (see save_db): this method may
++        be called from a worker thread, which must not write the db."""
++        self.check_password(password)
++        self._p2mr_password = password
++        try:
++            with self.lock:
++                count = self.synchronize()
++        finally:
++            self._p2mr_password = None
++        return count  # note: not saved here, this may run in a daemon thread; callers save_db() from their thread
++
++    def unlock(self, password: Optional[str]) -> None:
++        super().unlock(password)
++        self.extend_address_pool(self._password_in_memory)
++
++    # --- transactions
++
++    def add_input_info(self, txin: TxInput, *, only_der_suffix: bool = False) -> None:
++        super().add_input_info(txin, only_der_suffix=only_der_suffix)
++        if not (isinstance(txin, PartialTxInput) and txin.is_mine and txin.address in self._p2mr_keys):
++            return
++        out = self.get_p2mr_output(txin.address)
++        cb, leaf = p2mr.btcx_leaf_record_for(out)
++        txin.btcx_leaves[cb] = leaf
++        txin.witness_sizehint = out.witness_size()
++        txin.p2mr_path = tuple(self.get_address_index(txin.address))
++
++    def sign_transaction(self, tx: Transaction, password, *, ignore_warnings: bool = False) -> Optional[PartialTransaction]:
++        tx = super().sign_transaction(tx, password, ignore_warnings=ignore_warnings)
++        if tx is not None and not self.is_watching_only():
++            try:
++                self.extend_address_pool(password)
++            except Exception:
++                self.logger.exception("could not top up the P2MR address pool")
++        return tx
++
++
+ class Multisig_Wallet(Deterministic_Wallet):
+     # generic m of n
+ 
+@@ -4579,7 +4796,8 @@ wallet_constructors = {
+     'standard': Standard_Wallet,
+     'old': Standard_Wallet,
+     'xpub': Standard_Wallet,
+-    'imported': Imported_Wallet
++    'imported': Imported_Wallet,
++    'p2mr': P2MR_Wallet,
+ }
+ 
+ 
+@@ -4645,6 +4863,116 @@ def create_new_wallet(
+     return {'seed': seed, 'wallet': wallet, 'msg': msg}
+ 
+ 
++def init_p2mr_address_pool(
++    db: WalletDB,
++    k: 'keystore.P2MR_KeyStore',
++    password: Optional[str],
++    *,
++    gap_limit: Optional[int] = None,
++    gap_limit_for_change: Optional[int] = None,
++) -> None:
++    """Derives the initial address pool of a P2MR wallet and stores addresses and public keys in the db.
++    Needs the password because the keystore is already encrypted (or about to be): without xpubs, this
++    is the only point where addresses can always be derived."""
++    n_receiving = P2MR_Wallet.POOL_FACTOR * (gap_limit if gap_limit is not None else db.get('gap_limit', 20))
++    n_change = P2MR_Wallet.POOL_FACTOR * (gap_limit_for_change if gap_limit_for_change is not None else db.get('gap_limit_for_change', 10))
++    addresses = {'receiving': [], 'change': []}
++    pubkeys = {}
++    for change, index, out in k.derive_outputs(password, [(0, 0, n_receiving), (1, 0, n_change)]):
++        address = out.address()
++        addresses['change' if change else 'receiving'].append(address)
++        pubkeys[address] = {'pq': out.pubkey.hex(), **({'x': out.xonly.hex()} if out.xonly else {})}
++    db.put('addresses', addresses)
++    db.put('p2mr_keys', pubkeys)
++
++
++def p2mr_keystore_from_seed(
++    seed: str,
++    *,
++    scheme: str = p2mr.DEFAULT_SCHEME,
++    seed_type: Optional[str] = None,
++    passphrase: Optional[str] = None,
++) -> 'keystore.P2MR_KeyStore':
++    """Keystore for a P2MR wallet from an Electrum seed or a BIP 39 mnemonic. Only on btcxtest and regtest."""
++    if not p2mr.is_p2mr_network():
++        raise UserFacingException(_("P2MR wallets can only be created on networks that enforce BIP 360 "
++                                    "(--btcxtest, or --regtest against a BTCX node)."))
++    p2mr.check_scheme(scheme)
++    seed = ' '.join(seed.split())
++    detected = keystore.calc_seed_type(seed)
++    if detected in ('standard', 'segwit'):
++        seed_type = detected
++    elif not detected:
++        if seed_type not in (None, 'bip39'):
++            raise UserFacingException(_("This is not an Electrum seed."))
++        is_checksum, is_wordlist = keystore.bip39_is_checksum_valid(seed)
++        if not is_wordlist:
++            raise UserFacingException(_("Seed not recognized: it is neither an Electrum seed nor a BIP 39 mnemonic."))
++        seed_type = 'bip39'
++    else:
++        raise UserFacingException(_("Unsupported seed type for a P2MR wallet: {}").format(detected))
++    k = keystore.P2MR_KeyStore({'scheme': scheme})
++    k.set_seed(seed, seed_type=seed_type, passphrase=passphrase)
++    return k
++
++
++def init_p2mr_db(
++    db: WalletDB,
++    k: 'keystore.P2MR_KeyStore',
++    password: Optional[str],
++    *,
++    gap_limit: Optional[int] = None,
++    gap_limit_for_change: Optional[int] = None,
++) -> None:
++    """Fills a new wallet db: the address pool, the (encrypted) keystore and the wallet type."""
++    init_p2mr_address_pool(db, k, None, gap_limit=gap_limit, gap_limit_for_change=gap_limit_for_change)
++    if password:
++        k.update_password(None, password)
++    db.put('keystore', k.dump())
++    db.put('wallet_type', 'p2mr')
++    if gap_limit is not None:
++        db.put('gap_limit', gap_limit)
++    if gap_limit_for_change is not None:
++        db.put('gap_limit_for_change', gap_limit_for_change)
++    db.set_keystore_encryption(bool(password))
++
++
++def create_p2mr_wallet(
++    *,
++    path: Optional[str],
++    config: SimpleConfig,
++    scheme: str = p2mr.DEFAULT_SCHEME,
++    seed: Optional[str] = None,
++    seed_type: Optional[str] = None,
++    passphrase: Optional[str] = None,
++    password: Optional[str] = None,
++    encrypt_file: bool = True,
++    gap_limit: Optional[int] = None,
++    gap_limit_for_change: Optional[int] = None,
++) -> dict:
++    """Create a BIP 360 P2MR wallet with post-quantum keys. Only on btcxtest and regtest.
++
++    seed: an Electrum seed, or a BIP 39 mnemonic; a new Electrum seed ('segwit', or `seed_type`) is made if None.
++    """
++    if seed is None:
++        seed = Mnemonic('en').make_seed(seed_type=seed_type or 'segwit')
++    k = p2mr_keystore_from_seed(seed, scheme=scheme, seed_type=seed_type, passphrase=passphrase)
++    if path is None:
++        storage = None
++    else:
++        storage = WalletStorage(path, allow_partial_writes=config.WALLET_PARTIAL_WRITES)
++        if storage.file_exists():
++            raise UserFacingException("Remove the existing wallet first!")
++        if encrypt_file:
++            storage.set_password(password, StorageEncryptionVersion.USER_PASSWORD)
++    db = WalletDB('', storage=storage, upgrade=True)
++    init_p2mr_db(db, k, password, gap_limit=gap_limit, gap_limit_for_change=gap_limit_for_change)
++    wallet = P2MR_Wallet(db, config=config)
++    wallet.save_db()
++    msg = "Please keep your seed in a safe place; if you lose it, you will not be able to restore your wallet."
++    return {'seed': ' '.join(seed.split()), 'wallet': wallet, 'msg': msg}
++
++
+ def restore_wallet_from_text(
+     text: str,
+     *,
+diff --git a/electrum/wizard.py b/electrum/wizard.py
+index 96ce60377..07d6c2c79 100644
+--- a/electrum/wizard.py
++++ b/electrum/wizard.py
+@@ -172,7 +172,7 @@ class AbstractWizard:
+         whitelist = [
+             "wallet_name", "wallet_exists", "wallet_is_open", "wallet_needs_hw_unlock",
+             "wallet_type", "keystore_type", "seed_variant", "seed_type", "seed_extend",
+-            "script_type", "derivation_path", "encrypt",
++            "script_type", "derivation_path", "encrypt", "p2mr_scheme",
+             # hardware devices:
+             "hardware_device", "hw_type", "label", "soft_device_id", "xpub_encrypt",
+             # inside keystore:
+@@ -287,6 +287,8 @@ class KeystoreWizard(AbstractWizard):
+         return wdata
+ 
+     def needs_derivation_path(self, wizard_data: dict) -> bool:
++        if self.is_p2mr(wizard_data):
++            return False  # post-quantum keys come from the root seed, not from a BIP 32 path
+         wdata = self.current_cosigner(wizard_data)
+         return 'seed_variant' in wdata and wdata['seed_variant'] in ['bip39', 'slip39']
+ 
+@@ -297,6 +299,9 @@ class KeystoreWizard(AbstractWizard):
+     def is_multisig(self, wizard_data: dict) -> bool:
+         return wizard_data['wallet_type'] == 'multisig'
+ 
++    def is_p2mr(self, wizard_data: dict) -> bool:
++        return wizard_data.get('wallet_type') == 'p2mr'
++
+     def is_hardware(self, wizard_data: dict) -> bool:
+         return wizard_data['keystore_type'] == 'hardware'
+ 
+@@ -355,6 +360,8 @@ class KeystoreWizard(AbstractWizard):
+             seed_valid = False
+         elif wallet_type == 'multisig' and seed_type not in ['standard', 'segwit', 'bip39', 'slip39']:
+             seed_valid = False
++        elif wallet_type == 'p2mr' and seed_type not in ['standard', 'segwit', 'bip39']:
++            seed_valid = False
+ 
+         self._logger.debug(f'seed verified: {seed_valid}, type={seed_type!r}, validation_message={validation_message}')
+ 
+@@ -431,24 +438,29 @@ class NewWalletWizard(KeystoreWizard):
+             'confirm_seed': {
+                 'next': lambda d: 'confirm_ext' if self.wants_ext(d) else self.on_have_or_confirm_seed(d),
+                 'accept': lambda d: None if self.wants_ext(d) else self.maybe_master_pubkey(d),
+-                'last': lambda d: self.is_single_password() and not self.is_multisig(d) and not self.wants_ext(d),
++                'last': lambda d: self.is_single_password() and not self.is_multisig(d) and not self.wants_ext(d) and not self.is_p2mr(d),
+             },
+             'confirm_ext': {
+                 'next': self.on_have_or_confirm_seed,
+                 'accept': self.maybe_master_pubkey,
+-                'last': lambda d: self.is_single_password() and not self.is_multisig(d)
++                'last': lambda d: self.is_single_password() and not self.is_multisig(d) and not self.is_p2mr(d)
+             },
+             'have_seed': {
+                 'next': self.on_have_seed,
+                 'accept': self.on_accept_have_seed,
+                 'last': lambda d: self.is_single_password() and not
+-                                    (self.needs_derivation_path(d) or self.is_multisig(d) or self.wants_ext(d) or self.wants_2fa(d)),
++                                    (self.needs_derivation_path(d) or self.is_multisig(d) or self.wants_ext(d) or self.wants_2fa(d)
++                                     or self.is_p2mr(d)),
+             },
+             'have_ext': {
+                 'next': self.on_have_or_confirm_seed,
+                 'accept': self.maybe_master_pubkey,
+                 'last': lambda d: self.is_single_password() and not
+-                                  (self.needs_derivation_path(d) or self.is_multisig(d))
++                                  (self.needs_derivation_path(d) or self.is_multisig(d) or self.is_p2mr(d))
++            },
++            'p2mr_scheme': {
++                'next': 'wallet_password',
++                'last': lambda d: self.is_single_password(),
+             },
+             'choose_hardware_device': {
+                 'next': self.on_hardware_device,
+@@ -524,7 +536,8 @@ class NewWalletWizard(KeystoreWizard):
+             'standard': 'keystore_type',
+             '2fa': 'trustedcoin_start',
+             'multisig': 'multisig',
+-            'imported': 'imported'
++            'imported': 'imported',
++            'p2mr': 'keystore_type',
+         }.get(t)
+ 
+     def on_keystore_type(self, wizard_data: dict) -> str:
+@@ -561,6 +574,8 @@ class NewWalletWizard(KeystoreWizard):
+             self.maybe_master_pubkey(wizard_data)
+ 
+     def on_have_or_confirm_seed(self, wizard_data: dict) -> str:
++        if self.is_p2mr(wizard_data):
++            return 'p2mr_scheme'
+         if self.needs_derivation_path(wizard_data):
+             return 'script_and_derivation'
+         elif self.is_multisig(wizard_data):
+@@ -570,6 +585,8 @@ class NewWalletWizard(KeystoreWizard):
+ 
+     def maybe_master_pubkey(self, wizard_data: dict):
+         self._logger.debug('maybe_master_pubkey')
++        if self.is_p2mr(wizard_data):
++            return  # no xpub for post-quantum keys
+         if self.needs_derivation_path(wizard_data) and 'derivation_path' not in wizard_data:
+             self._logger.debug('deferred, missing derivation_path')
+             return
+@@ -712,7 +729,7 @@ class NewWalletWizard(KeystoreWizard):
+         return key_valid, validation_message
+ 
+     def create_storage(self, path: str, data: dict):
+-        assert data['wallet_type'] in ['standard', '2fa', 'imported', 'multisig']
++        assert data['wallet_type'] in ['standard', '2fa', 'imported', 'multisig', 'p2mr']
+ 
+         if os.path.exists(path):
+             raise UserFacingException(_('File already exists at path: {}').format(path))
+@@ -721,6 +738,10 @@ class NewWalletWizard(KeystoreWizard):
+         except StorageReadWriteError as e:
+             raise UserFacingException(e)
+ 
++        if data['wallet_type'] == 'p2mr':
++            self._create_p2mr_storage(storage, data)
++            return
++
+         # TODO: refactor using self.keystore_from_data
+         k = None
+         if 'keystore_type' not in data:
+@@ -855,6 +876,20 @@ class NewWalletWizard(KeystoreWizard):
+         db.load_plugins()
+         db.write()
+ 
++    def _create_p2mr_storage(self, storage: WalletStorage, data: dict) -> None:
++        # BIP 360 P2MR wallet with post-quantum keys. The address pool has to be derived here, while the seed
++        # is available: without xpubs a wallet cannot derive addresses once its seed is encrypted.
++        from electrum.wallet import p2mr_keystore_from_seed, init_p2mr_db
++        seed_extension = data['seed_extra_words'] if data.get('seed_extend') else ''
++        k = p2mr_keystore_from_seed(data['seed'], scheme=data['p2mr_scheme'], seed_type=data.get('seed_type'),
++                                    passphrase=seed_extension)
++        if data['encrypt']:
++            storage.set_password(data['password'], StorageEncryptionVersion.USER_PASSWORD)
++        db = WalletDB('', storage=storage, upgrade=True)
++        init_p2mr_db(db, k, data['password'] or None)
++        db.load_plugins()
++        db.write()
++
+ 
+ class ServerConnectWizard(AbstractWizard):
+ 
+diff --git a/tests/btcx-p2mr-vectors.json b/tests/btcx-p2mr-vectors.json
+index 2be2685c9..668e4cb91 100644
+--- a/tests/btcx-p2mr-vectors.json
++++ b/tests/btcx-p2mr-vectors.json
+@@ -1,5 +1,5 @@
+ {
+- "comment": "BTCX wallet integration vectors v2 (draft): algorithm-ID key elements, btcxtest signet. See integrations/SPEC.md.",
++ "comment": "BTCX wallet integration vectors v2 (draft): algorithm-ID key elements, btcxtest signet; v3 draft additions: SLH-DSA-SHA2-128s keys, the hybrid template, per-scheme input sizes. See integrations/SPEC.md.",
+  "network": {
+   "name": "btcxtest",
+   "hrp": "tbtcx",
+@@ -686,5 +686,353 @@
+    "hash_type": 131,
+    "sighash": "41541d5baa05f397b34e4911329abacbbf4b2333ece6980302d26622c127fdbb"
+   }
++ ],
++ "slhdsa128s_single_key": [
++  {
++   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++   "algorithm": "slhdsa128s",
++   "path": [
++    0,
++    0,
++    0
++   ],
++   "pq_seed": "e1aa1b96570b75afe6706f565d91491034ed146288cabd7a2f7b4e8609054170",
++   "pubkey": "2ece8879bebe61ee12745d8c1eda56433303858767879e80c2c101d102a5bfcf",
++   "leaf_script": "21032ece8879bebe61ee12745d8c1eda56433303858767879e80c2c101d102a5bfcfbb",
++   "leaf_hash": "c12a3bceabeac79af8ec561e91285f181f604bce1b046cfaed12a6e27ece031c",
++   "padding_script": "6a206e22798e0bd62b3ee17e04f08d2448b914afd675173728349e9da94e6028ff3e",
++   "merkle_root": "ba005e591f4f9c551c8a8a74b32c9c0940daaf786b3f1429e171be261cd4da0c",
++   "control_block": "c33e9205d6c745a1d884aab1bdc120a5fb50e209c990c5d7bcd95c36f7fa3368a8",
++   "address_btcxtest": "tbtcx1zhgq9ukglf7w928y23f6txtyup9qd4tmcdvl3g20pwxlzv8x5mgxq2xngsd",
++   "address_regtest": "bcrt1zhgq9ukglf7w928y23f6txtyup9qd4tmcdvl3g20pwxlzv8x5mgxqqzgzy7"
++  },
++  {
++   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++   "algorithm": "slhdsa128s",
++   "path": [
++    0,
++    1,
++    0
++   ],
++   "pq_seed": "3b94368c129cefb42709135410b78cf0a8090eb2c35ce36e4eb3755d1e49bf84",
++   "pubkey": "29b0fad0fe7eef6f48596168b348e6e62160b930f12992e41fe364eb39e8aa6b",
++   "leaf_script": "210329b0fad0fe7eef6f48596168b348e6e62160b930f12992e41fe364eb39e8aa6bbb",
++   "leaf_hash": "6d12159387acf0c1e239f6688ca7b353049106d1c625233cf0544b74a8f78eec",
++   "padding_script": "6a2088f881a13b8a9c25dcc397f6a2152c98981a51e533f039ae0cdbd43dfefe9061",
++   "merkle_root": "10e990f4a6d59c5e7930ce3bc99e53db38181798e1a07af4c98bde8f02d9e94b",
++   "control_block": "c332c342e917fac04deba1391b6d95fcd26fe82309ac45143557be147e77419c78",
++   "address_btcxtest": "tbtcx1zzr5epa9x6kw9u7fsecaun8jnmvups9ucuxs84axf300g7qkea99swymth3",
++   "address_regtest": "bcrt1zzr5epa9x6kw9u7fsecaun8jnmvups9ucuxs84axf300g7qkea99syqqprz"
++  },
++  {
++   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
++   "algorithm": "slhdsa128s",
++   "path": [
++    0,
++    0,
++    0
++   ],
++   "pq_seed": "a5305b02a43889d38919efe00298d5e96c6d239211de47572553201b0810dacd",
++   "pubkey": "8cd5b8acde674b16422cb03a0ecddca1ff17dacb67b9592446f024f20c750460",
++   "leaf_script": "21038cd5b8acde674b16422cb03a0ecddca1ff17dacb67b9592446f024f20c750460bb",
++   "leaf_hash": "28205e97be697c36d213583393d5ec234e93d781a23e6693b2947a44dc448344",
++   "padding_script": "6a201af30db2dc40d0ee80a0ae81cff465e452a5dcac6fa13edee5a90c3f47d8912c",
++   "merkle_root": "3d4cec328305ec70d37f12c65d14a9c4f2d98260c877895d6f9506f45a435d24",
++   "control_block": "c3098d716e8ec4366d79c1e1534a580fe8a4a20d03c2632cded539226ec914f017",
++   "address_btcxtest": "tbtcx1z84xwcv5rqhk8p5mlztr9699fcnednqnqepmcjht0j5r0gkjrt5jqta2leu",
++   "address_regtest": "bcrt1z84xwcv5rqhk8p5mlztr9699fcnednqnqepmcjht0j5r0gkjrt5jqpe34d0"
++  },
++  {
++   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
++   "algorithm": "slhdsa128s",
++   "path": [
++    0,
++    1,
++    0
++   ],
++   "pq_seed": "0ec8fdcbb9d014176cc6e751e5292bd353b53332b885e2fcbcaeb66124786d7f",
++   "pubkey": "393338d1a7fc6793ecf1bf5b4560e24220cff9fd9c2b78f084885ad7ad33d7d5",
++   "leaf_script": "2103393338d1a7fc6793ecf1bf5b4560e24220cff9fd9c2b78f084885ad7ad33d7d5bb",
++   "leaf_hash": "cbf2d30932d0178d5070c834d5accfb3bcc37695b8284e671fc92f686ce5f3d1",
++   "padding_script": "6a2041fc1ee653fc9d928630975a16bf20de66974e53526ad412fc2feb0034d0aadb",
++   "merkle_root": "62715ca7d52f298b203a2a74ad4411abdcff30e5a7a28f9a41e841913d8bb7b1",
++   "control_block": "c37a5cefe5c2814f2126cc3727021d0ec0af334216a94f52dd44e44e21fec5e697",
++   "address_btcxtest": "tbtcx1zvfc4ef749u5ckgp69f6263q340w07v89573glxjpapqez0vtk7csx7v07t",
++   "address_regtest": "bcrt1zvfc4ef749u5ckgp69f6263q340w07v89573glxjpapqez0vtk7csv6h92c"
++  }
++ ],
++ "hybrid": [
++  {
++   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++   "scheme": "hybrid-mldsa87",
++   "path": [
++    0,
++    0,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/0/0",
++   "xonly_pubkey": "2b09ef146babaa789fa467931276fdf9f819c3b7a2fba2374029e0d28eaf8f0e",
++   "pq_seed": "65599b860a86cf5508f582ecfe4a4f8ecddbc0fb738fa445acca13bd4ebc2db7",
++   "pubkey_sha256": "6fbc63a26781c8b8036c01089374ba82856b8ad5c4836e0c97f68eef98b77c36",
++   "leaf_script_sha256": "c38dde96a427ce2b9ef23084689b97df3e43c9c92c8eed39f18e5c326388a687",
++   "leaf_hash": "6ce412ccaa6f33938587df549d00fc2687f9829ed43b6efb224dbf2f26dc0383",
++   "padding_script": "6a207e0a1768bfe7bb125774df3100b8c9a5bbd0f413d15e42f4b2e2db3d56e05ee8",
++   "merkle_root": "ed5b031c7b6cf3b86165d9fd7a8ae830eec9d9b2b9a13291dd67bcde5f34b543",
++   "control_block": "c338310f6cc33369624e19fed53a6a5d860ce305497dfeac031fd5b342951701df",
++   "address_btcxtest": "tbtcx1za4dsx8rmdnemsct9m87h4zhgxrhvnkdjhxsn9ywav77duhe5k4ps5hgqg2",
++   "address_regtest": "bcrt1za4dsx8rmdnemsct9m87h4zhgxrhvnkdjhxsn9ywav77duhe5k4ps7nn2ue"
++  },
++  {
++   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++   "scheme": "hybrid-mldsa87",
++   "path": [
++    0,
++    1,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/1/0",
++   "xonly_pubkey": "80af5c095c7de2cb01a4995466d470e0a656cbde1f278a45744567ace931442a",
++   "pq_seed": "8e4059539f67fedd8cdfa50fa9d30a3f91145e41214f63efb94ebd5bfff4d587",
++   "pubkey_sha256": "8afb55f66b2d64beca39338478a21bae2dba33e06c0c40d9edec32b4188c52b7",
++   "leaf_script_sha256": "c656da7d539d9baba075feb112eb2feb411ab4a3967fe88336fd59d5c519c9ba",
++   "leaf_hash": "ce0ade945e4d8550c08d3c20c0e4d3ff4d8afa5307225d194f6fdf4f52af5980",
++   "padding_script": "6a200c32fd72db80bf1b8aceb31bcf4d09bcb366d0fb0d6afa3dbb163ed230475c42",
++   "merkle_root": "9c8a8820d8c2e06f30eb8eec7cf1f69e92e203dc45250515b9fa39dcc696106a",
++   "control_block": "c3c7120f7031707aa321c7fe6552ec2f9e96acd7f1b5dd0d853f984c6999fcd854",
++   "address_btcxtest": "tbtcx1znj9gsgxcctsx7v8t3mk8eu0kn6fwyq7ug5js29delguae35kzp4q0xnczw",
++   "address_regtest": "bcrt1znj9gsgxcctsx7v8t3mk8eu0kn6fwyq7ug5js29delguae35kzp4q9zgjka"
++  },
++  {
++   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++   "scheme": "hybrid-mldsa44",
++   "path": [
++    0,
++    0,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/0/0",
++   "xonly_pubkey": "2b09ef146babaa789fa467931276fdf9f819c3b7a2fba2374029e0d28eaf8f0e",
++   "pq_seed": "fd433a700bcc2d1f5709c308dde9c8a0562b9c55cd69dcdfbbe84f8b20231e12",
++   "pubkey_sha256": "850bd03f1e0f19b9eaa8c81ab3f9606465811ea4f4f9cfeec82090cba74f8b1c",
++   "leaf_script_sha256": "4303f06df0c867bc3b46a135fe4aeb0e4d1b8e05bfcece1ba3b2b9b63937fefa",
++   "leaf_hash": "cd42e8557056dbbf01478254d9e7a8485421898a37700de71f1d47bbf3a1c903",
++   "padding_script": "6a20032ef77e50c3089e878b00914f9563799ed0c316fb784531c921537256a395d6",
++   "merkle_root": "82578fbce735aafb0c87e9736667657f9848581a97bbf9a5b5a7b4c396df4f12",
++   "control_block": "c32ca6e50d8ee00b80d778bd1ac7135b50a5d404316c20a43680023dd8612627ac",
++   "address_btcxtest": "tbtcx1zsftcl088xk40kry8a9ekvem907vyskq6j7alnfd4576v89klfufq8pfvf7",
++   "address_regtest": "bcrt1zsftcl088xk40kry8a9ekvem907vyskq6j7alnfd4576v89klfufqd9jxad"
++  },
++  {
++   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++   "scheme": "hybrid-mldsa44",
++   "path": [
++    0,
++    1,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/1/0",
++   "xonly_pubkey": "80af5c095c7de2cb01a4995466d470e0a656cbde1f278a45744567ace931442a",
++   "pq_seed": "cf055574cc6d83da9a63eb722f6cdb134eca66c1121a296956bcc1a27f87eeb8",
++   "pubkey_sha256": "1a94649c924b672e807cb36be1b088cc50b1c16a51cc032207ac09abd385c337",
++   "leaf_script_sha256": "799767d36fe7516fa488ab15ab6ffa620b3171c14273e4f9c4c1f1ddad52ea1a",
++   "leaf_hash": "486dc8d05bfcca306ba5fcf740de18c76642871161b19d6a2d6f0b0639c84766",
++   "padding_script": "6a2090d3f2697418e6f9fd90b8760183e2d9119ae2fdec017cbcdced551665928249",
++   "merkle_root": "1369d8365359e4cd4b5479ff7ae74243d09492c1ee1b91f1e0cf18f6422b52f9",
++   "control_block": "c3d140407f56dbcccfae6512a66f4e7f1f9b241a1d786ae76b8671491b1e7e00f1",
++   "address_btcxtest": "tbtcx1zzd5asdjnt8jv6j6508lh4e6zg0gffykpacderu0qeuv0vs3t2tusq5p2q0",
++   "address_regtest": "bcrt1zzd5asdjnt8jv6j6508lh4e6zg0gffykpacderu0qeuv0vs3t2tus2s6q5u"
++  },
++  {
++   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++   "scheme": "hybrid-slhdsa128s",
++   "path": [
++    0,
++    0,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/0/0",
++   "xonly_pubkey": "2b09ef146babaa789fa467931276fdf9f819c3b7a2fba2374029e0d28eaf8f0e",
++   "pq_seed": "e1aa1b96570b75afe6706f565d91491034ed146288cabd7a2f7b4e8609054170",
++   "pubkey_sha256": "ad8ddbdb900fc34d0c747805a6f52055b604a517905325b159ba9c52179d60a0",
++   "leaf_script_sha256": "e1e59e796d7fe583fa5dd4a1a16ad197ed90da069c12718560c52ee5a6c220b5",
++   "leaf_hash": "eda2978d8de105b94cce398eb8d0118fe09a773663a9e19b8c1cb0dbdc9a2c73",
++   "padding_script": "6a203c7160d2d03ca428b576c8c74ac0358337315315a3eae3072e642f4e922f52cd",
++   "merkle_root": "6e116179c89d2cdf7f373e490c434e1276fe1b92e7b16d4b85ff7a2a6cd53325",
++   "control_block": "c3192ba48659bdaf96b6104d99df51c68a51da34d13e784625700d93dd3ae99dfd",
++   "address_btcxtest": "tbtcx1zdcgkz7wgn5kd7leh8eyscs6wzfm0uxuju7ck6ju9laaz5mx4xvjs8nvfly",
++   "address_regtest": "bcrt1zdcgkz7wgn5kd7leh8eyscs6wzfm0uxuju7ck6ju9laaz5mx4xvjsdhhrth"
++  },
++  {
++   "root_seed": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
++   "scheme": "hybrid-slhdsa128s",
++   "path": [
++    0,
++    1,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/1/0",
++   "xonly_pubkey": "80af5c095c7de2cb01a4995466d470e0a656cbde1f278a45744567ace931442a",
++   "pq_seed": "3b94368c129cefb42709135410b78cf0a8090eb2c35ce36e4eb3755d1e49bf84",
++   "pubkey_sha256": "3f62483e0c43415af03e3952ebde893a49ed8dc1ff86718b1f780d16ceb4d963",
++   "leaf_script_sha256": "86d019637ecfb32c2495780747de0565c273a07eb6d591ba73edd5b07a746321",
++   "leaf_hash": "1efca78921489c24311724e304e8f057ed3da03f2d1f12a10a82a9864a2d0c10",
++   "padding_script": "6a206aba03f312d5dee0e8cac3357205e291fe13967941ebb7ce3cc4a4af50466a50",
++   "merkle_root": "280de898f3198e39145dcde46780190557798c0d066f145192888d9b881e1484",
++   "control_block": "c3b2981eacb22f87762579f69ff888c068d16f4a2c1d0bfdd64c828c551606d892",
++   "address_btcxtest": "tbtcx1z9qx73x8nrx8rj9zaehjx0qqeq4thnrqdqeh3g5vj3zxehzq7zjzqrgaem6",
++   "address_regtest": "bcrt1z9qx73x8nrx8rj9zaehjx0qqeq4thnrqdqeh3g5vj3zxehzq7zjzqfvxn0f"
++  },
++  {
++   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
++   "scheme": "hybrid-mldsa87",
++   "path": [
++    0,
++    0,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/0/0",
++   "xonly_pubkey": "be0bfa0314615f2d53f04757d5a1d79a319932fce847425bf36d49e0526486ce",
++   "pq_seed": "8159ff665173eecb6f7cdb75f6b93d5f4845efcfd6f79dfd17ee0b5cdcfb0d38",
++   "pubkey_sha256": "9dc566a31b28c00f89042400e7964c51035b0added8655112f4268f11d2b5191",
++   "leaf_script_sha256": "68ff10b34d03863c0dbd720cca7898aa7467b369f6d65123f3554aecc12a064e",
++   "leaf_hash": "b4e2c0868e82f1068d23f2526dc99fca1d94e78115ce22a3e14b3114b0930f06",
++   "padding_script": "6a200201284e889123216778af2d3bbc1977b3f0fa6bbcd4dfaaa5bc52eb0a51a35f",
++   "merkle_root": "7d0397c50302a7d657b0c1238dda384801782946e90058ccc9947c4bd3210923",
++   "control_block": "c313ada2f494f09cfb6e31b96fa0b30dd27dc78dd87df6ef0df67fe7c4721957fe",
++   "address_btcxtest": "tbtcx1z05pe03grq2nav4ascy3cmk3cfqqhs22xayq93nxfj37yh5eppy3svjx59c",
++   "address_regtest": "bcrt1z05pe03grq2nav4ascy3cmk3cfqqhs22xayq93nxfj37yh5eppy3sxka73t"
++  },
++  {
++   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
++   "scheme": "hybrid-mldsa87",
++   "path": [
++    0,
++    1,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/1/0",
++   "xonly_pubkey": "aad3489cab1714f49600209d003953277afab426ef9cf49405357389c71dc818",
++   "pq_seed": "7aecba67e36905f5dd3f097113775d9cfeb8969145ce18f71a077b9397e18e25",
++   "pubkey_sha256": "c995830d255dd87d1fdd4ed54747072635a738a382da0cde380ddd998113a276",
++   "leaf_script_sha256": "81f355660facfe85ad654669e89b1a858d570dd00fedabfeeb5e8f0fda6d29e1",
++   "leaf_hash": "bd70700ae9604765c8684059836db83d892e0c73a21b6575e05f40cb1229941d",
++   "padding_script": "6a201b3f86811e9c6ad3093cada39121092f7bb7cbe700481126d7f75ef48abec230",
++   "merkle_root": "b35d66da1579ae6d55c4446f9615b4c86d1942b0b81736dd786ec68bb10db9ed",
++   "control_block": "c335b5a2e26260c534a72d7cd158c0a4ba9e15a4f3d65aee2fc5ad192f225eedae",
++   "address_btcxtest": "tbtcx1zkdwkdks40xhx64wyg3hev9d5epk3js4shqtndhtcdmrghvgdh8ks0xpwwa",
++   "address_regtest": "bcrt1zkdwkdks40xhx64wyg3hev9d5epk3js4shqtndhtcdmrghvgdh8ks9z6y6w"
++  },
++  {
++   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
++   "scheme": "hybrid-mldsa44",
++   "path": [
++    0,
++    0,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/0/0",
++   "xonly_pubkey": "be0bfa0314615f2d53f04757d5a1d79a319932fce847425bf36d49e0526486ce",
++   "pq_seed": "80c4f74a903d7849379ee15c56e068a2bc7f9e0cd9efbadaa075f5a630dad39a",
++   "pubkey_sha256": "8e1d66dd38f587cfa423dfaca575f2ab75c4891a1b151f07e8529554856e048f",
++   "leaf_script_sha256": "dc39cd6f92961647d8cfadf82008ebc5a998e7783495c2bbb85220b250c59b2f",
++   "leaf_hash": "4b1379f804739f7afa0fea93aa65d19553f4d58a9c8626ce78c8499199ecb502",
++   "padding_script": "6a20cc73d74d1cc1e46997aec6771966af52542d8d9e9a33f8e460012cd4ab7f2c5b",
++   "merkle_root": "412b858b7d6d9b6a8547c40e3964f477f808d138d937305a5184214c89c4f3dc",
++   "control_block": "c3c72be8608d5f55b7ce5eaaa9139bf2623dc708bc10cb92eead871310fcba9138",
++   "address_btcxtest": "tbtcx1zgy4ctzmadkdk4p28cs8rje85wluq35fcmymnqkj3sss5ezwy70wq7cflq7",
++   "address_regtest": "bcrt1zgy4ctzmadkdk4p28cs8rje85wluq35fcmymnqkj3sss5ezwy70wq5uj45d"
++  },
++  {
++   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
++   "scheme": "hybrid-mldsa44",
++   "path": [
++    0,
++    1,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/1/0",
++   "xonly_pubkey": "aad3489cab1714f49600209d003953277afab426ef9cf49405357389c71dc818",
++   "pq_seed": "faa7152cbd40e4f4128d756b22f93051b968d7b8352c5006e73ac93738eb9851",
++   "pubkey_sha256": "84ca3cbcc2987362f6c7f7face7182fa2e8e0b65b06c3168015cd63fd188d324",
++   "leaf_script_sha256": "62f72c8c8301c8fcc15c55a465cc37036f3f91f81a8f1ea26401739be2e61b5a",
++   "leaf_hash": "428653e613f7bcbc8ac8a4e9404b906ab2d24cd676de732f5f2de852dc6de7b8",
++   "padding_script": "6a203c1dc5cf1b2c54cd91d8aae42a1510876edbb2537ff05c614aab2ef62a3faa9e",
++   "merkle_root": "732102709bf37a770459b07c0bfadf844d2dd7f6c4564632fb5fa620222256fc",
++   "control_block": "c3d25f1d4caffe0c41f457c301d25a003a947d6383287fb9110910217b59701e49",
++   "address_btcxtest": "tbtcx1zwvssyuym7da8wpzekp7qh7kls3xjm4lkc3tyvvhmt7nzqg3z2m7qr3j3as",
++   "address_regtest": "bcrt1zwvssyuym7da8wpzekp7qh7kls3xjm4lkc3tyvvhmt7nzqg3z2m7qf4fmfr"
++  },
++  {
++   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
++   "scheme": "hybrid-slhdsa128s",
++   "path": [
++    0,
++    0,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/0/0",
++   "xonly_pubkey": "be0bfa0314615f2d53f04757d5a1d79a319932fce847425bf36d49e0526486ce",
++   "pq_seed": "a5305b02a43889d38919efe00298d5e96c6d239211de47572553201b0810dacd",
++   "pubkey_sha256": "74b8a3cafdb7a20bc8c48f7ff8771850e8f9b752ab879a6a142dfaaef19fcb8d",
++   "leaf_script_sha256": "4b6e8148f1e08072bd36ed3c38dc6e51a6e9ffc3659bb00f3715faadd4cd5463",
++   "leaf_hash": "c344fc21470f3a5f08688404980df4b2399deac77723af9f06661c8e8dcac771",
++   "padding_script": "6a20b7c1d000aad681381a78165fa3597fd4c37c328aa2ebf30306a63e1e673845ae",
++   "merkle_root": "a3a5109a0e7f1d9c251539c4be3ddf5ebbc04943c9e2e1f3596e9dcf3d9f84e6",
++   "control_block": "c327e07ce9a8f57d6b9597e8408e78f8fce57ff8fa32c54778f38d7576fe5605b6",
++   "address_btcxtest": "tbtcx1z5wj3pxsw0uwecfg488ztu0wlt6auqj2re83wru6ed6wu70vlsnnq72ffvn",
++   "address_regtest": "bcrt1z5wj3pxsw0uwecfg488ztu0wlt6auqj2re83wru6ed6wu70vlsnnq5wjrcq"
++  },
++  {
++   "root_seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
++   "scheme": "hybrid-slhdsa128s",
++   "path": [
++    0,
++    1,
++    0
++   ],
++   "schnorr_path": "m/360'/1'/0'/1/0",
++   "xonly_pubkey": "aad3489cab1714f49600209d003953277afab426ef9cf49405357389c71dc818",
++   "pq_seed": "0ec8fdcbb9d014176cc6e751e5292bd353b53332b885e2fcbcaeb66124786d7f",
++   "pubkey_sha256": "1c8325262c8f35ab2eefc1c28a5c08724ae1fc122e0a26d6081485b7040d8165",
++   "leaf_script_sha256": "7dcb8e1755a69d86fc59a8d89c1fa71382793e22beb7df473bf65765276a763d",
++   "leaf_hash": "54d5505236afacef57ed112106b407bf541f93c165bfb7b606ae8facde93531a",
++   "padding_script": "6a20b219cc4b70c11287cb9804633c61961e001700dd5502538d591df877751c9ebb",
++   "merkle_root": "b027e34bd2cf107fa1bb41e4d2dbce40a76d2a1e4c6b616f88149427b4be7e3f",
++   "control_block": "c362296a3e993510c9beedc055ea6cf34dfbd6d64d93389e74446249548bc74c9d",
++   "address_btcxtest": "tbtcx1zkqn7xj7jeug8lgdmg8jd9k7wgznk62s7f34kzmugzj2z0d970cls9v005v",
++   "address_regtest": "bcrt1zkqn7xj7jeug8lgdmg8jd9k7wgznk62s7f34kzmugzj2z0d970cls0g59ql"
++  }
++ ],
++ "input_size": [
++  {
++   "scheme": "mldsa87",
++   "witness_bytes": 7265,
++   "input_vsize": 1858
++  },
++  {
++   "scheme": "mldsa44",
++   "witness_bytes": 3778,
++   "input_vsize": 986
++  },
++  {
++   "scheme": "slhdsa128s",
++   "witness_bytes": 7930,
++   "input_vsize": 2024
++  },
++  {
++   "scheme": "hybrid-mldsa87",
++   "witness_bytes": 7364,
++   "input_vsize": 1882
++  },
++  {
++   "scheme": "hybrid-mldsa44",
++   "witness_bytes": 3877,
++   "input_vsize": 1011
++  },
++  {
++   "scheme": "hybrid-slhdsa128s",
++   "witness_bytes": 8029,
++   "input_vsize": 2049
++  }
+  ]
+ }
+diff --git a/tests/test_p2mr_regtest.py b/tests/test_p2mr_regtest.py
+new file mode 100644
+index 000000000..62278aa23
+--- /dev/null
++++ b/tests/test_p2mr_regtest.py
+@@ -0,0 +1,277 @@
++"""End-to-end test of the P2MR post-quantum wallet against a real BTCX node (regtest).
++
++Skipped unless the BITCOIND environment variable points to a BTCX `bitcoind` (a node that enforces BIP 360
++and the post-quantum leaf: plain Bitcoin Core regtest treats these outputs as anyone-can-spend):
++
++    BITCOIND=/path/to/bitcoind python -m pytest tests/test_p2mr_regtest.py
++
++For every wallet scheme it creates a wallet through the Electrum wallet API, has the node fund an address,
++lets the wallet build and sign a spend, and requires the node to accept it (testmempoolaccept) and mine it.
++It also round-trips PSBTs through the node's p2mrupdatepsbt / p2mrsignpsbt / p2mrfinalizepsbt in both
++directions, including PSBT version 2 as the node creates it by default.
++"""
++import base64
++import json
++import os
++import shutil
++import socket
++import subprocess
++import tempfile
++import time
++import unittest
++import urllib.error
++import urllib.request
++
++from electrum import bitcoin, p2mr
++from electrum.fee_policy import FixedFeePolicy
++from electrum.simple_config import SimpleConfig
++from electrum.transaction import PartialTxOutput, Transaction, tx_from_any
++from electrum.wallet import create_p2mr_wallet
++
++from . import ElectrumTestCase
++
++BITCOIND = os.environ.get("BITCOIND")
++RPC_USER, RPC_PASS = "btcx", "e2e"
++SEED = 'north rent dawn bunker hamster invest wagon market romance pig either squeeze'
++
++
++def free_port():
++    s = socket.socket()
++    s.bind(("127.0.0.1", 0))
++    port = s.getsockname()[1]
++    s.close()
++    return port
++
++
++class NodeRPC:
++    def __init__(self, port):
++        import base64 as b64
++        self.url = f"http://127.0.0.1:{port}/"
++        self.auth = b64.b64encode(f"{RPC_USER}:{RPC_PASS}".encode()).decode()
++
++    def __call__(self, method, *params, wallet=None):
++        url = self.url + (f"wallet/{wallet}" if wallet else "")
++        req = urllib.request.Request(url, json.dumps({"jsonrpc": "1.0", "id": 1, "method": method, "params": list(params)}).encode(),
++                                     {"Authorization": "Basic " + self.auth, "Content-Type": "application/json"})
++        try:
++            with urllib.request.urlopen(req, timeout=120) as r:
++                out = json.loads(r.read())
++        except urllib.error.HTTPError as e:
++            out = json.loads(e.read())
++        if out.get("error"):
++            raise RuntimeError(f"{method}: {out['error']}")
++        return out["result"]
++
++    def __getattr__(self, name):
++        return lambda *p, **kw: self(name, *p, **kw)
++
++
++class RegtestNode:
++    """A throw-away BTCX regtest node on free ports in a temporary datadir."""
++
++    def __init__(self, bitcoind):
++        self.dir = tempfile.mkdtemp(prefix="electrum-p2mr-node-")
++        rpc_port, p2p_port = free_port(), free_port()
++        self.proc = subprocess.Popen(
++            [bitcoind, "-regtest", f"-datadir={self.dir}", f"-rpcport={rpc_port}", f"-port={p2p_port}",
++             f"-rpcuser={RPC_USER}", f"-rpcpassword={RPC_PASS}", "-server", "-listen=0", "-txindex",
++             "-fallbackfee=0.0001", "-printtoconsole=0"], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
++        self.rpc = NodeRPC(rpc_port)
++        for _ in range(120):
++            try:
++                self.rpc.getblockchaininfo()
++                break
++            except Exception:
++                time.sleep(0.5)
++        else:
++            raise RuntimeError("bitcoind did not start")
++        self.rpc.createwallet("w")
++        self.addr = self.rpc.getnewaddress(wallet="w")
++        self.rpc.generatetoaddress(101, self.addr)
++
++    def stop(self):
++        try:
++            self.rpc.stop()
++            self.proc.wait(30)
++        except Exception:
++            self.proc.kill()
++        shutil.rmtree(self.dir, ignore_errors=True)
++
++    def mine(self, n=1):
++        return self.rpc.generatetoaddress(n, self.addr)
++
++    def fund(self, address, amount=1.0):
++        """Pay `amount` BTC to `address`, confirm it. Returns (txid, vout, sats, height)."""
++        txid = self.rpc.sendtoaddress(address, amount, wallet="w")
++        self.mine()
++        tx = self.rpc.getrawtransaction(txid, True)
++        for o in tx["vout"]:
++            if o["scriptPubKey"].get("address") == address:
++                return txid, o["n"], int(round(o["value"] * 1e8)), self.rpc.getblockcount()
++        raise RuntimeError("funding output not found")
++
++    def accept_and_mine(self, raw_hex):
++        res = self.rpc.testmempoolaccept([raw_hex])[0]
++        assert res["allowed"], f"node refused the spend: {res.get('reject-reason')}"
++        txid = self.rpc.sendrawtransaction(raw_hex)
++        self.mine()
++        assert self.rpc.getrawtransaction(txid, True).get("confirmations", 0) >= 1, "spend not mined"
++        return txid
++
++
++@unittest.skipUnless(BITCOIND, "set BITCOIND to a BTCX bitcoind to run the regtest end-to-end test")
++class TestP2MRRegtest(ElectrumTestCase):
++    REGTEST = True
++
++    @classmethod
++    def setUpClass(cls):
++        super().setUpClass()
++        cls.node = RegtestNode(BITCOIND)
++
++    @classmethod
++    def tearDownClass(cls):
++        cls.node.stop()
++        super().tearDownClass()
++
++    def setUp(self):
++        super().setUp()
++        self.config = SimpleConfig({'electrum_path': self.electrum_path})
++        self.config.NETWORK_SKIPMERKLECHECK = True
++
++    def new_wallet(self, scheme):
++        kw = dict(gap_limit=1, gap_limit_for_change=1) if p2mr.scheme_algo(scheme) == 'slhdsa128s' else dict(gap_limit=3, gap_limit_for_change=2)
++        w = create_p2mr_wallet(path=None, config=self.config, scheme=scheme, seed=SEED, **kw)['wallet']
++        w.db.put('stored_height', self.node.rpc.getblockcount())
++        return w
++
++    def receive_funds(self, w, address, amount=1.0):
++        txid, vout, sats, height = self.node.fund(address, amount)
++        tx = Transaction(self.node.rpc.getrawtransaction(txid))
++        w.adb.receive_tx_callback(tx, tx_height=height)
++        w.adb.receive_history_callback(address, [(txid, height)], {})
++        return txid, vout, sats
++
++    def pq_signing_keys_for_node(self, w, address):
++        """The key arguments of the node's p2mrsignpsbt for one of the wallet's addresses."""
++        change, index = w.get_address_index(address)
++        root = p2mr.root_seed_from_keystore(w.keystore, None)
++        keys = [{"algorithm": p2mr.scheme_algo(w.p2mr_scheme),
++                 "seed": p2mr.pq_hd_seed(root, p2mr.scheme_algo(w.p2mr_scheme), 0, change, index).hex()}]
++        if p2mr.scheme_is_hybrid(w.p2mr_scheme):
++            k = p2mr.derive_scheme_keys(root, w.p2mr_scheme, change, index)
++            keys.append({"algorithm": "schnorr", "privkey": bitcoin.serialize_privkey(k.schnorr.get_secret_bytes(), True, 'p2pkh', internal_use=True)})
++        return keys
++
++    async def test_address_matches_node(self):
++        rpc = self.node.rpc
++        for scheme in p2mr.SCHEMES:
++            w = self.new_wallet(scheme)
++            for a in w.get_receiving_addresses()[:2] + w.get_change_addresses()[:1]:
++                out = w.get_p2mr_output(a)
++                node_tree = rpc.createp2mraddress([{"script": out.leaf_script.hex(), "leaf_version": 194},
++                                                   {"script": out.padding_script.hex(), "leaf_version": 192}])
++                self.assertEqual(node_tree["address"], a, scheme)
++                self.assertEqual(node_tree["leaves"][0]["control_block"] if node_tree["leaves"][0]["leaf_version"] == 194
++                                 else node_tree["leaves"][1]["control_block"], out.control_block.hex())
++
++    async def test_spend_each_scheme(self):
++        for scheme in p2mr.SCHEMES:
++            w = self.new_wallet(scheme)
++            addr = w.get_receiving_addresses()[0]
++            self.receive_funds(w, addr, 1.0)
++            dest = self.node.rpc.getnewaddress(wallet="w")
++            tx = w.make_unsigned_transaction(outputs=[PartialTxOutput.from_address_and_value(dest, 30_000_000)],
++                                             fee_policy=FixedFeePolicy(200_000))
++            estimated = tx.estimated_size()
++            w.sign_transaction(tx, None)
++            self.assertTrue(tx.is_complete())
++            txid = self.node.accept_and_mine(tx.serialize())
++            self.assertEqual(txid, tx.txid())
++            dec = self.node.rpc.getrawtransaction(txid, True)
++            # the size estimate is the node's vsize, and the witness size is the SPEC.md table
++            self.assertLessEqual(abs(dec["vsize"] - estimated), 2, scheme)
++            self.assertEqual(len(dec["vin"][0]["txinwitness"]), 4 if p2mr.scheme_is_hybrid(scheme) else 3)
++            # the change output came back to the wallet as a P2MR address and can be spent again
++            change = [o for o in tx.outputs() if o.is_change][0]
++            self.assertTrue(change.address.startswith("bcrt1z"))
++            self.assertTrue(w.is_mine(change.address))
++
++    async def test_wallet_exports_node_signs_wallet_finalizes(self):
++        for scheme in ('mldsa44', 'hybrid-mldsa87', 'slhdsa128s'):
++            w = self.new_wallet(scheme)
++            addr = w.get_receiving_addresses()[0]
++            self.receive_funds(w, addr, 1.0)
++            dest = self.node.rpc.getnewaddress(wallet="w")
++            tx = w.make_unsigned_transaction(outputs=[PartialTxOutput.from_address_and_value(dest, 20_000_000)],
++                                             fee_policy=FixedFeePolicy(200_000))
++            psbt = tx.serialize()                                       # unsigned: base64 PSBT with the btcx leaf records
++            self.assertTrue(psbt.startswith("cHNidP8"))
++            signed = self.node.rpc.p2mrsignpsbt(psbt, self.pq_signing_keys_for_node(w, addr))
++            self.assertEqual(signed["signatures"], 2 if p2mr.scheme_is_hybrid(scheme) else 1)
++            imported = tx_from_any(signed["psbt"])                      # the node's sig records
++            self.assertTrue(all(i.btcx_sigs for i in imported.inputs()))
++            self.assertTrue(imported.is_complete())
++            raw = imported.serialize()                                  # finalized by the wallet
++            self.node.accept_and_mine(raw)
++
++    async def test_wallet_signs_node_finalizes(self):
++        for scheme in ('mldsa44', 'hybrid-mldsa44'):
++            w = self.new_wallet(scheme)
++            addr = w.get_receiving_addresses()[0]
++            self.receive_funds(w, addr, 1.0)
++            dest = self.node.rpc.getnewaddress(wallet="w")
++            tx = w.make_unsigned_transaction(outputs=[PartialTxOutput.from_address_and_value(dest, 20_000_000)],
++                                             fee_policy=FixedFeePolicy(200_000))
++            tmp = tx_from_any(tx.serialize())
++            tmp.add_info_from_wallet(w)
++            w.keystore.sign_transaction(tmp, None)                      # signature records only, not finalized
++            import io
++            buf = io.BytesIO()
++            tmp._serialize_psbt(buf)
++            res = self.node.rpc.p2mrfinalizepsbt(base64.b64encode(buf.getvalue()).decode())
++            self.assertTrue(res["complete"], res.get("errors"))
++            self.node.accept_and_mine(res["hex"])
++
++    async def test_node_created_psbt_v2(self):
++        for scheme in ('mldsa44', 'hybrid-mldsa44'):
++            w = self.new_wallet(scheme)
++            addr = w.get_receiving_addresses()[0]
++            txid, vout, sats = self.receive_funds(w, addr, 1.0)
++            out = w.get_p2mr_output(addr)
++            dest = self.node.rpc.getnewaddress(wallet="w")
++            for psbt_version in (2, 0):
++                psbt = self.node.rpc.createpsbt([{"txid": txid, "vout": vout}], [{dest: (sats - 150_000) / 1e8}], 0, True, 2, psbt_version)
++                psbt = self.node.rpc.p2mrupdatepsbt(psbt, [{"input_index": 0, "leaf_script": out.leaf_script.hex(),
++                                                            "control_block": out.control_block.hex()}])
++                self.assertEqual(self.node.rpc.decodepsbt(psbt)["psbt_version"], psbt_version)
++                imported = tx_from_any(psbt)
++                self.assertEqual(imported.inputs()[0].btcx_leaves, {out.control_block: out.leaf_script + b'\xc2'})
++                w.sign_transaction(imported, None)
++                self.assertTrue(imported.is_complete())
++                self.node.accept_and_mine(imported.serialize())
++                # fund again for the next round
++                txid, vout, sats = self.receive_funds(w, addr, 1.0)
++
++    async def test_wallet_signs_one_input_of_a_mixed_transaction(self):
++        """A P2MR input next to one the wallet does not own: the post-quantum signature commits to both."""
++        w = self.new_wallet('mldsa44')
++        addr = w.get_receiving_addresses()[0]
++        txid, vout, sats = self.receive_funds(w, addr, 1.0)
++        node_addr = self.node.rpc.getnewaddress(wallet="w")
++        ntxid = self.node.rpc.sendtoaddress(node_addr, 0.5, wallet="w")
++        self.node.mine()
++        nvout = next(o["n"] for o in self.node.rpc.getrawtransaction(ntxid, True)["vout"] if o["scriptPubKey"].get("address") == node_addr)
++        nsats = 50_000_000
++        dest = self.node.rpc.getnewaddress(wallet="w")
++        psbt = self.node.rpc.createpsbt([{"txid": txid, "vout": vout}, {"txid": ntxid, "vout": nvout}],
++                                        [{dest: (sats + nsats - 300_000) / 1e8}], 0, True, 2, 2)
++        psbt = self.node.rpc.utxoupdatepsbt(psbt)
++        imported = tx_from_any(psbt)
++        # the wallet knows the P2MR input; the node wallet signs the other one
++        w.sign_transaction(imported, None)
++        self.assertEqual(sum(1 for i in imported.inputs() if i.is_complete()), 1)
++        partly = imported.serialize()
++        res = self.node.rpc.walletprocesspsbt(partly, True, "ALL", True, False, wallet="w")
++        final = self.node.rpc.finalizepsbt(res["psbt"])
++        self.assertTrue(final["complete"], final)
++        self.node.accept_and_mine(final["hex"])
+diff --git a/tests/test_p2mr_wallet.py b/tests/test_p2mr_wallet.py
+new file mode 100644
+index 000000000..0f3d4b35b
+--- /dev/null
++++ b/tests/test_p2mr_wallet.py
+@@ -0,0 +1,850 @@
++"""Tests of the BIP 360 P2MR post-quantum wallet (wallet type 'p2mr', see electrum/p2mr.py and wallet.P2MR_Wallet).
++
++Vectors are the shared BTCX wallet vectors (tests/btcx-p2mr-vectors.json), which every port of the profile
++and the BTCX node itself are checked against.
++"""
++import base64
++import hashlib
++import io
++import json
++import os
++import struct
++
++import electrum_ecc as ecc
++
++from electrum import bitcoin, constants, p2mr
++from electrum.address_synchronizer import TX_HEIGHT_UNCONFIRMED
++from electrum.fee_policy import FixedFeePolicy, FeePolicy
++from electrum.simple_config import SimpleConfig
++from electrum.transaction import (PartialTransaction, PartialTxOutput, Transaction, tx_from_any,
++                                  psbt_v2_to_v0, PSBTSection)
++from electrum.util import InvalidPassword, UserFacingException
++from electrum.wallet import P2MR_Wallet, Wallet, create_p2mr_wallet, WalletFileException, BumpFeeStrategy
++
++from . import ElectrumTestCase
++
++VECTORS = os.path.join(os.path.dirname(__file__), "btcx-p2mr-vectors.json")
++SEED = 'north rent dawn bunker hamster invest wagon market romance pig either squeeze'   # Electrum 'segwit' seed
++BIP39_SEED = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
++
++
++def electrum_root_seed(seed=SEED, passphrase=''):
++    return hashlib.pbkdf2_hmac('sha512', seed.encode(), b'electrum' + passphrase.encode(), 2048)
++
++
++def bip39_root_seed(seed=BIP39_SEED, passphrase=''):
++    return hashlib.pbkdf2_hmac('sha512', seed.encode(), b'mnemonic' + passphrase.encode(), 2048)
++
++
++def fund(wallet, address, value=1_000_000, *, height=TX_HEIGHT_UNCONFIRMED):
++    """Adds a transaction paying `value` to `address` to the wallet's history.
++    With NETWORK_SKIPMERKLECHECK set and a stored height, a low `height` makes the address "old"."""
++    tx = p2mr.Tx(2, [p2mr.TxIn(os.urandom(32), 1)], [p2mr.TxOut(value, bitcoin.address_to_script(address))])
++    tx = Transaction(tx.serialize().hex())
++    wallet.adb.receive_tx_callback(tx, tx_height=height)
++    wallet.adb.receive_history_callback(address, [(tx.txid(), height)], {})
++    return tx
++
++
++class P2MRTestCase(ElectrumTestCase):
++    REGTEST = True
++
++    def setUp(self):
++        super().setUp()
++        self.config = SimpleConfig({'electrum_path': self.electrum_path})
++        self.config.NETWORK_SKIPMERKLECHECK = True
++
++    def create(self, scheme='mldsa44', *, seed=SEED, password=None, passphrase=None, path=None, **kwargs) -> P2MR_Wallet:
++        kwargs.setdefault('gap_limit', 3)
++        kwargs.setdefault('gap_limit_for_change', 2)
++        w = create_p2mr_wallet(path=path, config=self.config, scheme=scheme, seed=seed, password=password,
++                               passphrase=passphrase, **kwargs)['wallet']
++        w.db.put('stored_height', 1000)
++        return w
++
++
++class TestP2MRVectors(ElectrumTestCase):
++    """The profile vectors, through the Electrum implementation."""
++
++    @classmethod
++    def setUpClass(cls):
++        super().setUpClass()
++        constants.BitcoinBTCXTest.set_as_network()
++        with open(VECTORS) as f:
++            cls.vectors = json.load(f)
++
++    @classmethod
++    def tearDownClass(cls):
++        super().tearDownClass()
++        constants.BitcoinMainnet.set_as_network()
++
++    def test_slhdsa_single_key(self):
++        for v in self.vectors["slhdsa128s_single_key"]:
++            account, change, index = v["path"]
++            k = p2mr.derive_key(bytes.fromhex(v["root_seed"]), index, change=bool(change), account=account, algo="slhdsa128s")
++            self.assertEqual(k.seed.hex(), v["pq_seed"])
++            self.assertEqual(k.pubkey.hex(), v["pubkey"])
++            t = p2mr.single_key_p2mr(k.pubkey, "slhdsa128s")
++            self.assertEqual(t.leaf_script.hex(), v["leaf_script"])
++            self.assertEqual(t.leaf_hash.hex(), v["leaf_hash"])
++            self.assertEqual(t.padding_script.hex(), v["padding_script"])
++            self.assertEqual(t.merkle_root.hex(), v["merkle_root"])
++            self.assertEqual(t.control_block.hex(), v["control_block"])
++            self.assertEqual(t.address(), v["address_btcxtest"])
++            self.assertEqual(t.address(net=constants.BitcoinRegtest), v["address_regtest"])
++
++    def test_hybrid(self):
++        seen = set()
++        for v in self.vectors["hybrid"]:
++            scheme = v["scheme"]
++            account, change, index = v["path"]
++            root_seed = bytes.fromhex(v["root_seed"])
++            keys = p2mr.derive_scheme_keys(root_seed, scheme, change, index, account=account)
++            self.assertEqual(keys.pq.seed.hex(), v["pq_seed"])
++            self.assertEqual(hashlib.sha256(keys.pq.pubkey).hexdigest(), v["pubkey_sha256"]) if "pubkey_sha256" in v else None
++            self.assertEqual(keys.xonly.hex(), v["xonly_pubkey"])
++            self.assertEqual(p2mr.hybrid_schnorr_path(account, change, index), [360 | 0x80000000, 1 | 0x80000000, account | 0x80000000, change, index])
++            out = keys.output()
++            self.assertEqual(out.leaf_hash.hex(), v["leaf_hash"])
++            self.assertEqual(hashlib.sha256(out.leaf_script).hexdigest(), v["leaf_script_sha256"])
++            self.assertEqual(out.padding_script.hex(), v["padding_script"])
++            self.assertEqual(out.merkle_root.hex(), v["merkle_root"])
++            self.assertEqual(out.control_block.hex(), v["control_block"])
++            self.assertEqual(out.address(), v["address_btcxtest"])
++            self.assertEqual(out.address(net=constants.BitcoinRegtest), v["address_regtest"])
++            seen.add(scheme)
++        self.assertEqual(seen, {"hybrid-mldsa87", "hybrid-mldsa44", "hybrid-slhdsa128s"})
++
++    def test_input_size(self):
++        self.assertEqual({v["scheme"] for v in self.vectors["input_size"]}, set(p2mr.SCHEMES))
++        for v in self.vectors["input_size"]:
++            self.assertEqual(p2mr.estimate_witness_size(v["scheme"]), v["witness_bytes"], v["scheme"])
++            self.assertEqual(p2mr.estimate_input_vsize(v["scheme"]), v["input_vsize"], v["scheme"])
++
++    def test_existing_single_key_vectors_with_scheme_api(self):
++        for v in self.vectors["single_key"]:
++            account, change, index = v["path"]
++            keys = p2mr.derive_scheme_keys(bytes.fromhex(v["root_seed"]), v["algorithm"], change, index, account=account)
++            self.assertEqual(keys.output().address(), v["address_btcxtest"])
++            self.assertIsNone(keys.output().xonly)
++
++    def test_leaf_parsing(self):
++        k = p2mr.derive_scheme_keys(bytes(64), "hybrid-mldsa44", 0, 0)
++        out = k.output()
++        self.assertEqual(p2mr.parse_leaf_script(out.leaf_script), ("hybrid-mldsa44", k.pq.pubkey, k.xonly))
++        self.assertEqual(p2mr.estimate_witness_size_for_leaf(out.leaf_script, out.control_block), out.witness_size())
++        k = p2mr.derive_scheme_keys(bytes(64), "slhdsa128s", 0, 0)
++        out = k.output()
++        self.assertEqual(p2mr.parse_leaf_script(out.leaf_script), ("slhdsa128s", k.pq.pubkey, None))
++        with self.assertRaises(ValueError):
++            p2mr.parse_leaf_script(out.padding_script)
++        with self.assertRaises(ValueError):
++            p2mr.parse_leaf_script(out.leaf_script + b"\x00")
++
++
++class TestP2MRWallet(P2MRTestCase):
++
++    async def test_creation_per_scheme_and_addresses(self):
++        root = electrum_root_seed()
++        for scheme in p2mr.SCHEMES:
++            if p2mr.scheme_algo(scheme) == "slhdsa128s":
++                kw = dict(gap_limit=1, gap_limit_for_change=1)   # SLH-DSA key generation is slow
++            else:
++                kw = {}
++            w = self.create(scheme, **kw)
++            self.assertIsInstance(w, P2MR_Wallet)
++            self.assertEqual(w.wallet_type, 'p2mr')
++            self.assertEqual(w.p2mr_scheme, scheme)
++            n_recv = 2 * (1 if kw else 3)
++            self.assertEqual(len(w.get_receiving_addresses()), n_recv)
++            self.assertEqual(len(w.get_change_addresses()), 2 * (1 if kw else 2))
++            for change, addrs in ((0, w.get_receiving_addresses()), (1, w.get_change_addresses())):
++                for i, a in enumerate(addrs):
++                    keys = p2mr.derive_scheme_keys(root, scheme, change, i)
++                    self.assertEqual(a, keys.output().address())
++                    self.assertTrue(a.startswith('bcrt1z'))
++                    self.assertTrue(bitcoin.is_p2mr_address(a))
++                    self.assertEqual(w.is_change(a), bool(change))
++                    self.assertEqual(w.get_address_index(a), (change, i))
++                    out = w.get_p2mr_output(a)
++                    self.assertEqual(out.scheme, scheme)
++                    self.assertEqual(w.get_public_keys(a)[-1], keys.pq.pubkey.hex())
++            self.assertFalse(w.can_have_lightning())
++            self.assertFalse(w.has_lightning())
++            self.assertIsNone(w.get_master_public_key())
++            self.assertEqual(w.get_master_public_keys(), [])
++            self.assertFalse(w.can_export())
++            self.assertTrue(w.has_seed())
++            self.assertEqual(w.get_seed(None), SEED)
++
++    async def test_bip39_seed_and_passphrase(self):
++        w = self.create('mldsa44', seed=BIP39_SEED, passphrase='hunter2')
++        self.assertEqual(w.keystore.get_seed_type(), 'bip39')
++        root = bip39_root_seed(passphrase='hunter2')
++        keys = p2mr.derive_scheme_keys(root, 'mldsa44', 0, 0)
++        self.assertEqual(w.get_receiving_addresses()[0], keys.output().address())
++        self.assertNotEqual(w.get_receiving_addresses()[0],
++                            p2mr.derive_scheme_keys(bip39_root_seed(), 'mldsa44', 0, 0).output().address())
++        # an Electrum seed with a passphrase
++        w = self.create('mldsa44', passphrase='extra words')
++        keys = p2mr.derive_scheme_keys(electrum_root_seed(passphrase='extra words'), 'mldsa44', 0, 0)
++        self.assertEqual(w.get_receiving_addresses()[0], keys.output().address())
++
++    async def test_unsupported_seeds_and_networks(self):
++        with self.assertRaises(UserFacingException):
++            self.create(seed='one two three four five six seven eight nine ten eleven twelve')
++        with self.assertRaises(ValueError):
++            self.create('mldsa65')
++        for net in (constants.BitcoinMainnet, constants.BitcoinTestnet, constants.BitcoinSignet):
++            net.set_as_network()
++            try:
++                with self.assertRaises(UserFacingException):
++                    self.create()
++            finally:
++                constants.BitcoinRegtest.set_as_network()
++
++    async def test_save_and_reload(self):
++        path = os.path.join(self.electrum_path, 'p2mr_wallet')
++        w = self.create('hybrid-mldsa44', path=path, password='pw')
++        addrs = w.get_receiving_addresses()
++        w.save_db()
++        from electrum.storage import WalletStorage
++        from electrum.wallet_db import WalletDB
++        storage = WalletStorage(path)
++        storage.decrypt('pw')
++        db = WalletDB(storage.read(), storage=storage, upgrade=True)
++        w2 = Wallet(db, config=self.config)
++        self.assertIsInstance(w2, P2MR_Wallet)
++        self.assertEqual(w2.get_receiving_addresses(), addrs)
++        self.assertEqual(w2.p2mr_scheme, 'hybrid-mldsa44')
++        out = w2.get_p2mr_output(addrs[0])
++        self.assertIsNotNone(out.xonly)
++        # only public data is stored: no secret in the file
++        raw = storage.read()
++        self.assertNotIn(SEED.split()[0] + ' ' + SEED.split()[1], raw)
++        w2.check_password('pw')
++        with self.assertRaises(InvalidPassword):
++            w2.check_password('wrong')
++
++    async def test_opening_on_a_non_p2mr_network_fails(self):
++        w = self.create()
++        constants.BitcoinTestnet.set_as_network()
++        try:
++            with self.assertRaises(WalletFileException):
++                w.load_keystore()
++        finally:
++            constants.BitcoinRegtest.set_as_network()
++
++
++class TestP2MRPool(P2MRTestCase):
++
++    async def test_unencrypted_derives_on_demand(self):
++        w = self.create('mldsa44')
++        n0 = len(w.get_receiving_addresses())
++        self.assertEqual(n0, 6)
++        fund(w, w.get_receiving_addresses()[-1], height=10)   # used and deeply confirmed
++        self.assertTrue(w.adb.address_is_old(w.get_receiving_addresses()[-1]))
++        self.assertFalse(w.p2mr_pool_needs_unlock())
++        self.assertGreater(w.synchronize(), 0)        # no password needed
++        self.assertGreater(len(w.get_receiving_addresses()), n0)
++        self.assertEqual(w.p2mr_unused_receiving_addresses(), 6)
++
++    async def test_encrypted_pool_stops_and_unlock_extends(self):
++        w = self.create('mldsa44', password='pw')
++        n0 = len(w.get_receiving_addresses())
++        self.assertEqual(n0, 6)
++        self.assertFalse(w.p2mr_pool_needs_unlock())
++        # the last address of the pool is used and deeply confirmed: the pool should grow
++        fund(w, w.get_receiving_addresses()[-1], height=10)
++        self.assertTrue(w.p2mr_pool_needs_unlock())
++        # locked: synchronize never invents an address
++        self.assertEqual(w.synchronize(), 0)
++        self.assertEqual(len(w.get_receiving_addresses()), n0)
++        with self.assertRaises(UserFacingException):
++            w.create_new_address(False)
++        with self.assertRaises(InvalidPassword):
++            w.extend_address_pool('wrong')
++        self.assertEqual(len(w.get_receiving_addresses()), n0)
++        # entering the password extends it, and the new addresses are the HD ones
++        self.assertGreater(w.extend_address_pool('pw'), 0)
++        self.assertGreater(len(w.get_receiving_addresses()), n0)
++        root = electrum_root_seed()
++        for i, a in enumerate(w.get_receiving_addresses()):
++            self.assertEqual(a, p2mr.derive_scheme_keys(root, 'mldsa44', 0, i).output().address())
++            w.get_p2mr_output(a)   # public data stored for every address
++        self.assertFalse(w.p2mr_pool_needs_unlock())
++
++    async def test_unlock_extends(self):
++        w = self.create('mldsa44', password='pw')
++        n0 = len(w.get_receiving_addresses())
++        fund(w, w.get_receiving_addresses()[-1], height=10)
++        self.assertTrue(w.p2mr_pool_needs_unlock())
++        with self.assertRaises(InvalidPassword):
++            w.unlock('nope')
++        w.unlock('pw')
++        self.assertGreater(len(w.get_receiving_addresses()), n0)
++        self.assertTrue(w.is_unlocked())
++        # while unlocked, further growth needs no extra call
++        n1 = len(w.get_receiving_addresses())
++        fund(w, w.get_receiving_addresses()[-1], height=10)
++        self.assertGreater(w.synchronize(), 0)
++        self.assertGreater(len(w.get_receiving_addresses()), n1)
++        w.lock_wallet()
++        self.assertFalse(w.is_unlocked())
++
++    async def test_password_change_and_removal(self):
++        w = self.create('hybrid-mldsa44', password='pw')
++        first = w.get_receiving_addresses()[0]
++        w.update_password('pw', 'pw2', encrypt_storage=False)
++        with self.assertRaises(InvalidPassword):
++            w.check_password('pw')
++        w.check_password('pw2')
++        self.assertEqual(w.keystore.get_seed('pw2'), SEED)
++        self.assertEqual(w.get_receiving_addresses()[0], first)
++        # the new password signs
++        fund(w, first, 500_000)
++        tx = w.make_unsigned_transaction(outputs=[PartialTxOutput.from_address_and_value(TestP2MRTransactions.EXTERNAL_P2WPKH, 100_000)],
++                                         fee_policy=FixedFeePolicy(100_000))
++        with self.assertRaises(InvalidPassword):
++            w.sign_transaction(tx, 'pw')
++        w.sign_transaction(tx, 'pw2')
++        self.assertTrue(tx.is_complete())
++        # no password at all: the pool grows on demand again
++        w.update_password('pw2', None, encrypt_storage=False)
++        self.assertFalse(w.has_keystore_encryption())
++        fund(w, w.get_receiving_addresses()[-1], 1_000, height=10)
++        n = len(w.get_receiving_addresses())
++        self.assertFalse(w.p2mr_pool_needs_unlock())
++        self.assertGreater(w.synchronize(), 0)
++        self.assertGreater(len(w.get_receiving_addresses()), n)
++
++    async def test_pool_size_is_twice_the_gap_limit(self):
++        w = self.create('mldsa44', gap_limit=5, gap_limit_for_change=4)
++        self.assertEqual(len(w.get_receiving_addresses()), 10)
++        self.assertEqual(len(w.get_change_addresses()), 8)
++
++    async def test_signing_extends_pool(self):
++        w = self.create('mldsa44', password='pw')
++        fund(w, w.get_receiving_addresses()[-1], 500_000, height=10)
++        n0 = len(w.get_receiving_addresses())
++        self.assertTrue(w.p2mr_pool_needs_unlock())
++        outputs = [PartialTxOutput.from_address_and_value(w.get_receiving_addresses()[0], 100_000)]
++        ptx = w.make_unsigned_transaction(outputs=outputs, fee_policy=FixedFeePolicy(100_000))
++        w.sign_transaction(ptx, 'pw')
++        self.assertTrue(ptx.is_complete())
++        self.assertGreater(len(w.get_receiving_addresses()), n0)
++
++
++def ref_tx_and_spent(tx: Transaction, spent_outputs):
++    """The final transaction as the reference sighash code wants it, built from its serialization."""
++    t = Transaction(tx.serialize_to_network())
++    ref = p2mr.Tx(t.version, [p2mr.TxIn(i.prevout.txid, i.prevout.out_idx, i.nsequence) for i in t.inputs()],
++                  [p2mr.TxOut(o.value, o.scriptpubkey) for o in t.outputs()], t.locktime)
++    return ref, [p2mr.TxOut(v, bitcoin.address_to_script(a)) for a, v in spent_outputs]
++
++
++class TestP2MRTransactions(P2MRTestCase):
++
++    EXTERNAL_P2WPKH = 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080'
++
++    def make_spend(self, scheme, *, password=None, value=1_000_000, send=200_000, feerate=None, dest=None, wallet=None, **kw):
++        w = wallet or self.create(scheme, password=password, **kw)
++        addr = w.get_receiving_addresses()[0]
++        fund(w, addr, value)
++        outputs = [PartialTxOutput.from_address_and_value(dest or self.EXTERNAL_P2WPKH, send)]
++        fee_policy = FixedFeePolicy(feerate) if feerate is not None else None
++        tx = w.make_unsigned_transaction(outputs=outputs, fee_policy=fee_policy or FixedFeePolicy(100_000))
++        return w, tx, addr
++
++    def verify_witness(self, w, tx, spent):
++        """Independently check every P2MR witness: structure, leaf, control block and the signatures."""
++        ref, spent_ref = ref_tx_and_spent(tx, spent)
++        for n, txin in enumerate(tx.inputs()):
++            wit = txin.witness_elements()
++            out = w.get_p2mr_output(txin.address)
++            self.assertEqual(wit[-2], out.leaf_script)
++            self.assertEqual(wit[-1], out.control_block)
++            msg = p2mr.tapscript_sighash(ref, n, spent_ref, out.leaf_hash)
++            keys = out.key_elements()
++            self.assertEqual(len(wit), 2 + len(keys))
++            algo = out.algo
++            self.assertEqual(len(wit[0]), p2mr.ALGOS[algo][2])
++            self.assertTrue(p2mr.pq_verify(out.pubkey, wit[0], msg, algo))
++            if out.xonly:
++                self.assertEqual(len(wit[1]), 64)
++                self.assertTrue(ecc.ECPubkey(b'\x02' + out.xonly).schnorr_verify(wit[1], msg))
++            self.assertEqual(p2mr.merkle_root_from_control_block(out.control_block, out.leaf_hash), out.merkle_root)
++
++    async def test_spend_each_scheme(self):
++        for scheme in p2mr.SCHEMES:
++            kw = dict(gap_limit=1, gap_limit_for_change=1) if p2mr.scheme_algo(scheme) == 'slhdsa128s' else {}
++            w, tx, addr = self.make_spend(scheme, **kw)
++            self.assertEqual(len(tx.inputs()), 1)
++            est = tx.estimated_size()
++            self.assertEqual(tx.inputs()[0].witness_sizehint, p2mr.estimate_witness_size(scheme))
++            self.assertFalse(tx.is_complete())
++            self.assertEqual(w.sign_transaction(tx, None), tx)
++            self.assertTrue(tx.is_complete(), scheme)
++            self.verify_witness(w, tx, [(addr, 1_000_000)])
++            # the size estimate is the real size
++            self.assertGreaterEqual(est, tx.estimated_size() - 0)
++            self.assertLessEqual(abs(est - tx.estimated_size()), 2, scheme)
++            self.assertEqual(Transaction(tx.serialize()).txid(), tx.txid())
++            self.assertEqual(tx_from_any(tx.serialize()).inputs()[0].witness_elements(), tx.inputs()[0].witness_elements())
++
++    async def test_wrong_password_and_watching(self):
++        w, tx, addr = self.make_spend('mldsa44', password='pw')
++        with self.assertRaises(InvalidPassword):
++            w.sign_transaction(tx, 'wrong')
++        self.assertFalse(tx.is_complete())
++        w.sign_transaction(tx, 'pw')
++        self.assertTrue(tx.is_complete())
++
++    async def test_fee_reflects_pq_witness(self):
++        for scheme, per_input in (('mldsa44', 986), ('mldsa87', 1858), ('hybrid-mldsa87', 1882)):
++            w = self.create(scheme)
++            addrs = w.get_receiving_addresses()
++            fund(w, addrs[0], 300_000)
++            fund(w, addrs[1], 300_000)
++            outputs = [PartialTxOutput.from_address_and_value(self.EXTERNAL_P2WPKH, 500_000)]
++            tx = w.make_unsigned_transaction(outputs=outputs, fee_policy=FixedFeePolicy(10_000))
++            self.assertEqual(len(tx.inputs()), 2)    # coin selection over the wallet's P2MR coins
++            est = tx.estimated_size()
++            # about per_input vB per input; outputs and overhead are a few dozen bytes
++            self.assertGreaterEqual(est, 2 * per_input)
++            self.assertLessEqual(est, 2 * per_input + 150)
++            w.sign_transaction(tx, None)
++            self.assertTrue(tx.is_complete())
++            self.assertLessEqual(abs(tx.estimated_size() - est), 3)
++            # feerate based fee: at 10 sat/vB two inputs cost about 2 * per_input * 10 sat
++            tx2 = w.make_unsigned_transaction(outputs=outputs, fee_policy=FeePolicy('feerate:10000'))
++            self.assertGreaterEqual(tx2.get_fee(), 10 * 2 * per_input)
++            self.assertLessEqual(tx2.get_fee(), 10 * (2 * per_input + 150))
++            self.assertLessEqual(abs(tx2.estimated_size() * 10 - tx2.get_fee()), 40)
++
++    async def test_send_to_p2mr_and_change(self):
++        w, tx, addr = self.make_spend('mldsa44', dest=None, wallet=None)
++        other = self.create('mldsa87', seed=BIP39_SEED)
++        dest = other.get_receiving_addresses()[0]
++        w, tx, addr = self.make_spend('mldsa44', dest=dest, send=300_000)
++        self.assertEqual(len(tx.outputs()), 2)
++        change = [o for o in tx.outputs() if o.is_change]
++        self.assertEqual(len(change), 1)
++        self.assertTrue(bitcoin.is_p2mr_address(change[0].address))
++        self.assertTrue(w.is_change(change[0].address))
++        w.sign_transaction(tx, None)
++        self.assertTrue(tx.is_complete())
++        self.assertTrue(other.is_mine(dest))
++        # once received, the other wallet can spend it with its own scheme
++        other.adb.receive_tx_callback(Transaction(tx.serialize_to_network()), tx_height=TX_HEIGHT_UNCONFIRMED)
++        self.assertEqual(other.get_balance()[0] + other.get_balance()[1], 300_000)
++
++    async def test_sweep_all(self):
++        w = self.create('mldsa44')
++        for a in w.get_receiving_addresses()[:3]:
++            fund(w, a, 100_000)
++        outputs = [PartialTxOutput.from_address_and_value(self.EXTERNAL_P2WPKH, '!')]
++        tx = w.make_unsigned_transaction(outputs=outputs, fee_policy=FixedFeePolicy(30_000))
++        self.assertEqual(len(tx.inputs()), 3)
++        self.assertEqual(tx.output_value(), 270_000)
++        w.sign_transaction(tx, None)
++        self.assertTrue(tx.is_complete())
++
++
++def read_psbt_maps(raw: bytes):
++    """Generic PSBT reader for the tests: [[(key type, key data, value)] per map]."""
++    assert raw[:5] == b'psbt\xff'
++    fd = io.BytesIO(raw[5:])
++    maps, cur = [], []
++    while True:
++        try:
++            kt, key, val = PSBTSection.get_next_kv_from_fd(fd)
++        except StopIteration:
++            maps.append(cur)
++            cur = []
++            if not fd.read(1):
++                break
++            fd.seek(-1, 1)
++            continue
++        cur.append((kt, key, val))
++    return maps
++
++
++def write_psbt_maps(maps) -> bytes:
++    out = io.BytesIO()
++    wr = PSBTSection.create_psbt_writer(out)
++    out.write(b'psbt\xff')
++    for m in maps:
++        for kt, key, val in m:
++            wr(kt, val, key=key)
++        out.write(b'\x00')
++    return out.getvalue()
++
++
++def psbt_v0_to_v2(raw: bytes) -> bytes:
++    """Rewrites a version 0 PSBT as BIP 370 version 2, as Bitcoin Core / the BTCX node produce them."""
++    maps = read_psbt_maps(raw)
++    n_in = len(Transaction(next(v for kt, k, v in maps[0] if kt == 0).hex()).inputs())
++    tx = Transaction(next(v for kt, k, v in maps[0] if kt == 0).hex())
++    g = [(1, k, v) for kt, k, v in maps[0] if kt == 1]
++    g += [(kt, k, v) for kt, k, v in maps[0] if kt not in (0, 1)]
++    g += [(2, b'', struct.pack('<i', tx.version)), (3, b'', struct.pack('<I', tx.locktime)),
++          (4, b'', bytes([len(tx.inputs())])), (5, b'', bytes([len(tx.outputs())])), (0xfb, b'', struct.pack('<I', 2))]
++    new = [sorted(g, key=lambda x: x[0])]
++    for txin, m in zip(tx.inputs(), maps[1:1 + n_in]):
++        new.append(m + [(0x0e, b'', txin.prevout.txid[::-1]), (0x0f, b'', struct.pack('<I', txin.prevout.out_idx)),
++                        (0x10, b'', struct.pack('<I', txin.nsequence))])
++    for txout, m in zip(tx.outputs(), maps[1 + n_in:]):
++        new.append(m + [(3, b'', struct.pack('<q', txout.value)), (4, b'', txout.scriptpubkey)])
++    return write_psbt_maps(new)
++
++
++class TestP2MRPSBT(P2MRTestCase):
++
++    def unsigned(self, scheme='hybrid-mldsa44', **kw):
++        w = self.create(scheme, **kw)
++        addrs = w.get_receiving_addresses()
++        fund(w, addrs[0], 400_000)
++        fund(w, addrs[1], 400_000)
++        outputs = [PartialTxOutput.from_address_and_value(TestP2MRTransactions.EXTERNAL_P2WPKH, 500_000)]
++        tx = w.make_unsigned_transaction(outputs=outputs, fee_policy=FixedFeePolicy(50_000))
++        self.assertEqual(len(tx.inputs()), 2)
++        return w, tx
++
++    async def test_export_has_btcx_leaf_records(self):
++        w, tx = self.unsigned()
++        raw = base64.b64decode(tx.serialize())
++        maps = read_psbt_maps(raw)
++        n_in = len(tx.inputs())
++        for txin, m in zip(tx.inputs(), maps[1:1 + n_in]):
++            kts = [kt for kt, k, v in m]
++            self.assertIn(1, kts)                        # PSBT_IN_WITNESS_UTXO: the message commits to all spent outputs
++            btcx = [(k, v) for kt, k, v in m if kt == 0xFC]
++            self.assertEqual(len(btcx), 1)
++            key, val = btcx[0]
++            out = w.get_p2mr_output(txin.address)
++            self.assertEqual(key, b'\x04btcx\x00' + out.control_block)       # subtype 0x00, key data = control block
++            self.assertEqual(val, out.leaf_script + b'\xc2')                  # leaf script || leaf version
++            self.assertNotIn(0x08, kts)
++        # import: the records come back, and the size is the real one
++        tx2 = tx_from_any(base64.b64encode(raw).decode())
++        for a, b in zip(tx.inputs(), tx2.inputs()):
++            self.assertEqual(a.btcx_leaves, b.btcx_leaves)
++            self.assertEqual(b.witness_sizehint, a.witness_sizehint)
++        self.assertEqual(tx2.estimated_size(), tx.estimated_size())
++
++    async def test_signing_adds_sig_records_and_finalizes(self):
++        w, tx = self.unsigned()
++        copy_ = tx_from_any(tx.serialize())
++        w.sign_transaction(copy_, None)
++        self.assertTrue(copy_.is_complete())
++        # before finalization: one subtype 0x01 record per key of the leaf, keyed by leaf hash || SHA256(key element)
++        w2, tx2 = self.unsigned()
++        tmp = tx_from_any(tx2.serialize())
++        tmp.add_info_from_wallet(w2)
++        w2.keystore.sign_transaction(tmp, None)
++        for txin in tmp.inputs():
++            out = w2.get_p2mr_output(txin.address)
++            expected = {p2mr.btcx_sig_key(out.leaf_hash, k) for k in out.key_elements()}
++            self.assertEqual(set(txin.btcx_sigs), expected)
++            self.assertEqual(len(txin.btcx_sigs), 2)       # hybrid: post-quantum and Schnorr
++            self.assertFalse(txin.has_witness())
++            self.assertTrue(txin.is_complete())
++        maps = read_psbt_maps(tmp.serialize_as_bytes(force_psbt=True))
++        # serializing finalizes: final_script_witness is set and the btcx records are dropped
++        for m in maps[1:3]:
++            kts = [kt for kt, k, v in m]
++            self.assertIn(0x08, kts)
++            self.assertEqual([k for kt, k, v in m if kt == 0xFC], [])
++        # a partial PSBT, one missing signature, keeps its records through export and import
++        tmp = tx_from_any(tx2.serialize())
++        tmp.add_info_from_wallet(w2)
++        w2.keystore.sign_transaction(tmp, None)
++        txin = tmp.inputs()[0]
++        out = w2.get_p2mr_output(txin.address)
++        txin.btcx_sigs.pop(p2mr.btcx_sig_key(out.leaf_hash, out.xonly))
++        self.assertEqual(txin.get_satisfaction_progress(), (1, 2))
++        self.assertFalse(tmp.is_complete())
++        again = tx_from_any(tmp.serialize())
++        self.assertEqual(again.inputs()[0].btcx_sigs, txin.btcx_sigs)
++        self.assertEqual(again.inputs()[0].get_satisfaction_progress(), (1, 2))
++        self.assertEqual(again.signature_count(), (1, 2))   # the other input was complete, so finalized
++
++    async def test_finalize_from_node_style_sig_records(self):
++        """Someone else (the node's p2mrsignpsbt) signs the exported PSBT with the same keys; the wallet finalizes it."""
++        for scheme in ('mldsa44', 'hybrid-mldsa44'):
++            w, tx = self.unsigned(scheme)
++            exported = base64.b64decode(tx.serialize())
++            root = electrum_root_seed()
++            foreign = PartialTransaction.from_raw_psbt(exported)
++            for i, txin in enumerate(foreign.inputs()):
++                change, index = w.get_address_index(txin.address)
++                p2mr.sign_partial_tx_input(foreign, i, p2mr.derive_scheme_keys(root, scheme, change, index))
++            buf = io.BytesIO()
++            foreign._serialize_psbt(buf)
++            imported = tx_from_any(base64.b64encode(buf.getvalue()).decode())
++            self.assertTrue(all(i.btcx_sigs for i in imported.inputs()))
++            self.assertTrue(imported.is_complete())
++            hexed = imported.serialize()
++            final = Transaction(hexed)
++            self.assertEqual(final.txid(), tx.txid())
++            self.assertTrue(all(i.btcx_leaves == {} for i in imported.inputs()))   # finalized: records dropped
++            self.assertTrue(all(len(i.witness_elements()) == (4 if 'hybrid' in scheme else 3) for i in final.inputs()))
++
++    async def test_psbt_v2_import(self):
++        w, tx = self.unsigned()
++        v0 = base64.b64decode(tx.serialize())
++        v2 = psbt_v0_to_v2(v0)
++        self.assertNotEqual(v0, v2)
++        converted = PartialTransaction.from_raw_psbt(base64.b64encode(v2).decode())
++        self.assertEqual(converted.serialize_to_network(include_sigs=False), tx.serialize_to_network(include_sigs=False))
++        self.assertEqual(converted.serialize_as_bytes(force_psbt=True), v0)
++        self.assertEqual(psbt_v2_to_v0(v2), psbt_v2_to_v0(psbt_v2_to_v0(v2)))   # a v0 PSBT passes through
++        for a, b in zip(tx.inputs(), converted.inputs()):
++            self.assertEqual(a.btcx_leaves, b.btcx_leaves)
++        # hex input works too, and the wallet recognises and can sign the imported inputs
++        again = tx_from_any(v2.hex())
++        w.sign_transaction(again, None)
++        self.assertTrue(again.is_complete())
++
++    async def test_psbt_v2_preserves_unknown_and_proprietary_records(self):
++        w, tx = self.unsigned()
++        maps = read_psbt_maps(base64.b64decode(tx.serialize()))
++        maps[0].append((0xFC, b'\x05other\x07', b'global-prop'))
++        maps[0].append((0x77, b'\x01', b'global-unknown'))
++        maps[1].append((0xFC, b'\x05other\x08', b'input-prop'))
++        maps[1].append((0x78, b'', b'input-unknown'))
++        maps[-1].append((0x79, b'', b'output-unknown'))
++        v2 = psbt_v0_to_v2(write_psbt_maps(maps))
++        tx2 = PartialTransaction.from_raw_psbt(v2)
++        self.assertEqual(tx2._unknown[b'\xfc\x05other\x07'], b'global-prop')
++        self.assertEqual(tx2._unknown[b'\x77\x01'], b'global-unknown')
++        self.assertEqual(tx2.inputs()[0]._unknown[b'\xfc\x05other\x08'], b'input-prop')
++        self.assertEqual(tx2.inputs()[0]._unknown[b'\x78'], b'input-unknown')
++        self.assertEqual(tx2.outputs()[-1]._unknown[b'\x79'], b'output-unknown')
++        self.assertEqual(len(tx2.inputs()[0].btcx_leaves), 1)
++        # and they survive a round trip through serialization
++        tx3 = tx_from_any(tx2.serialize())
++        self.assertEqual(tx3.inputs()[0]._unknown, tx2.inputs()[0]._unknown)
++
++    async def test_psbt_v2_locktime_rules(self):
++        w, tx = self.unsigned()
++        base = read_psbt_maps(base64.b64decode(tx.serialize()))
++        v2 = read_psbt_maps(psbt_v0_to_v2(write_psbt_maps(base)))
++
++        def with_locks(fallback, locks):
++            maps = [list(m) for m in v2]
++            maps[0] = [(kt, k, v) for kt, k, v in maps[0] if kt != 3]
++            if fallback is not None:
++                maps[0].append((3, b'', struct.pack('<I', fallback)))
++            for i, lk in enumerate(locks):
++                if lk is not None:
++                    kind, val = lk
++                    maps[1 + i].append((0x11 if kind == 'time' else 0x12, b'', struct.pack('<I', val)))
++            return write_psbt_maps(maps)
++
++        self.assertEqual(PartialTransaction.from_raw_psbt(with_locks(77, [None, None])).locktime, 77)
++        self.assertEqual(PartialTransaction.from_raw_psbt(with_locks(None, [None, None])).locktime, 0)
++        self.assertEqual(PartialTransaction.from_raw_psbt(with_locks(77, [('height', 100), ('height', 120)])).locktime, 120)
++        self.assertEqual(PartialTransaction.from_raw_psbt(with_locks(77, [('time', 500_000_100), None])).locktime, 500_000_100)
++        from electrum.transaction import SerializationError
++        with self.assertRaises(SerializationError):
++            PartialTransaction.from_raw_psbt(with_locks(0, [('height', 100), ('time', 500_000_100)]))
++
++    async def test_malformed_v2(self):
++        from electrum.transaction import SerializationError
++        w, tx = self.unsigned()
++        v2 = read_psbt_maps(psbt_v0_to_v2(base64.b64decode(tx.serialize())))
++        bad = [list(m) for m in v2]
++        bad[1] = [(kt, k, v) for kt, k, v in bad[1] if kt != 0x0e]
++        with self.assertRaises(SerializationError):
++            PartialTransaction.from_raw_psbt(write_psbt_maps(bad))
++        bad = [list(m) for m in v2]
++        bad[0] = [(kt, k, v) for kt, k, v in bad[0] if kt != 4]
++        with self.assertRaises(SerializationError):
++            PartialTransaction.from_raw_psbt(write_psbt_maps(bad))
++        # version 1 and 3 are not supported
++        for ver in (1, 3):
++            bad = [list(m) for m in v2]
++            bad[0] = [(kt, k, struct.pack('<I', ver) if kt == 0xfb else v) for kt, k, v in bad[0]]
++            with self.assertRaises(SerializationError):
++                PartialTransaction.from_raw_psbt(write_psbt_maps(bad))
++
++    async def test_leaf_record_must_commit_to_the_output(self):
++        from electrum.transaction import PSBTInputConsistencyFailure
++        w, tx = self.unsigned()
++        maps = read_psbt_maps(base64.b64decode(tx.serialize()))
++        i = next(n for n, (kt, k, v) in enumerate(maps[1]) if kt == 0xFC)
++        kt, k, v = maps[1][i]
++        maps[1][i] = (kt, k, v[:-1] + b'\xc0')       # another leaf version: another leaf hash
++        with self.assertRaises(PSBTInputConsistencyFailure):
++            PartialTransaction.from_raw_psbt(write_psbt_maps(maps))
++
++
++from .test_wizard import TNewWalletWizard, DaemonMock, WizardTestCase
++
++
++class TNewWalletWizardAskingPassword(TNewWalletWizard):
++    def is_single_password(self):
++        return False   # as in the desktop GUI: the password is a page of its own, so the scheme page is not the last
++
++
++class TestP2MRWizard(WizardTestCase):
++    REGTEST = True
++
++    def wizard(self):
++        w = TNewWalletWizardAskingPassword(DaemonMock(self.config), self.plugins)
++        v = w.start()
++        self.assertEqual('wallet_name', v.view)
++        d = {'wallet_name': 'p2mr_wallet'}
++        v = w.resolve_next(v.view, d)
++        self.assertEqual('wallet_type', v.view)
++        d.update({'wallet_type': 'p2mr'})
++        v = w.resolve_next(v.view, d)
++        self.assertEqual('keystore_type', v.view)
++        return w, v
++
++    def finish(self, w, v, *, password=None, encrypt=False):
++        d = v.wizard_data
++        self.assertEqual('p2mr_scheme', v.view)
++        self.assertFalse(w.is_last_view(v.view, d))
++        v = w.resolve_next(v.view, d)
++        self.assertEqual('wallet_password', v.view)
++        d = v.wizard_data
++        d.update({'password': password, 'encrypt': encrypt})
++        self.assertTrue(w.is_last_view(v.view, d))
++        w.resolve_next(v.view, d)
++        path = os.path.join(w._daemon.config.get_datadir_wallet_path(), d['wallet_name'])
++        w.create_storage(path, d)
++        from electrum.daemon import Daemon
++        return Daemon._load_wallet(path, password=password, config=self.config)
++
++    async def test_haveseed_electrum(self):
++        w, v = self.wizard()
++        d = v.wizard_data
++        d.update({'keystore_type': 'haveseed'})
++        v = w.resolve_next(v.view, d)
++        self.assertEqual('have_seed', v.view)
++        d.update({'seed': SEED, 'seed_type': 'segwit', 'seed_extend': False, 'seed_variant': 'electrum'})
++        self.assertFalse(w.is_last_view(v.view, d))       # the scheme comes next, whatever the seed type
++        v = w.resolve_next(v.view, d)
++        v.wizard_data.update({'p2mr_scheme': 'hybrid-mldsa44'})
++        wallet = self.finish(w, v, password='1234', encrypt=True)
++        self.assertIsInstance(wallet, P2MR_Wallet)
++        self.assertEqual(wallet.p2mr_scheme, 'hybrid-mldsa44')
++        self.assertTrue(wallet.has_keystore_encryption() and wallet.has_storage_encryption())
++        self.assertEqual(len(wallet.get_receiving_addresses()), 40)
++        self.assertEqual(len(wallet.get_change_addresses()), 20)
++        self.assertEqual(wallet.get_receiving_addresses()[0],
++                         p2mr.derive_scheme_keys(electrum_root_seed(), 'hybrid-mldsa44', 0, 0).output().address())
++        with self.assertRaises(InvalidPassword):
++            wallet.check_password('0000')
++        self.assertEqual(wallet.keystore.get_seed('1234'), SEED)
++
++    async def test_haveseed_bip39_with_extension(self):
++        w, v = self.wizard()
++        d = v.wizard_data
++        d.update({'keystore_type': 'haveseed'})
++        v = w.resolve_next(v.view, d)
++        d.update({'seed': BIP39_SEED, 'seed_type': 'bip39', 'seed_extend': True, 'seed_variant': 'bip39'})
++        self.assertFalse(w.needs_derivation_path(d))      # no script type / derivation path page for P2MR
++        v = w.resolve_next(v.view, d)
++        self.assertEqual('have_ext', v.view)
++        d = v.wizard_data
++        d.update({'seed_extra_words': 'hunter2'})
++        v = w.resolve_next(v.view, d)
++        v.wizard_data.update({'p2mr_scheme': 'mldsa44'})
++        wallet = self.finish(w, v, password=None)
++        self.assertEqual(wallet.keystore.get_seed_type(), 'bip39')
++        self.assertEqual(wallet.get_receiving_addresses()[0],
++                         p2mr.derive_scheme_keys(bip39_root_seed(passphrase='hunter2'), 'mldsa44', 0, 0).output().address())
++        self.assertFalse(wallet.has_password())
++
++    async def test_createseed_flow(self):
++        w, v = self.wizard()
++        d = v.wizard_data
++        d.update({'keystore_type': 'createseed'})
++        v = w.resolve_next(v.view, d)
++        self.assertEqual('create_seed', v.view)
++        d.update({'seed': SEED, 'seed_type': 'segwit', 'seed_extend': False, 'seed_variant': 'electrum'})
++        v = w.resolve_next(v.view, d)
++        self.assertEqual('confirm_seed', v.view)
++        self.assertFalse(w.is_last_view(v.view, d))
++        v = w.resolve_next(v.view, d)
++        v.wizard_data.update({'p2mr_scheme': 'mldsa87'})
++        wallet = self.finish(w, v)
++        self.assertEqual(wallet.p2mr_scheme, 'mldsa87')
++
++    async def test_seed_validation(self):
++        w, v = self.wizard()
++        self.assertTrue(w.validate_seed(SEED, 'electrum', 'p2mr')[0])
++        self.assertTrue(w.validate_seed(BIP39_SEED, 'bip39', 'p2mr')[0])
++        self.assertFalse(w.validate_seed('foo bar baz', 'electrum', 'p2mr')[0])
++        # 2FA seeds are not for P2MR
++        from electrum import mnemonic
++        seed_2fa = mnemonic.Mnemonic('en').make_seed(seed_type='2fa')
++        self.assertFalse(w.validate_seed(seed_2fa, 'electrum', 'p2mr')[0])
++
++    async def test_refused_on_non_p2mr_networks(self):
++        w, v = self.wizard()
++        d = v.wizard_data
++        d.update({'keystore_type': 'haveseed'})
++        v = w.resolve_next(v.view, d)
++        d.update({'seed': SEED, 'seed_type': 'segwit', 'seed_extend': False, 'seed_variant': 'electrum'})
++        v = w.resolve_next(v.view, d)
++        v.wizard_data.update({'p2mr_scheme': 'mldsa44'})
++        v = w.resolve_next(v.view, v.wizard_data)
++        d = v.wizard_data
++        d.update({'password': None, 'encrypt': False})
++        constants.BitcoinTestnet.set_as_network()
++        try:
++            with self.assertRaises(UserFacingException):
++                w.create_storage(os.path.join(self.electrum_path, 'nope'), d)
++        finally:
++            constants.BitcoinRegtest.set_as_network()
++        self.assertFalse(os.path.exists(os.path.join(self.electrum_path, 'nope')))
++
++
++class TestP2MRCommandsCreate(P2MRTestCase):
++
++    async def test_create_and_restore_commands(self):
++        from electrum.commands import Commands
++        cmds = Commands(config=self.config)
++        d = await cmds.restore(SEED, p2mr_scheme='mldsa44', password='pw', wallet_path=os.path.join(self.electrum_path, 'w1'))
++        from electrum.daemon import Daemon
++        w = Daemon._load_wallet(d['path'], password='pw', config=self.config)
++        self.assertIsInstance(w, P2MR_Wallet)
++        self.assertEqual(w.get_receiving_addresses()[0], p2mr.derive_scheme_keys(electrum_root_seed(), 'mldsa44', 0, 0).output().address())
++        d = await cmds.create(p2mr_scheme='hybrid-mldsa44', wallet_path=os.path.join(self.electrum_path, 'w2'), password=None, encrypt_file=False)
++        self.assertEqual(len(d['seed'].split()), 12)
++        w = Daemon._load_wallet(d['path'], password=None, config=self.config)
++        self.assertEqual(w.p2mr_scheme, 'hybrid-mldsa44')
++        with self.assertRaises(ValueError):
++            await cmds.create(p2mr_scheme='nonsense', wallet_path=os.path.join(self.electrum_path, 'w3'))
++
++
++class TestP2MRFeeBumping(P2MRTestCase):
++
++    async def test_bump_fee_and_cancel(self):
++        from electrum.fee_policy import FeePolicy
++        w = self.create('mldsa44')
++        fund(w, w.get_receiving_addresses()[0], 1_000_000)
++        outputs = [PartialTxOutput.from_address_and_value(TestP2MRTransactions.EXTERNAL_P2WPKH, 200_000)]
++        tx = w.make_unsigned_transaction(outputs=outputs, fee_policy=FeePolicy('feerate:2000'))
++        tx.set_rbf(True)
++        w.sign_transaction(tx, None)
++        self.assertTrue(tx.is_complete())
++        w.adb.receive_tx_callback(tx, tx_height=TX_HEIGHT_UNCONFIRMED)
++        old_fee = tx.get_fee()
++        # fee bump: new transaction, same inputs, higher fee, still spendable by this wallet
++        bumped = w.bump_fee(tx=tx, new_fee_rate=6, strategy=BumpFeeStrategy.PRESERVE_PAYMENT)
++        self.assertFalse(bumped.is_complete())
++        self.assertGreater(bumped.get_fee(), old_fee)
++        self.assertEqual(bumped.inputs()[0].witness_sizehint, p2mr.estimate_witness_size('mldsa44'))
++        w.sign_transaction(bumped, None)
++        self.assertTrue(bumped.is_complete())
++        # cancel: pay ourselves
++        cancel = w.dscancel(tx=tx, new_fee_rate=6)
++        w.sign_transaction(cancel, None)
++        self.assertTrue(cancel.is_complete())
++        self.assertTrue(all(w.is_mine(o.address) for o in cancel.outputs()))
+-- 
+2.43.0
+
