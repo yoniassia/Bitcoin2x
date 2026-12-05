@@ -1,0 +1,84 @@
+name: BTCX alternative (scheduled fork)
+
+# Applies the scheduled-fork alternative (alternatives/scheduled-fork/) to core/, builds the node and
+# runs its tests. The patch is not part of core/ on master, so this also catches a patch that no longer
+# applies after core/ changes.
+on:
+  push:
+    branches: [master]
+    paths: ['core/**', 'alternatives/scheduled-fork/**', '.github/workflows/btcx-alt-scheduled-fork.yml']
+  pull_request:
+    paths: ['core/**', 'alternatives/scheduled-fork/**', '.github/workflows/btcx-alt-scheduled-fork.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: btcx-alt-scheduled-fork-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scheduled-fork:
+    name: scheduled fork build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 700M
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply the patch to core/
+        run: alternatives/scheduled-fork/apply.sh
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkgconf python3 ccache \
+            libevent-dev libboost-dev libsqlite3-dev
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-alt-fork-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-alt-fork-${{ runner.os }}-
+            ccache-core-${{ runner.os }}-
+
+      - name: Configure
+        working-directory: core
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DENABLE_IPC=OFF -DWITH_ZMQ=OFF -DBUILD_GUI=OFF
+          -DBUILD_BENCH=OFF -DBUILD_FUZZ_BINARY=OFF
+
+      - name: Build
+        working-directory: core
+        run: cmake --build build -j "$(nproc)"
+
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-alt-fork-${{ runner.os }}-${{ github.sha }}
+
+      - name: Unit tests
+        working-directory: core
+        run: ctest --test-dir build -j "$(nproc)" --output-on-failure
+
+      - name: Scheduled fork end-to-end test
+        working-directory: core
+        run: build/test/functional/feature_btcx_scheduled_fork.py
+
+      - name: BTCX and nearby upstream functional tests
+        working-directory: core
+        run: >
+          build/test/functional/test_runner.py -j "$(nproc)" --quiet --combinedlogslen=4000
+          --tmpdirprefix "${{ runner.temp }}"
+          feature_btcx_p2mr.py feature_btcx_chain.py feature_block.py feature_segwit.py feature_taproot.py
+          mempool_accept.py mining_basic.py rpc_blockchain.py rpc_help.py rpc_psbt.py p2p_segwit.py wallet_basic.py
