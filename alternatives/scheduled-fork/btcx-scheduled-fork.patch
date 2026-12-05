@@ -1,0 +1,1911 @@
+diff --git a/core/src/CMakeLists.txt b/core/src/CMakeLists.txt
+index 49678eb..e86a80e 100644
+--- a/core/src/CMakeLists.txt
++++ b/core/src/CMakeLists.txt
+@@ -190,6 +190,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
+   bip324.cpp
+   blockencodings.cpp
+   blockfilter.cpp
++  consensus/btcx_fork.cpp
+   consensus/tx_verify.cpp
+   dbwrapper.cpp
+   deploymentstatus.cpp
+diff --git a/core/src/chainparams.cpp b/core/src/chainparams.cpp
+index 2ff818e..ecd0316 100644
+--- a/core/src/chainparams.cpp
++++ b/core/src/chainparams.cpp
+@@ -89,6 +89,28 @@ static void HandleDeploymentArgs(const ArgsManager& args, CChainParams::Deployme
+ void ReadMainNetArgs(const ArgsManager& args, CChainParams::MainNetOptions& options)
+ {
+     HandleDeploymentArgs(args, options.dep_opts);
++    // BTCX alternative plan: the scheduled fork, off unless the operator turns it on.
++    const std::string fork{args.GetArg("-btcxfork", "none")};
++    if (fork == "scheduled") {
++        options.btcx_fork.emplace(CChainParams::BTCXForkOptions{.height = 1'000'000});
++    } else if (fork != "none") {
++        throw std::runtime_error(strprintf("-btcxfork must be 'none' or 'scheduled', not '%s'.", fork));
++    }
++}
++
++static void ReadBTCXForkTestArgs(const ArgsManager& args, CChainParams::RegTestOptions& options)
++{
++    const auto height{args.GetIntArg("-btcxforkheight")};
++    if (!height) return;
++    if (*height < 1 || *height > std::numeric_limits<int>::max() - 1) throw std::runtime_error("-btcxforkheight is out of range.");
++    CChainParams::BTCXForkOptions fork{.height = int(*height)};
++    if (auto v{args.GetIntArg("-btcxforkclaimdelay")}) fork.claim_delay = int(*v);
++    if (auto v{args.GetIntArg("-btcxforkdeadline")}) fork.deadline_height = int(*v);
++    if (auto v{args.GetIntArg("-btcxforkstanddownbit")}) {
++        if (*v < 0 || *v > 28) throw std::runtime_error("-btcxforkstanddownbit must be 0 to 28.");
++        fork.standdown_bit = int(*v);
++    }
++    options.btcx_fork = fork;
+ }
+ 
+ void ReadTestNetArgs(const ArgsManager& args, CChainParams::TestNetOptions& options)
+@@ -119,6 +141,7 @@ void ReadRegTestArgs(const ArgsManager& args, CChainParams::RegTestOptions& opti
+ {
+     if (auto value = args.GetBoolArg("-fastprune")) options.fastprune = *value;
+     if (HasTestOption(args, "bip94")) options.enforce_bip94 = true;
++    ReadBTCXForkTestArgs(args, options);
+ 
+     HandleDeploymentArgs(args, options.dep_opts);
+ }
+diff --git a/core/src/chainparamsbase.cpp b/core/src/chainparamsbase.cpp
+index ca0ca73..ff10ed2 100644
+--- a/core/src/chainparamsbase.cpp
++++ b/core/src/chainparamsbase.cpp
+@@ -20,6 +20,11 @@ void SetupChainParamsBaseOptions(ArgsManager& argsman)
+     argsman.AddArg("-testnet", "Use the testnet3 chain. Equivalent to -chain=test. Support for testnet3 is deprecated and will be removed in an upcoming release. Consider moving to testnet4 now by using -testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-testnet4", "Use the testnet4 chain. Equivalent to -chain=testnet4.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-btcxtest", "Use the BTCX post-quantum testnet (a signet with BIP 360 P2MR and post-quantum signatures). Equivalent to -chain=btcxtest.", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
++    argsman.AddArg("-btcxfork=<mode>", "BTCX alternative plan: 'scheduled' turns on the scheduled post-quantum fork of Bitcoin mainnet at block 1,000,000, cancelled by the stand-down rule (see alternatives/scheduled-fork/spec.md). Mainnet only. (default: none)", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
++    argsman.AddArg("-btcxforkheight=<n>", "BTCX alternative plan: the scheduled fork at height <n> on regtest (test-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-btcxforkclaimdelay=<n>", "BTCX alternative plan: blocks between a claim commitment and its reveal, with -btcxforkheight (test-only, default: 10)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-btcxforkdeadline=<n>", "BTCX alternative plan: stand-down deadline height, with -btcxforkheight (test-only, default: fork height - 10)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
++    argsman.AddArg("-btcxforkstanddownbit=<n>", "BTCX alternative plan: version bit whose lock-in (108 of 144 blocks) before the deadline cancels the fork, with -btcxforkheight (test-only, default: none)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+     argsman.AddArg("-vbparams=deployment:start:end[:min_activation_height]", "Use given start/end times and min_activation_height for specified version bits deployment (test-only)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-signet", "Use the signet chain. Equivalent to -chain=signet. Note that the network is defined by the -signetchallenge parameter", ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+     argsman.AddArg("-signetchallenge", "Blocks must satisfy the given script to be considered valid (only for signet networks; defaults to the global default signet test network challenge)", ArgsManager::ALLOW_ANY | ArgsManager::DISALLOW_NEGATION, OptionsCategory::CHAINPARAMS);
+diff --git a/core/src/consensus/btcx_fork.cpp b/core/src/consensus/btcx_fork.cpp
+new file mode 100644
+index 0000000..1279f99
+--- /dev/null
++++ b/core/src/consensus/btcx_fork.cpp
+@@ -0,0 +1,180 @@
++// Copyright (c) 2026 The BTCX developers
++// Distributed under the MIT software license, see the accompanying
++// file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++#include <consensus/btcx_fork.h>
++
++#include <coins.h>
++#include <consensus/validation.h>
++#include <hash.h>
++#include <pubkey.h>
++#include <script/interpreter.h>
++#include <tinyformat.h>
++
++#include <span>
++#include <string>
++
++namespace Consensus {
++namespace {
++const HashWriter HASHER_CLAIM_OUTPUTS{TaggedHash("BTCX/ClaimOutputs")};
++const HashWriter HASHER_CLAIM_COMMIT{TaggedHash("BTCX/ClaimCommit")};
++const HashWriter HASHER_CLAIM_SIGHASH{TaggedHash("BTCX/ClaimSighash")};
++
++bool IsP2MR(const CScript& script)
++{
++    int version;
++    std::vector<unsigned char> program;
++    return script.IsWitnessProgram(version, program) && version == 2 && program.size() == WITNESS_V2_P2MR_SIZE;
++}
++
++template <typename T>
++uint256 ClaimSighash(const T& tx, unsigned int legacy_in, unsigned int commitment_in)
++{
++    HashWriter prevouts{}, sequences{};
++    for (const auto& in : tx.vin) {
++        prevouts << in.prevout;
++        sequences << in.nSequence;
++    }
++    HashWriter ss{HASHER_CLAIM_SIGHASH};
++    ss << tx.version << tx.nLockTime << prevouts.GetSHA256() << sequences.GetSHA256()
++       << BTCXClaimOutputsHash(tx.vout) << legacy_in << commitment_in;
++    return ss.GetSHA256();
++}
++} // namespace
++
++CScript BTCXForkMarkerScript()
++{
++    static const std::vector<unsigned char> MARKER{'B', 'T', 'C', 'X', ' ', 's', 'c', 'h', 'e', 'd', 'u', 'l', 'e', 'd', ' ', 'f', 'o', 'r', 'k'};
++    return CScript() << OP_RETURN << MARKER;
++}
++
++bool IsBTCXForkOutputAllowed(const CScript& script_pubkey)
++{
++    return IsP2MR(script_pubkey) || (!script_pubkey.empty() && script_pubkey[0] == OP_RETURN);
++}
++
++bool CheckBTCXForkOutputs(const CTransaction& tx, TxValidationState& state)
++{
++    for (const auto& out : tx.vout) {
++        if (!IsBTCXForkOutputAllowed(out.scriptPubKey)) {
++            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-output-type",
++                                 "after the fork, outputs must be P2MR or OP_RETURN");
++        }
++    }
++    return true;
++}
++
++uint256 BTCXClaimOutputsHash(const std::vector<CTxOut>& outputs)
++{
++    HashWriter ss{HASHER_CLAIM_OUTPUTS};
++    ss << outputs;
++    return ss.GetSHA256();
++}
++
++uint256 BTCXClaimCommitment(const COutPoint& legacy, const CPubKey& pubkey, const uint256& outputs_hash)
++{
++    HashWriter ss{HASHER_CLAIM_COMMIT};
++    ss << legacy << std::span{pubkey.data(), pubkey.size()} << outputs_hash;
++    return ss.GetSHA256();
++}
++
++CScript BTCXClaimCommitmentScript(const uint256& commitment)
++{
++    return CScript() << OP_2 << std::vector<unsigned char>(commitment.begin(), commitment.end());
++}
++
++uint256 BTCXClaimSighash(const CMutableTransaction& tx, unsigned int legacy_in, unsigned int commitment_in)
++{
++    return ClaimSighash(tx, legacy_in, commitment_in);
++}
++
++uint256 BTCXClaimSighash(const CTransaction& tx, unsigned int legacy_in, unsigned int commitment_in)
++{
++    return ClaimSighash(tx, legacy_in, commitment_in);
++}
++
++bool BTCXClaimKeyMatches(const CScript& spk, const CPubKey& pubkey)
++{
++    if (!pubkey.IsValid()) return false;
++    const uint160 key_hash{Hash160(std::span{pubkey.data(), pubkey.size()})};
++    // P2PKH: OP_DUP OP_HASH160 <20> OP_EQUALVERIFY OP_CHECKSIG
++    if (spk.size() == 25 && spk[0] == OP_DUP && spk[1] == OP_HASH160 && spk[2] == 20 && spk[23] == OP_EQUALVERIFY && spk[24] == OP_CHECKSIG) {
++        return std::equal(key_hash.begin(), key_hash.end(), spk.begin() + 3);
++    }
++    if (!pubkey.IsCompressed()) return false; // segwit requires compressed keys
++    // P2WPKH: OP_0 <20>
++    if (spk.size() == 22 && spk[0] == OP_0 && spk[1] == 20) {
++        return std::equal(key_hash.begin(), key_hash.end(), spk.begin() + 2);
++    }
++    // P2SH-P2WPKH: OP_HASH160 <20> OP_EQUAL, redeem script OP_0 <20 key hash>
++    if (spk.IsPayToScriptHash()) {
++        const CScript redeem{CScript() << OP_0 << std::vector<unsigned char>(key_hash.begin(), key_hash.end())};
++        const uint160 script_hash{Hash160(redeem)};
++        return std::equal(script_hash.begin(), script_hash.end(), spk.begin() + 2);
++    }
++    return false;
++}
++
++bool CheckBTCXForkInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs,
++                         int nSpendHeight, const BTCXForkParams& params, std::vector<bool>& claimed)
++{
++    claimed.assign(tx.vin.size(), false);
++    if (tx.IsCoinBase()) return true;
++    std::vector<bool> used_as_commitment(tx.vin.size(), false);
++    std::optional<uint256> outputs_hash;
++    for (unsigned int i = 0; i < tx.vin.size(); ++i) {
++        const CTxIn& in{tx.vin[i]};
++        const Coin& coin{inputs.AccessCoin(in.prevout)};
++        assert(!coin.IsSpent());
++        if (int(coin.nHeight) >= params.height) continue; // created after the fork: normal script rules
++
++        // A legacy coin: frozen unless this input is a valid reveal.
++        const auto& stack{in.scriptWitness.stack};
++        if (!in.scriptSig.empty() || stack.size() != 3 || stack[2].size() != BTCX_CLAIM_INDEX_SIZE) {
++            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-legacy-frozen",
++                                 strprintf("input %u spends a coin created before the fork without a claim", i));
++        }
++        const uint32_t commit_in{uint32_t(stack[2][0]) | uint32_t(stack[2][1]) << 8 | uint32_t(stack[2][2]) << 16 | uint32_t(stack[2][3]) << 24};
++        if (commit_in >= tx.vin.size() || commit_in == i || used_as_commitment[commit_in]) {
++            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-claim-index",
++                                 strprintf("input %u names an invalid commitment input", i));
++        }
++        const Coin& commit_coin{inputs.AccessCoin(tx.vin[commit_in].prevout)};
++        assert(!commit_coin.IsSpent());
++        if (int(commit_coin.nHeight) < params.height) {
++            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-claim-commitment",
++                                 strprintf("input %u: the commitment was not created after the fork", i));
++        }
++        if (int64_t{nSpendHeight} - int64_t{commit_coin.nHeight} < params.claim_delay) {
++            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-claim-premature",
++                                 strprintf("input %u: the commitment needs %d confirmations", i, params.claim_delay));
++        }
++        const CPubKey pubkey{stack[1]};
++        if (!BTCXClaimKeyMatches(coin.out.scriptPubKey, pubkey)) {
++            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-claim-key",
++                                 strprintf("input %u: the key does not match the coin (only P2PKH, P2WPKH and P2SH-P2WPKH can be claimed)", i));
++        }
++        if (!outputs_hash) outputs_hash = BTCXClaimOutputsHash(tx.vout);
++        if (commit_coin.out.scriptPubKey != BTCXClaimCommitmentScript(BTCXClaimCommitment(in.prevout, pubkey, *outputs_hash))) {
++            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-claim-commitment",
++                                 strprintf("input %u: the commitment does not match the coin, key and outputs", i));
++        }
++        if (!pubkey.Verify(BTCXClaimSighash(tx, i, commit_in), stack[0])) {
++            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-claim-sig",
++                                 strprintf("input %u: invalid claim signature", i));
++        }
++        used_as_commitment[commit_in] = true;
++        claimed[i] = true;
++    }
++    for (unsigned int i = 0; i < tx.vin.size(); ++i) {
++        if (used_as_commitment[i]) {
++            if (claimed[i]) {
++                return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-btcx-claim-index", "an input is both a claim and a commitment");
++            }
++            claimed[i] = true;
++        }
++    }
++    return true;
++}
++
++} // namespace Consensus
+diff --git a/core/src/consensus/btcx_fork.h b/core/src/consensus/btcx_fork.h
+new file mode 100644
+index 0000000..07d1e37
+--- /dev/null
++++ b/core/src/consensus/btcx_fork.h
+@@ -0,0 +1,71 @@
++// Copyright (c) 2026 The BTCX developers
++// Distributed under the MIT software license, see the accompanying
++// file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++#ifndef BITCOIN_CONSENSUS_BTCX_FORK_H
++#define BITCOIN_CONSENSUS_BTCX_FORK_H
++
++// BTCX alternative plan: transaction rules of the scheduled fork (alternatives/scheduled-fork/spec.md).
++//
++// From the fork block on:
++//  - every new output is P2MR (witness v2, 32-byte program) or starts with OP_RETURN;
++//  - outputs created before the fork block ("legacy coins") are frozen. A legacy coin locked to a
++//    single hashed key (P2PKH, P2WPKH, P2SH-P2WPKH) can be claimed by commit-delay-reveal: a
++//    commitment output OP_2 <C>, C = BTCXClaimCommitment(outpoint, pubkey, outputs of the reveal),
++//    buried at least claim_delay blocks, is spent together with the legacy coin by a reveal whose
++//    witness for the legacy input is <ECDSA signature> <pubkey> <commitment input index, 4 bytes LE>;
++//  - P2MR signature hashes use the tag "BTCX/ForkSighash" instead of "TapSighash" (replay protection).
++
++#include <consensus/params.h>
++#include <primitives/transaction.h>
++#include <script/script.h>
++#include <uint256.h>
++
++#include <cstdint>
++#include <vector>
++
++class CCoinsViewCache;
++class CPubKey;
++class TxValidationState;
++
++namespace Consensus {
++
++/** Size of the commitment-input index in a claim witness. */
++static constexpr size_t BTCX_CLAIM_INDEX_SIZE{4};
++
++/** The output the coinbase of the fork block must contain. */
++CScript BTCXForkMarkerScript();
++
++/** Whether a scriptPubKey may be created after the fork: P2MR or OP_RETURN. */
++bool IsBTCXForkOutputAllowed(const CScript& script_pubkey);
++
++/** Check that every output of a transaction is allowed after the fork. */
++[[nodiscard]] bool CheckBTCXForkOutputs(const CTransaction& tx, TxValidationState& state);
++
++/** Hash of all outputs of a reveal transaction, which the commitment binds. */
++uint256 BTCXClaimOutputsHash(const std::vector<CTxOut>& outputs);
++
++/** The commitment C for claiming a legacy coin with a given key into given outputs. */
++uint256 BTCXClaimCommitment(const COutPoint& legacy, const CPubKey& pubkey, const uint256& outputs_hash);
++
++/** OP_2 <C>: the commitment output. */
++CScript BTCXClaimCommitmentScript(const uint256& commitment);
++
++/** The message the legacy key signs (ECDSA) in a reveal. */
++uint256 BTCXClaimSighash(const CMutableTransaction& tx, unsigned int legacy_in, unsigned int commitment_in);
++uint256 BTCXClaimSighash(const CTransaction& tx, unsigned int legacy_in, unsigned int commitment_in);
++
++/** Whether a legacy output can be claimed with this public key (key-hash outputs only). */
++bool BTCXClaimKeyMatches(const CScript& legacy_script_pubkey, const CPubKey& pubkey);
++
++/**
++ * Apply the legacy-coin freeze and verify claims for a transaction spent at nSpendHeight, which must
++ * be at or after the fork. On success, claimed[i] is true for each input that the claim rules have
++ * validated (legacy inputs and their commitments); script verification skips those inputs.
++ */
++[[nodiscard]] bool CheckBTCXForkInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs,
++                                       int nSpendHeight, const BTCXForkParams& params, std::vector<bool>& claimed);
++
++} // namespace Consensus
++
++#endif // BITCOIN_CONSENSUS_BTCX_FORK_H
+diff --git a/core/src/consensus/params.h b/core/src/consensus/params.h
+index 4e9df37..3466825 100644
+--- a/core/src/consensus/params.h
++++ b/core/src/consensus/params.h
+@@ -84,6 +84,33 @@ struct BIP9Deployment {
+     static constexpr int64_t NEVER_ACTIVE = -2;
+ };
+ 
++/**
++ * BTCX alternative plan: a scheduled hard fork that carries over every balance of the chain it follows
++ * (Bitcoin mainnet, or regtest for testing) and switches to post-quantum rules from a fixed height,
++ * unless the stand-down rule cancels it. Disabled unless -btcxfork or -btcxforkheight is set.
++ * See alternatives/scheduled-fork/spec.md.
++ */
++struct BTCXForkParams {
++    /** First block with the fork rules (the ledger carried over is that of height - 1). Disabled if unset. */
++    int height{std::numeric_limits<int>::max()};
++    /** nBits of the fork block: the one-time difficulty reset. */
++    uint32_t reset_bits{0};
++    /** ASERT half-life in seconds, used from the block after the fork block. */
++    int64_t asert_half_life{2 * 24 * 60 * 60};
++    /** Blocks a claim commitment must be buried before its reveal can confirm. */
++    int claim_delay{144};
++    /** Stand-down rule: if, in a signalling window that ends at or before deadline_height, at least
++     *  standdown_threshold of standdown_window blocks set version bit standdown_bit, the fork is cancelled. */
++    int deadline_height{std::numeric_limits<int>::max()};
++    int standdown_bit{-1};
++    int standdown_window{2016};
++    int standdown_threshold{1815};
++    /** First height counted by the stand-down rule (rounded up to a window boundary). */
++    int standdown_start_height{0};
++
++    bool Enabled() const { return height != std::numeric_limits<int>::max(); }
++};
++
+ /**
+  * Parameters that influence chain consensus.
+  */
+@@ -113,6 +140,8 @@ struct Params {
+     /** BTCX: block height at which BIP 360 P2MR and post-quantum leaf scripts become active.
+      *  Never active on chains that are not BTCX chains. */
+     int P2MRHeight{std::numeric_limits<int>::max()};
++    /** BTCX alternative plan: the scheduled fork (disabled by default). */
++    BTCXForkParams btcx_fork{};
+     /** Don't warn about unknown BIP 9 activations below this height.
+      * This prevents us from warning about the CSV, segwit and taproot activations. */
+     int MinBIP9WarningHeight;
+diff --git a/core/src/kernel/CMakeLists.txt b/core/src/kernel/CMakeLists.txt
+index c27165a..8ac9b99 100644
+--- a/core/src/kernel/CMakeLists.txt
++++ b/core/src/kernel/CMakeLists.txt
+@@ -24,6 +24,7 @@ add_library(bitcoinkernel
+   ../compressor.cpp
+   ../consensus/merkle.cpp
+   ../consensus/tx_check.cpp
++  ../consensus/btcx_fork.cpp
+   ../consensus/tx_verify.cpp
+   ../dbwrapper.cpp
+   ../deploymentinfo.cpp
+diff --git a/core/src/kernel/chainparams.cpp b/core/src/kernel/chainparams.cpp
+index 52be164..aa613be 100644
+--- a/core/src/kernel/chainparams.cpp
++++ b/core/src/kernel/chainparams.cpp
+@@ -105,6 +105,17 @@ void CChainParams::ApplyDeploymentOptions(const DeploymentOptions& opts)
+     }
+ }
+ 
++void CChainParams::ApplyBTCXForkOptions(const BTCXForkOptions& opts, const Consensus::BTCXForkParams& defaults)
++{
++    Consensus::BTCXForkParams fork{defaults};
++    if (opts.claim_delay) fork.claim_delay = *opts.claim_delay;
++    if (opts.deadline_height) fork.deadline_height = *opts.deadline_height;
++    if (opts.standdown_bit) fork.standdown_bit = *opts.standdown_bit;
++    consensus.btcx_fork = fork;
++    // P2MR and post-quantum leaf scripts are enforced from the fork block unless it stands down (see
++    // GetBlockScriptFlags); the p2mr deployment height itself is left unchanged.
++}
++
+ /**
+  * Main network on which people trade goods and services.
+  */
+@@ -141,6 +152,23 @@ public:
+ 
+         ApplyDeploymentOptions(opts.dep_opts);
+ 
++        // BTCX alternative plan: the scheduled fork at block 1,000,000, only with -btcxfork=scheduled.
++        // Values marked TBD are proposals awaiting the decisions listed in
++        // alternatives/scheduled-fork/plan.md.
++        if (opts.btcx_fork) {
++            Consensus::BTCXForkParams defaults;
++            defaults.height = 1'000'000;
++            defaults.reset_bits = 0x1800c97c;       // TBD: about 10 EH/s at 600 s blocks, to be sized from pool pledges
++            defaults.asert_half_life = 2 * 24 * 60 * 60;
++            defaults.claim_delay = 144;             // TBD: commit delay, one day
++            defaults.deadline_height = 995'000;     // stand-down deadline
++            defaults.standdown_bit = -1;            // TBD: the version bit of a Bitcoin post-quantum soft fork, once proposed
++            defaults.standdown_window = 2016;
++            defaults.standdown_threshold = 1815;    // BIP 9 lock-in threshold
++            defaults.standdown_start_height = 983'808; // first full window after the 12 January 2027 announcement (estimate)
++            ApplyBTCXForkOptions(*opts.btcx_fork, defaults);
++        }
++
+         consensus.nMinimumChainWork = uint256{"000000000000000000000000000000000000000145ec036acc5ba740052af1a0"};
+         consensus.defaultAssumeValid = uint256{"00000000000000000000748969ec33043c0e52a763c6dd5193861f559f2c72e3"}; // 966143
+ 
+@@ -683,6 +711,20 @@ public:
+ 
+         ApplyDeploymentOptions(opts.dep_opts);
+ 
++        // BTCX alternative plan: the scheduled fork for testing, only with -btcxforkheight=<n>.
++        if (opts.btcx_fork) {
++            Consensus::BTCXForkParams defaults;
++            defaults.height = opts.btcx_fork->height;
++            defaults.reset_bits = 0x207fffff;
++            defaults.claim_delay = 10;
++            defaults.deadline_height = std::max(opts.btcx_fork->height - 10, 0);
++            defaults.standdown_bit = -1;
++            defaults.standdown_window = 144;
++            defaults.standdown_threshold = 108;
++            defaults.standdown_start_height = 0;
++            ApplyBTCXForkOptions(*opts.btcx_fork, defaults);
++        }
++
+         genesis = CreateGenesisBlock(1296688602, 2, 0x207fffff, 1, 50 * COIN);
+         consensus.hashGenesisBlock = genesis.GetHash();
+         assert(consensus.hashGenesisBlock == uint256{"0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"});
+diff --git a/core/src/kernel/chainparams.h b/core/src/kernel/chainparams.h
+index 56cc48a..be13f48 100644
+--- a/core/src/kernel/chainparams.h
++++ b/core/src/kernel/chainparams.h
+@@ -136,6 +136,17 @@ public:
+         int min_activation_height;
+     };
+ 
++    /**
++     * BTCX alternative plan: the scheduled fork (alternatives/scheduled-fork/spec.md). Unset means
++     * the fork is disabled and the chain's rules are unchanged.
++     */
++    struct BTCXForkOptions {
++        int height{0};
++        std::optional<int> claim_delay{};
++        std::optional<int> deadline_height{};
++        std::optional<int> standdown_bit{};
++    };
++
+     struct DeploymentOptions {
+         std::unordered_map<Consensus::DeploymentPos, VersionBitsParameters> version_bits_parameters{};
+         std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
+@@ -157,10 +168,12 @@ public:
+         DeploymentOptions dep_opts{};
+         bool fastprune{false};
+         bool enforce_bip94{false};
++        std::optional<BTCXForkOptions> btcx_fork{};
+     };
+ 
+     struct MainNetOptions {
+         DeploymentOptions dep_opts{};
++        std::optional<BTCXForkOptions> btcx_fork{};
+     };
+ 
+     struct TestNetOptions {
+@@ -202,6 +215,7 @@ protected:
+     HeadersSyncParams m_headers_sync_params;
+ 
+     void ApplyDeploymentOptions(const DeploymentOptions& opts);
++    void ApplyBTCXForkOptions(const BTCXForkOptions& opts, const Consensus::BTCXForkParams& defaults);
+ };
+ 
+ std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& pchMessageStart);
+diff --git a/core/src/node/miner.cpp b/core/src/node/miner.cpp
+index 358df02..4f1f805 100644
+--- a/core/src/node/miner.cpp
++++ b/core/src/node/miner.cpp
+@@ -9,6 +9,7 @@
+ #include <chainparams.h>
+ #include <common/args.h>
+ #include <consensus/amount.h>
++#include <consensus/btcx_fork.h>
+ #include <consensus/consensus.h>
+ #include <consensus/merkle.h>
+ #include <consensus/params.h>
+@@ -185,10 +186,18 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
+     // Add an output that spends the full coinbase reward.
+     coinbaseTx.vout.resize(1);
+     coinbaseTx.vout[0].scriptPubKey = m_options.coinbase_output_script;
++    // BTCX alternative plan: after the scheduled fork, the anyone-can-spend placeholder of block templates
++    // (getblocktemplate and IPC clients build their own coinbase output) is not allowed; use OP_RETURN.
++    if (coinbaseTx.vout[0].scriptPubKey == CScript() << OP_TRUE && BTCXForkActive(pindexPrev, chainparams.GetConsensus())) {
++        coinbaseTx.vout[0].scriptPubKey = CScript() << OP_RETURN;
++    }
+     // Block subsidy + fees
+     const CAmount block_reward{nFees + GetBlockSubsidy(nHeight, chainparams.GetConsensus())};
+     coinbaseTx.vout[0].nValue = block_reward;
+     coinbase_tx.block_reward_remaining = block_reward;
++    // BTCX alternative plan: the scheduled fork block carries the fork marker.
++    const bool btcx_fork_block{nHeight == chainparams.GetConsensus().btcx_fork.height && BTCXForkActive(pindexPrev, chainparams.GetConsensus())};
++    if (btcx_fork_block) coinbaseTx.vout.emplace_back(0, Consensus::BTCXForkMarkerScript());
+ 
+     // Start the coinbase scriptSig with the block height as required by BIP34.
+     // Mining clients are expected to append extra data to this prefix, so
+@@ -222,6 +231,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
+         Assert(witness_stack.size() == 1 && witness_stack[0].size() == 32);
+         coinbase_tx.witness = uint256(witness_stack[0]);
+     }
++    if (btcx_fork_block) coinbase_tx.required_outputs.push_back(final_coinbase->vout[1]);
+     if (const int witness_index = GetWitnessCommitmentIndex(*pblock); witness_index != NO_WITNESS_COMMITMENT) {
+         Assert(witness_index >= 0 && static_cast<size_t>(witness_index) < final_coinbase->vout.size());
+         coinbase_tx.required_outputs.push_back(final_coinbase->vout[witness_index]);
+diff --git a/core/src/pow.cpp b/core/src/pow.cpp
+index 9a9f4e5..7467c5c 100644
+--- a/core/src/pow.cpp
++++ b/core/src/pow.cpp
+@@ -11,11 +11,31 @@
+ #include <uint256.h>
+ #include <util/check.h>
+ 
++#include <algorithm>
++#include <map>
++#include <mutex>
++
+ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
+ {
+     assert(pindexLast != nullptr);
+     unsigned int nProofOfWorkLimit = UintToArith256(params.powLimit).GetCompact();
+ 
++    // BTCX alternative plan: a one-time difficulty reset at the fork block, then ASERT anchored on it.
++    if (BTCXForkActive(pindexLast, params)) {
++        const int fork_height{params.btcx_fork.height};
++        if (pindexLast->nHeight + 1 == fork_height) return params.btcx_fork.reset_bits;
++        if (params.fPowNoRetargeting) return pindexLast->nBits;
++        const CBlockIndex* anchor{Assert(pindexLast->GetAncestor(fork_height))};
++        arith_uint256 anchor_target;
++        anchor_target.SetCompact(anchor->nBits);
++        const arith_uint256 target{CalculateBTCXAsertTarget(anchor_target,
++                                                            pindexLast->GetBlockTime() - Assert(anchor->pprev)->GetBlockTime(),
++                                                            pindexLast->nHeight - anchor->nHeight,
++                                                            UintToArith256(params.powLimit),
++                                                            params.nPowTargetSpacing, params.btcx_fork.asert_half_life)};
++        return target.GetCompact();
++    }
++
+     // Only change once per difficulty adjustment interval
+     if ((pindexLast->nHeight+1) % params.DifficultyAdjustmentInterval() != 0)
+     {
+@@ -89,6 +109,8 @@ unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nF
+ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits)
+ {
+     if (params.fPowAllowMinDifficultyBlocks) return true;
++    // BTCX alternative plan: the fork block resets the difficulty and ASERT changes it every block.
++    if (params.btcx_fork.Enabled() && height >= params.btcx_fork.height) return true;
+ 
+     if (height % params.DifficultyAdjustmentInterval() == 0) {
+         int64_t smallest_timespan = params.nPowTargetTimespan/4;
+@@ -169,3 +191,80 @@ bool CheckProofOfWorkImpl(uint256 hash, unsigned int nBits, const Consensus::Par
+ 
+     return true;
+ }
++
++arith_uint256 CalculateBTCXAsertTarget(const arith_uint256& anchor_target, int64_t time_diff, int64_t height_diff,
++                                       const arith_uint256& pow_limit, int64_t target_spacing, int64_t half_life)
++{
++    assert(half_life > 0);
++    assert(height_diff >= 0);
++    // Fixed-point exponent with 16 fractional bits, as in aserti3-2d.
++    const int64_t exponent{((time_diff - target_spacing * (height_diff + 1)) * 65536) / half_life};
++    int64_t shifts{exponent >> 16};
++    const uint64_t frac{uint16_t(exponent)};
++    // Cubic approximation of 2^x - 1 for 0 <= x < 1, scaled by 2^16.
++    const uint32_t factor{uint32_t(65536 + ((195766423245049ULL * frac + 971821376ULL * frac * frac +
++                                             5127ULL * frac * frac * frac + (1ULL << 47)) >> 48))};
++    arith_uint256 base{anchor_target};
++    if (base.bits() > 256 - 18) {
++        // Keep room for the multiplication on chains with a very high proof-of-work limit.
++        base >>= 16;
++        shifts += 16;
++    }
++    arith_uint256 next{base * factor};
++    shifts -= 16;
++    if (shifts <= 0) {
++        next >>= std::min<int64_t>(-shifts, 256);
++    } else if (shifts >= 256 || next.bits() + shifts > 256) {
++        next = pow_limit;
++    } else {
++        next <<= shifts;
++    }
++    if (next == 0) return arith_uint256{1};
++    if (next > pow_limit) return pow_limit;
++    return next;
++}
++
++bool BTCXForkStoodDown(const CBlockIndex* pindexPrev, const Consensus::Params& params)
++{
++    const Consensus::BTCXForkParams& fork{params.btcx_fork};
++    if (!fork.Enabled() || fork.standdown_bit < 0 || fork.standdown_window <= 0) return false;
++    // Windows are aligned to multiples of standdown_window and must end at or before the deadline (and
++    // before the fork block).
++    const int last_height{std::min(fork.deadline_height, fork.height) - 1};
++    const int window{fork.standdown_window};
++    const int last_window_end{((last_height + 1) / window) * window - 1};
++    const int first_window_start{((std::max(fork.standdown_start_height, 0) + window - 1) / window) * window};
++    if (last_window_end < first_window_start + window - 1) return false;
++    const CBlockIndex* tip{pindexPrev ? pindexPrev->GetAncestor(last_window_end) : nullptr};
++    if (tip == nullptr) return false;
++
++    static std::mutex cache_mutex;
++    static std::map<uint256, bool> cache;
++    {
++        std::lock_guard<std::mutex> lock(cache_mutex);
++        if (auto it{cache.find(tip->GetBlockHash())}; it != cache.end()) return it->second;
++    }
++    bool stood_down{false};
++    int count{0};
++    for (const CBlockIndex* index{tip}; index && index->nHeight >= first_window_start; index = index->pprev) {
++        const uint32_t version{uint32_t(index->nVersion)};
++        if ((version & 0xE0000000U) == 0x20000000U && ((version >> fork.standdown_bit) & 1U)) ++count;
++        if (index->nHeight % window == 0) { // first block of a window: tally it
++            if (count >= fork.standdown_threshold) {
++                stood_down = true;
++                break;
++            }
++            count = 0;
++        }
++    }
++    std::lock_guard<std::mutex> lock(cache_mutex);
++    cache.emplace(tip->GetBlockHash(), stood_down);
++    return stood_down;
++}
++
++bool BTCXForkActive(const CBlockIndex* pindexPrev, const Consensus::Params& params)
++{
++    if (!params.btcx_fork.Enabled() || pindexPrev == nullptr) return false;
++    if (pindexPrev->nHeight + 1 < params.btcx_fork.height) return false;
++    return !BTCXForkStoodDown(pindexPrev, params);
++}
+diff --git a/core/src/pow.h b/core/src/pow.h
+index 26004c4..0ae202c 100644
+--- a/core/src/pow.h
++++ b/core/src/pow.h
+@@ -47,4 +47,20 @@ bool CheckProofOfWorkImpl(uint256 hash, unsigned int nBits, const Consensus::Par
+  */
+ bool PermittedDifficultyTransition(const Consensus::Params& params, int64_t height, uint32_t old_nbits, uint32_t new_nbits);
+ 
++/**
++ * BTCX alternative plan (scheduled fork). Whether the stand-down rule has cancelled the fork on the
++ * chain that ends at pindexPrev. Only meaningful once pindexPrev is at or past the deadline.
++ */
++bool BTCXForkStoodDown(const CBlockIndex* pindexPrev, const Consensus::Params& params);
++
++/** Whether the scheduled-fork rules apply to the block that follows pindexPrev. */
++bool BTCXForkActive(const CBlockIndex* pindexPrev, const Consensus::Params& params);
++
++/**
++ * ASERT (absolutely scheduled exponentially rising targets, as aserti3-2d): the target for the block
++ * after one that is height_diff blocks above the anchor and time_diff seconds after the anchor's parent.
++ */
++arith_uint256 CalculateBTCXAsertTarget(const arith_uint256& anchor_target, int64_t time_diff, int64_t height_diff,
++                                       const arith_uint256& pow_limit, int64_t target_spacing, int64_t half_life);
++
+ #endif // BITCOIN_POW_H
+diff --git a/core/src/rpc/btcx.cpp b/core/src/rpc/btcx.cpp
+index 5443586..583f930 100644
+--- a/core/src/rpc/btcx.cpp
++++ b/core/src/rpc/btcx.cpp
+@@ -12,20 +12,25 @@
+ #include <rpc/register.h> // IWYU pragma: associated
+ 
+ #include <addresstype.h>
++#include <chain.h>
+ #include <coins.h>
++#include <consensus/btcx_fork.h>
+ #include <core_io.h>
+ #include <crypto/sha256.h>
+ #include <hash.h>
+ #include <key.h>
+ #include <key_io.h>
+ #include <node/coin.h>
++#include <node/context.h>
+ #include <policy/policy.h>
++#include <pow.h>
+ #include <pqc/pqc.h>
+ #include <psbt.h>
+ #include <primitives/transaction.h>
+ #include <pubkey.h>
+ #include <random.h>
+ #include <rpc/protocol.h>
++#include <rpc/rawtransaction_util.h>
+ #include <rpc/request.h>
+ #include <rpc/server.h>
+ #include <rpc/server_util.h>
+@@ -38,9 +43,11 @@
+ #include <tinyformat.h>
+ #include <uint256.h>
+ #include <univalue.h>
++#include <util/any.h>
+ #include <util/result.h>
+ #include <util/strencodings.h>
+ #include <util/translation.h>
++#include <validation.h>
+ 
+ #include <algorithm>
+ #include <map>
+@@ -51,6 +58,15 @@
+ 
+ namespace {
+ 
++//! BTCX alternative plan: whether the next block uses the scheduled fork's signature hash.
++bool NextBlockUsesForkSighash(const JSONRPCRequest& request)
++{
++    const auto* node{util::AnyPtr<node::NodeContext>(request.context)};
++    if (!node || !node->chainman) return false;
++    LOCK(cs_main);
++    return BTCXForkActive(node->chainman->ActiveChain().Tip(), node->chainman->GetConsensus());
++}
++
+ struct Leaf {
+     uint8_t leaf_version;
+     std::vector<unsigned char> script;
+@@ -619,8 +635,10 @@ static RPCMethod signp2mrtransaction()
+             const CTxOut& spent{spent_outputs[n_in]};
+             CheckLeafMatches(spent, leaf_version, script, control);
+ 
++            const bool fork_sighash{NextBlockUsesForkSighash(request)};
+             PrecomputedTransactionData txdata;
+             txdata.Init(mtx, std::vector<CTxOut>{spent_outputs}, /*force=*/true);
++            txdata.m_btcx_fork = fork_sighash;
+             const uint256 sighash{LeafSighash(mtx, n_in, leaf_version, script, hashtype, txdata)};
+ 
+             std::vector<std::vector<unsigned char>> sigs;
+@@ -637,6 +655,7 @@ static RPCMethod signp2mrtransaction()
+             // Check the result under standard rules.
+             PrecomputedTransactionData check_data;
+             check_data.Init(mtx, std::vector<CTxOut>{spent_outputs}, /*force=*/true);
++            check_data.m_btcx_fork = fork_sighash;
+             ScriptError serror{SCRIPT_ERR_OK};
+             const bool complete{VerifyScript(mtx.vin[n_in].scriptSig, spent.scriptPubKey, &mtx.vin[n_in].scriptWitness,
+                                              STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_P2MR,
+@@ -758,6 +777,7 @@ static RPCMethod p2mrsignpsbt()
+                     if (!txdata) {
+                         txdata.emplace();
+                         txdata->Init(*tx, PSBTSpentOutputs(psbt), /*force=*/true);
++                        txdata->m_btcx_fork = NextBlockUsesForkSighash(request);
+                     }
+                     CTxOut utxo;
+                     input.GetUTXO(utxo);
+@@ -818,6 +838,7 @@ static RPCMethod p2mrfinalizepsbt()
+                 if (!txdata) {
+                     txdata.emplace();
+                     txdata->Init(*tx, PSBTSpentOutputs(psbt), /*force=*/true);
++                    txdata->m_btcx_fork = NextBlockUsesForkSighash(request);
+                 }
+                 CTxOut utxo;
+                 input.GetUTXO(utxo);
+@@ -863,6 +884,170 @@ static RPCMethod p2mrfinalizepsbt()
+     };
+ }
+ 
++static RPCMethod getbtcxforkinfo()
++{
++    return RPCMethod{
++        "getbtcxforkinfo",
++        "BTCX alternative plan: the state of the scheduled fork (alternatives/scheduled-fork/spec.md).\n"
++        "The fork is off unless the node runs with -btcxfork=scheduled (mainnet) or -btcxforkheight (regtest).\n",
++        {},
++        RPCResult{
++            RPCResult::Type::OBJ, "", "",
++            {
++                {RPCResult::Type::BOOL, "enabled", "Whether this node has the scheduled fork turned on"},
++                {RPCResult::Type::NUM, "fork_height", /*optional=*/true, "First block with the fork rules"},
++                {RPCResult::Type::NUM, "ledger_height", /*optional=*/true, "Last block whose balances carry over"},
++                {RPCResult::Type::NUM, "tip_height", /*optional=*/true, "Current tip"},
++                {RPCResult::Type::NUM, "blocks_until_fork", /*optional=*/true, "Blocks until the fork block (0 when the next block is the fork block or later)"},
++                {RPCResult::Type::NUM, "deadline_height", /*optional=*/true, "Signalling windows ending at or before this height count for the stand-down rule"},
++                {RPCResult::Type::NUM, "standdown_bit", /*optional=*/true, "Version bit that cancels the fork, or -1 if none is set yet"},
++                {RPCResult::Type::NUM, "standdown_threshold", /*optional=*/true, "Signalling blocks needed in one window"},
++                {RPCResult::Type::NUM, "standdown_window", /*optional=*/true, "Window length in blocks"},
++                {RPCResult::Type::STR, "status", /*optional=*/true, "\"scheduled\", \"stood_down\" or \"active\""},
++                {RPCResult::Type::NUM, "claim_delay", /*optional=*/true, "Blocks a claim commitment must be buried"},
++                {RPCResult::Type::STR_HEX, "reset_bits", /*optional=*/true, "Difficulty of the fork block"},
++                {RPCResult::Type::NUM, "asert_half_life", /*optional=*/true, "ASERT half-life in seconds"},
++                {RPCResult::Type::STR_HEX, "marker_script", /*optional=*/true, "Output the fork block's coinbase must contain"},
++            }},
++        RPCExamples{HelpExampleCli("getbtcxforkinfo", "")},
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue {
++            ChainstateManager& chainman{EnsureAnyChainman(request.context)};
++            const Consensus::BTCXForkParams& fork{chainman.GetConsensus().btcx_fork};
++            UniValue ret(UniValue::VOBJ);
++            ret.pushKV("enabled", fork.Enabled());
++            if (!fork.Enabled()) return ret;
++            LOCK(cs_main);
++            const CBlockIndex* tip{chainman.ActiveChain().Tip()};
++            ret.pushKV("fork_height", fork.height);
++            ret.pushKV("ledger_height", fork.height - 1);
++            ret.pushKV("tip_height", tip->nHeight);
++            ret.pushKV("blocks_until_fork", std::max(fork.height - tip->nHeight - 1, 0));
++            ret.pushKV("deadline_height", fork.deadline_height);
++            ret.pushKV("standdown_bit", fork.standdown_bit);
++            ret.pushKV("standdown_threshold", fork.standdown_threshold);
++            ret.pushKV("standdown_window", fork.standdown_window);
++            std::string status{"scheduled"};
++            if (tip->nHeight + 1 >= std::min(fork.deadline_height, fork.height) && BTCXForkStoodDown(tip, chainman.GetConsensus())) {
++                status = "stood_down";
++            } else if (BTCXForkActive(tip, chainman.GetConsensus())) {
++                status = "active";
++            }
++            ret.pushKV("status", status);
++            ret.pushKV("claim_delay", fork.claim_delay);
++            ret.pushKV("reset_bits", strprintf("%08x", fork.reset_bits));
++            ret.pushKV("asert_half_life", fork.asert_half_life);
++            ret.pushKV("marker_script", HexStr(Consensus::BTCXForkMarkerScript()));
++            return ret;
++        },
++    };
++}
++
++static RPCMethod createclaimcommitment()
++{
++    return RPCMethod{
++        "createclaimcommitment",
++        "BTCX alternative plan: step 1 of claiming a coin created before the scheduled fork (commit-delay-reveal).\n"
++        "Returns the commitment output to fund (any amount at or above dust; the reveal spends it back). The\n"
++        "commitment binds the legacy coin, its public key and the exact outputs of the later reveal, and reveals\n"
++        "none of them. Only coins locked to one hashed key (P2PKH, P2WPKH, P2SH-P2WPKH) can be claimed.\n",
++        {
++            {"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The legacy coin's transaction id"},
++            {"vout", RPCArg::Type::NUM, RPCArg::Optional::NO, "The legacy coin's output number"},
++            {"pubkey", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The public key the legacy coin is locked to"},
++            {"outputs", RPCArg::Type::ARR, RPCArg::Optional::NO, "The reveal's outputs, as in createrawtransaction (P2MR addresses or data), in order",
++                {
++                    {"", RPCArg::Type::OBJ_USER_KEYS, RPCArg::Optional::OMITTED, "",
++                        {
++                            {"address", RPCArg::Type::AMOUNT, RPCArg::Optional::NO, "A key-value pair: a P2MR address and an amount"},
++                        },
++                    },
++                    {"", RPCArg::Type::OBJ, RPCArg::Optional::OMITTED, "",
++                        {
++                            {"data", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "A key-value pair: \"data\" and hex data"},
++                        },
++                    },
++                },
++            },
++        },
++        RPCResult{
++            RPCResult::Type::OBJ, "", "",
++            {
++                {RPCResult::Type::STR_HEX, "commitment", "The 32-byte commitment"},
++                {RPCResult::Type::STR_HEX, "scriptPubKey", "The commitment output script, OP_2 <commitment>"},
++                {RPCResult::Type::STR, "address", "The same output as an address"},
++            }},
++        RPCExamples{HelpExampleCli("createclaimcommitment", "\"txid\" 0 \"pubkey\" '[{\"<p2mr address>\":0.99}]'")},
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue {
++            const COutPoint legacy{Txid::FromUint256(ParseHashV(request.params[0], "txid")), uint32_t(request.params[1].getInt<int>())};
++            const CPubKey pubkey{ParseHexV(request.params[2], "pubkey")};
++            if (!pubkey.IsFullyValid()) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid public key");
++            CMutableTransaction outputs_tx;
++            AddOutputs(outputs_tx, request.params[3]);
++            for (const auto& out : outputs_tx.vout) {
++                if (!Consensus::IsBTCXForkOutputAllowed(out.scriptPubKey)) {
++                    throw JSONRPCError(RPC_INVALID_PARAMETER, "After the fork, outputs must be P2MR addresses or data");
++                }
++            }
++            const uint256 commitment{Consensus::BTCXClaimCommitment(legacy, pubkey, Consensus::BTCXClaimOutputsHash(outputs_tx.vout))};
++            UniValue ret(UniValue::VOBJ);
++            ret.pushKV("commitment", HexStr(commitment));
++            ret.pushKV("scriptPubKey", HexStr(Consensus::BTCXClaimCommitmentScript(commitment)));
++            ret.pushKV("address", EncodeDestination(WitnessUnknown{2, std::vector<unsigned char>(commitment.begin(), commitment.end())}));
++            return ret;
++        },
++    };
++}
++
++static RPCMethod signclaimtransaction()
++{
++    return RPCMethod{
++        "signclaimtransaction",
++        "BTCX alternative plan: step 2 of claiming a legacy coin. Signs the reveal: a transaction that spends the\n"
++        "legacy coin and its buried commitment output, with exactly the outputs the commitment named. Sets the\n"
++        "legacy input's witness to [ECDSA signature, public key, commitment input index] and clears its scriptSig.\n"
++        "Other inputs are left as they are.\n",
++        {
++            {"hexstring", RPCArg::Type::STR, RPCArg::Optional::NO, "The reveal transaction hex string"},
++            {"legacy_index", RPCArg::Type::NUM, RPCArg::Optional::NO, "Index of the input spending the legacy coin"},
++            {"commitment_index", RPCArg::Type::NUM, RPCArg::Optional::NO, "Index of the input spending the commitment output"},
++            {"privkey", RPCArg::Type::STR, RPCArg::Optional::NO, "The legacy coin's private key (WIF)"},
++        },
++        RPCResult{
++            RPCResult::Type::OBJ, "", "",
++            {
++                {RPCResult::Type::STR_HEX, "hex", "The transaction with the claim witness set"},
++                {RPCResult::Type::STR_HEX, "pubkey", "The public key revealed by the claim"},
++            }},
++        RPCExamples{HelpExampleCli("signclaimtransaction", "\"rawtx\" 0 1 \"<WIF>\"")},
++        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue {
++            CMutableTransaction mtx;
++            if (!DecodeHexTx(mtx, request.params[0].get_str())) {
++                throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed. Make sure the tx has at least one input.");
++            }
++            const int64_t legacy_in{request.params[1].getInt<int64_t>()};
++            const int64_t commit_in{request.params[2].getInt<int64_t>()};
++            if (legacy_in < 0 || legacy_in >= int64_t(mtx.vin.size()) || commit_in < 0 || commit_in >= int64_t(mtx.vin.size()) || legacy_in == commit_in) {
++                throw JSONRPCError(RPC_INVALID_PARAMETER, "Input index out of range");
++            }
++            const CKey key{DecodeSecret(request.params[3].get_str())};
++            if (!key.IsValid()) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Invalid private key");
++            const CPubKey pubkey{key.GetPubKey()};
++            const uint256 sighash{Consensus::BTCXClaimSighash(mtx, uint32_t(legacy_in), uint32_t(commit_in))};
++            std::vector<unsigned char> sig;
++            if (!key.Sign(sighash, sig)) throw JSONRPCError(RPC_MISC_ERROR, "Signing failed");
++            CTxIn& in{mtx.vin[legacy_in]};
++            in.scriptSig.clear();
++            const uint32_t index{uint32_t(commit_in)};
++            in.scriptWitness.stack = {sig, std::vector<unsigned char>(pubkey.begin(), pubkey.end()),
++                                      {uint8_t(index), uint8_t(index >> 8), uint8_t(index >> 16), uint8_t(index >> 24)}};
++            UniValue ret(UniValue::VOBJ);
++            ret.pushKV("hex", EncodeHexTx(CTransaction(mtx)));
++            ret.pushKV("pubkey", HexStr(pubkey));
++            return ret;
++        },
++    };
++}
++
+ void RegisterBTCXRPCCommands(CRPCTable& t)
+ {
+     static const CRPCCommand commands[]{
+@@ -872,6 +1057,9 @@ void RegisterBTCXRPCCommands(CRPCTable& t)
+         {"btcx", &p2mrupdatepsbt},
+         {"btcx", &p2mrsignpsbt},
+         {"btcx", &p2mrfinalizepsbt},
++        {"btcx", &getbtcxforkinfo},
++        {"btcx", &createclaimcommitment},
++        {"btcx", &signclaimtransaction},
+     };
+     for (const auto& c : commands) {
+         t.appendCommand(c.name, &c);
+diff --git a/core/src/rpc/client.cpp b/core/src/rpc/client.cpp
+index bbfb343..fe9a0aa 100644
+--- a/core/src/rpc/client.cpp
++++ b/core/src/rpc/client.cpp
+@@ -165,6 +165,10 @@ static const CRPCConvertParam vRPCConvertParams[] =
+     { "decoderawtransaction", 1, "iswitness" },
+     { "createp2mraddress", 0, "leaves" },
+     { "signp2mrtransaction", 1, "input_index" },
++    { "createclaimcommitment", 1, "vout" },
++    { "createclaimcommitment", 3, "outputs" },
++    { "signclaimtransaction", 1, "legacy_index" },
++    { "signclaimtransaction", 2, "commitment_index" },
+     { "signp2mrtransaction", 4, "keys" },
+     { "signp2mrtransaction", 5, "prevtxs" },
+     { "p2mrupdatepsbt", 1, "leaves" },
+diff --git a/core/src/rpc/mining.cpp b/core/src/rpc/mining.cpp
+index 84309f0..888c71d 100644
+--- a/core/src/rpc/mining.cpp
++++ b/core/src/rpc/mining.cpp
+@@ -14,6 +14,7 @@
+ #include <chainparams.h>
+ #include <chainparamsbase.h>
+ #include <consensus/amount.h>
++#include <consensus/btcx_fork.h>
+ #include <consensus/consensus.h>
+ #include <consensus/merkle.h>
+ #include <consensus/params.h>
+@@ -729,6 +730,7 @@ static RPCMethod getblocktemplate()
+                 {RPCResult::Type::NUM, "height", "The height of the next block"},
+                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "Only on signet"},
+                 {RPCResult::Type::STR_HEX, "default_witness_commitment", /*optional=*/true, "a valid witness commitment for the unmodified block template"},
++                {RPCResult::Type::STR_HEX, "btcx_fork_marker", /*optional=*/true, "BTCX alternative plan: on the scheduled fork block, a zero-value coinbase output with this scriptPubKey is required"},
+             }},
+         },
+         RPCExamples{
+@@ -1057,8 +1059,18 @@ static RPCMethod getblocktemplate()
+     }
+ 
+     if (auto coinbase{block_template->getCoinbaseTx()}; coinbase.required_outputs.size() > 0) {
+-        CHECK_NONFATAL(coinbase.required_outputs.size() == 1); // Only one output is currently expected
+-        result.pushKV("default_witness_commitment", HexStr(coinbase.required_outputs[0].scriptPubKey));
++        // BTCX alternative plan: the scheduled fork block also requires the fork marker output.
++        const CScript btcx_marker{Consensus::BTCXForkMarkerScript()};
++        std::vector<CTxOut> outputs;
++        for (const auto& out : coinbase.required_outputs) {
++            if (out.scriptPubKey == btcx_marker) {
++                result.pushKV("btcx_fork_marker", HexStr(out.scriptPubKey));
++            } else {
++                outputs.push_back(out);
++            }
++        }
++        CHECK_NONFATAL(outputs.size() <= 1); // Only one output is currently expected
++        if (!outputs.empty()) result.pushKV("default_witness_commitment", HexStr(outputs[0].scriptPubKey));
+     }
+ 
+     return result;
+diff --git a/core/src/script/interpreter.cpp b/core/src/script/interpreter.cpp
+index db361ce..fa6d918 100644
+--- a/core/src/script/interpreter.cpp
++++ b/core/src/script/interpreter.cpp
+@@ -1564,6 +1564,7 @@ template PrecomputedTransactionData::PrecomputedTransactionData(const CTransacti
+ template PrecomputedTransactionData::PrecomputedTransactionData(const CMutableTransaction& txTo);
+ 
+ const HashWriter HASHER_TAPSIGHASH{TaggedHash("TapSighash")};
++const HashWriter HASHER_BTCX_FORKSIGHASH{TaggedHash("BTCX/ForkSighash")};
+ const HashWriter HASHER_TAPLEAF{TaggedHash("TapLeaf")};
+ const HashWriter HASHER_TAPBRANCH{TaggedHash("TapBranch")};
+ 
+@@ -1605,7 +1606,9 @@ bool SignatureHashSchnorr(uint256& hash_out, ScriptExecutionData& execdata, cons
+         return HandleMissingData(mdb);
+     }
+ 
+-    HashWriter ss{HASHER_TAPSIGHASH};
++    // BTCX alternative plan: after the scheduled fork, a distinct tag makes signatures invalid on
++    // any chain without the fork, and the other way round.
++    HashWriter ss{cache.m_btcx_fork ? HASHER_BTCX_FORKSIGHASH : HASHER_TAPSIGHASH};
+ 
+     // Epoch
+     static constexpr uint8_t EPOCH = 0;
+diff --git a/core/src/script/interpreter.h b/core/src/script/interpreter.h
+index cd81eb3..f8f8e35 100644
+--- a/core/src/script/interpreter.h
++++ b/core/src/script/interpreter.h
+@@ -187,6 +187,13 @@ struct PrecomputedTransactionData
+     //! Whether m_spent_outputs is initialized.
+     bool m_spent_outputs_ready = false;
+ 
++    //! BTCX alternative plan: after the scheduled fork, signature hashes use the fork's tag (replay
++    //! protection) and inputs validated by the claim rules are not script-checked. This is not a script
++    //! flag because it changes signature hashes rather than restricting scripts.
++    bool m_btcx_fork = false;
++    //! BTCX alternative plan: inputs validated by the claim rules, which are not script-checked.
++    std::vector<bool> m_btcx_claimed_inputs;
++
+     PrecomputedTransactionData() = default;
+ 
+     /** Initialize this PrecomputedTransactionData with transaction data.
+@@ -272,6 +279,7 @@ inline constexpr uint8_t P2MR_LEAF_PQ_TAPSCRIPT = 0xc2;
+ inline constexpr unsigned int MAX_PQ_SCRIPT_ELEMENT_SIZE = 8192;
+ 
+ extern const HashWriter HASHER_TAPSIGHASH; //!< Hasher with tag "TapSighash" pre-fed to it.
++extern const HashWriter HASHER_BTCX_FORKSIGHASH; //!< BTCX alternative plan: tag "BTCX/ForkSighash" pre-fed to it.
+ extern const HashWriter HASHER_TAPLEAF;    //!< Hasher with tag "TapLeaf" pre-fed to it.
+ extern const HashWriter HASHER_TAPBRANCH;  //!< Hasher with tag "TapBranch" pre-fed to it.
+ 
+diff --git a/core/src/test/CMakeLists.txt b/core/src/test/CMakeLists.txt
+index fef3f66..5671fb8 100644
+--- a/core/src/test/CMakeLists.txt
++++ b/core/src/test/CMakeLists.txt
+@@ -76,6 +76,7 @@ add_executable(test_bitcoin
+   node_init_tests.cpp
+   node_warnings_tests.cpp
+   orphanage_tests.cpp
++  btcx_fork_tests.cpp
+   p2mr_tests.cpp
+   pcp_tests.cpp
+   peerman_tests.cpp
+diff --git a/core/src/test/btcx_fork_tests.cpp b/core/src/test/btcx_fork_tests.cpp
+new file mode 100644
+index 0000000..7ae3618
+--- /dev/null
++++ b/core/src/test/btcx_fork_tests.cpp
+@@ -0,0 +1,337 @@
++// Copyright (c) 2026 The BTCX developers
++// Distributed under the MIT software license, see the accompanying
++// file COPYING or http://www.opensource.org/licenses/mit-license.php.
++
++// BTCX alternative plan (scheduled fork): ASERT, the stand-down rule, the output rule and claims.
++
++#include <arith_uint256.h>
++#include <chain.h>
++#include <chainparams.h>
++#include <coins.h>
++#include <consensus/btcx_fork.h>
++#include <consensus/validation.h>
++#include <hash.h>
++#include <key.h>
++#include <pow.h>
++#include <primitives/transaction.h>
++#include <script/script.h>
++#include <test/util/random.h>
++#include <test/util/setup_common.h>
++#include <uint256.h>
++
++#include <boost/test/unit_test.hpp>
++
++#include <deque>
++#include <vector>
++
++BOOST_FIXTURE_TEST_SUITE(btcx_fork_tests, BasicTestingSetup)
++
++namespace {
++const arith_uint256 POW_LIMIT{UintToArith256(uint256{"00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"})};
++constexpr int64_t SPACING{600};
++constexpr int64_t HALF_LIFE{2 * 24 * 60 * 60};
++
++arith_uint256 Asert(const arith_uint256& anchor, int64_t time_diff, int64_t height_diff)
++{
++    return CalculateBTCXAsertTarget(anchor, time_diff, height_diff, POW_LIMIT, SPACING, HALF_LIFE);
++}
++
++//! A chain of block indexes with given versions, for the stand-down rule.
++struct FakeChain {
++    std::deque<CBlockIndex> blocks;
++    std::deque<uint256> hashes;
++    explicit FakeChain(const std::vector<int32_t>& versions, FastRandomContext& rng)
++    {
++        for (size_t i = 0; i < versions.size(); ++i) {
++            hashes.push_back(rng.rand256());
++            CBlockIndex& b{blocks.emplace_back()};
++            b.nHeight = int(i);
++            b.nVersion = versions[i];
++            b.phashBlock = &hashes.back();
++            b.pprev = i ? &blocks[i - 1] : nullptr;
++            b.BuildSkip();
++        }
++    }
++    const CBlockIndex* Tip() const { return &blocks.back(); }
++};
++} // namespace
++
++BOOST_AUTO_TEST_CASE(asert)
++{
++    const arith_uint256 anchor{POW_LIMIT >> 10};
++    // On schedule: unchanged.
++    for (int64_t h : {0, 1, 10, 1000, 100000}) {
++        BOOST_CHECK(Asert(anchor, SPACING * (h + 1), h) == anchor);
++    }
++    // One half-life behind schedule: twice the target (half the difficulty); ahead: half.
++    BOOST_CHECK(Asert(anchor, SPACING * 11 + HALF_LIFE, 10) == anchor * 2);
++    BOOST_CHECK(Asert(anchor, SPACING * 11 - HALF_LIFE, 10) == anchor / 2);
++    BOOST_CHECK(Asert(anchor, SPACING * 11 + 3 * HALF_LIFE, 10) == anchor * 8);
++    // Monotonic in time.
++    arith_uint256 prev{0};
++    for (int64_t t = -HALF_LIFE; t <= HALF_LIFE; t += 3600) {
++        const arith_uint256 next{Asert(anchor, SPACING * 2 + t, 1)};
++        BOOST_CHECK(next >= prev);
++        prev = next;
++    }
++    // Clamped to the proof-of-work limit and to at least 1.
++    BOOST_CHECK(Asert(anchor, SPACING + 100 * HALF_LIFE, 0) == POW_LIMIT);
++    BOOST_CHECK(Asert(anchor, SPACING - 300 * HALF_LIFE, 0) == arith_uint256{1});
++    // A very high limit (regtest) does not overflow.
++    const arith_uint256 high_limit{UintToArith256(uint256{"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"})};
++    BOOST_CHECK(CalculateBTCXAsertTarget(high_limit, SPACING, 0, high_limit, SPACING, HALF_LIFE) <= high_limit);
++    BOOST_CHECK(CalculateBTCXAsertTarget(high_limit, SPACING + HALF_LIFE, 0, high_limit, SPACING, HALF_LIFE) == high_limit);
++}
++
++BOOST_AUTO_TEST_CASE(mainnet_defaults)
++{
++    // Off unless asked for: Bitcoin's rules are unchanged.
++    const auto main{CChainParams::Main()};
++    BOOST_CHECK(!main->GetConsensus().btcx_fork.Enabled());
++    CChainParams::MainNetOptions opts;
++    opts.btcx_fork.emplace(CChainParams::BTCXForkOptions{.height = 1'000'000});
++    const auto forked{CChainParams::Main(opts)};
++    const auto& fork{forked->GetConsensus().btcx_fork};
++    BOOST_CHECK_EQUAL(fork.height, 1'000'000);
++    BOOST_CHECK_EQUAL(fork.deadline_height, 995'000);
++    BOOST_CHECK(fork.reset_bits != 0);
++    arith_uint256 reset;
++    reset.SetCompact(fork.reset_bits);
++    BOOST_CHECK(reset <= UintToArith256(forked->GetConsensus().powLimit));
++    // The P2MR deployment itself stays off on mainnet; the fork enables it through its own rule.
++    BOOST_CHECK_EQUAL(forked->GetConsensus().P2MRHeight, main->GetConsensus().P2MRHeight);
++}
++
++BOOST_AUTO_TEST_CASE(standdown)
++{
++    Consensus::Params params{CChainParams::RegTest()->GetConsensus()};
++    auto& fork{params.btcx_fork};
++    fork.height = 60;
++    fork.deadline_height = 50;
++    fork.standdown_bit = 3;
++    fork.standdown_window = 10;
++    fork.standdown_threshold = 8;
++    fork.standdown_start_height = 10;
++    constexpr int32_t SIGNAL{0x20000008}, NONE{0x20000000};
++
++    auto chain_with = [&](int window_start, int signals) {
++        std::vector<int32_t> versions(70, NONE);
++        for (int i = 0; i < signals; ++i) versions[window_start + i] = SIGNAL;
++        return versions;
++    };
++    // Lock-in in a window before the deadline cancels the fork.
++    {
++        FakeChain chain{chain_with(20, 8), m_rng};
++        BOOST_CHECK(BTCXForkStoodDown(chain.Tip(), params));
++        BOOST_CHECK(!BTCXForkActive(chain.Tip(), params));
++    }
++    // One block short: the fork goes ahead.
++    {
++        FakeChain chain{chain_with(20, 7), m_rng};
++        BOOST_CHECK(!BTCXForkStoodDown(chain.Tip(), params));
++        BOOST_CHECK(BTCXForkActive(chain.Tip(), params));
++        BOOST_CHECK(BTCXForkActive(&chain.blocks[59], params));  // the fork block follows height 59
++        BOOST_CHECK(!BTCXForkActive(&chain.blocks[58], params));
++    }
++    // Windows that end after the deadline (50-59), or start before start_height (0-9), do not count.
++    {
++        FakeChain chain{chain_with(50, 10), m_rng};
++        BOOST_CHECK(!BTCXForkStoodDown(chain.Tip(), params));
++    }
++    {
++        FakeChain chain{chain_with(0, 10), m_rng};
++        BOOST_CHECK(!BTCXForkStoodDown(chain.Tip(), params));
++    }
++    // Signals spread over two windows do not add up.
++    {
++        std::vector<int32_t> versions(70, NONE);
++        for (int i = 25; i < 35; ++i) versions[i] = SIGNAL;
++        FakeChain chain{versions, m_rng};
++        BOOST_CHECK(!BTCXForkStoodDown(chain.Tip(), params));
++    }
++    // A block that does not use version bits (top bits not 001) does not signal.
++    {
++        std::vector<int32_t> versions(70, NONE);
++        for (int i = 20; i < 30; ++i) versions[i] = 0x40000008;
++        FakeChain chain{versions, m_rng};
++        BOOST_CHECK(!BTCXForkStoodDown(chain.Tip(), params));
++    }
++    // Without a stand-down bit, the fork always goes ahead.
++    fork.standdown_bit = -1;
++    {
++        FakeChain chain{chain_with(20, 10), m_rng};
++        BOOST_CHECK(BTCXForkActive(chain.Tip(), params));
++    }
++}
++
++BOOST_AUTO_TEST_CASE(fork_difficulty)
++{
++    Consensus::Params params{CChainParams::Main()->GetConsensus()};
++    params.btcx_fork.height = 50;
++    params.btcx_fork.reset_bits = 0x1c00ffff;
++    params.btcx_fork.deadline_height = 40;
++    std::vector<int32_t> versions(60, 0x20000000);
++    FakeChain chain{versions, m_rng};
++    for (size_t i = 0; i < chain.blocks.size(); ++i) {
++        chain.blocks[i].nTime = 1'700'000'000 + i * 600;
++        chain.blocks[i].nBits = i < 50 ? 0x1700ffff : 0x1c00ffff;
++    }
++    CBlockHeader header;
++    // The fork block resets the difficulty.
++    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain.blocks[49], &header, params), 0x1c00ffffU);
++    // On schedule after it, ASERT keeps it.
++    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain.blocks[55], &header, params), 0x1c00ffffU);
++    // Blocks arriving late lower the difficulty.
++    chain.blocks[55].nTime += 2 * 24 * 60 * 60;
++    arith_uint256 expected;
++    expected.SetCompact(0x1c00ffff);
++    expected *= 2;
++    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain.blocks[55], &header, params), expected.GetCompact());
++    // Before the fork, Bitcoin's rules apply.
++    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain.blocks[30], &header, params), 0x1700ffffU);
++    // Header pre-sync accepts any transition from the fork on.
++    BOOST_CHECK(PermittedDifficultyTransition(params, 50, 0x1700ffff, 0x1c00ffff));
++    BOOST_CHECK(!PermittedDifficultyTransition(params, 49, 0x1700ffff, 0x1c00ffff));
++}
++
++BOOST_AUTO_TEST_CASE(outputs)
++{
++    const CScript p2mr{CScript() << OP_2 << std::vector<unsigned char>(32, 1)};
++    const CScript data{CScript() << OP_RETURN << std::vector<unsigned char>{1, 2, 3}};
++    const CScript p2wpkh{CScript() << OP_0 << std::vector<unsigned char>(20, 1)};
++    const CScript p2tr{CScript() << OP_1 << std::vector<unsigned char>(32, 1)};
++    BOOST_CHECK(Consensus::IsBTCXForkOutputAllowed(p2mr));
++    BOOST_CHECK(Consensus::IsBTCXForkOutputAllowed(data));
++    BOOST_CHECK(Consensus::IsBTCXForkOutputAllowed(Consensus::BTCXForkMarkerScript()));
++    BOOST_CHECK(!Consensus::IsBTCXForkOutputAllowed(p2wpkh));
++    BOOST_CHECK(!Consensus::IsBTCXForkOutputAllowed(p2tr));
++    BOOST_CHECK(!Consensus::IsBTCXForkOutputAllowed(CScript() << OP_2 << std::vector<unsigned char>(33, 1)));
++    CMutableTransaction mtx;
++    mtx.vout.emplace_back(1, p2mr);
++    TxValidationState state;
++    BOOST_CHECK(Consensus::CheckBTCXForkOutputs(CTransaction{mtx}, state));
++    mtx.vout.emplace_back(1, p2wpkh);
++    BOOST_CHECK(!Consensus::CheckBTCXForkOutputs(CTransaction{mtx}, state));
++    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-btcx-output-type");
++}
++
++namespace {
++struct ClaimSetup {
++    Consensus::BTCXForkParams params;
++    CCoinsViewCache view{&CoinsViewEmpty::Get()};
++    CKey key;
++    COutPoint legacy, commitment;
++    CMutableTransaction reveal;
++
++    ClaimSetup(const CScript& legacy_spk, FastRandomContext& rng)
++    {
++        params.height = 100;
++        params.claim_delay = 10;
++        key.MakeNewKey(/*fCompressed=*/true);
++        legacy = COutPoint{Txid::FromUint256(rng.rand256()), 0};
++        commitment = COutPoint{Txid::FromUint256(rng.rand256()), 1};
++        view.AddCoin(legacy, Coin{CTxOut{50'000, legacy_spk}, /*nHeightIn=*/5, /*fCoinBaseIn=*/false}, false);
++        reveal.vin.emplace_back(legacy);
++        reveal.vin.emplace_back(commitment);
++        reveal.vout.emplace_back(49'000, CScript() << OP_2 << std::vector<unsigned char>(32, 7));
++        const uint256 c{Consensus::BTCXClaimCommitment(legacy, key.GetPubKey(), Consensus::BTCXClaimOutputsHash(reveal.vout))};
++        view.AddCoin(commitment, Coin{CTxOut{1'000, Consensus::BTCXClaimCommitmentScript(c)}, /*nHeightIn=*/110, false}, false);
++    }
++    void Sign(const CKey& signer, uint32_t commit_index = 1)
++    {
++        std::vector<unsigned char> sig;
++        BOOST_REQUIRE(signer.Sign(Consensus::BTCXClaimSighash(reveal, 0, commit_index), sig));
++        const CPubKey pub{signer.GetPubKey()};
++        reveal.vin[0].scriptWitness.stack = {sig, std::vector<unsigned char>(pub.begin(), pub.end()),
++                                             {uint8_t(commit_index), 0, 0, 0}};
++    }
++    std::string Check(int height, std::vector<bool>* claimed_out = nullptr)
++    {
++        TxValidationState state;
++        std::vector<bool> claimed;
++        const bool ok{Consensus::CheckBTCXForkInputs(CTransaction{reveal}, state, view, height, params, claimed)};
++        if (claimed_out) *claimed_out = claimed;
++        return ok ? "ok" : state.GetRejectReason();
++    }
++};
++} // namespace
++
++BOOST_AUTO_TEST_CASE(claims)
++{
++    CKey dummy;
++    dummy.MakeNewKey(true);
++    const auto key_hash = [](const CKey& k) { const CKeyID id{k.GetPubKey().GetID()}; return std::vector<unsigned char>(id.begin(), id.end()); };
++
++    // P2WPKH: a valid reveal after the delay.
++    {
++        ClaimSetup s{CScript(), m_rng};
++        s.view.SpendCoin(s.legacy);
++        s.view.AddCoin(s.legacy, Coin{CTxOut{50'000, CScript() << OP_0 << key_hash(s.key)}, 5, false}, false);
++        s.Sign(s.key);
++        std::vector<bool> claimed;
++        BOOST_CHECK_EQUAL(s.Check(120, &claimed), "ok");
++        BOOST_CHECK(claimed == std::vector<bool>({true, true}));
++        BOOST_CHECK_EQUAL(s.Check(119), "bad-txns-btcx-claim-premature");
++        // The wrong key.
++        s.Sign(dummy);
++        BOOST_CHECK_EQUAL(s.Check(120), "bad-txns-btcx-claim-key");
++        // A signature over something else.
++        s.Sign(s.key);
++        s.reveal.nLockTime = 1;
++        BOOST_CHECK_EQUAL(s.Check(120), "bad-txns-btcx-claim-sig");
++        // Outputs that differ from the commitment.
++        s.reveal.nLockTime = 0;
++        s.reveal.vout[0].nValue -= 1;
++        s.Sign(s.key);
++        BOOST_CHECK_EQUAL(s.Check(120), "bad-txns-btcx-claim-commitment");
++        s.reveal.vout[0].nValue += 1;
++        // Bad commitment index.
++        s.Sign(s.key, 5);
++        BOOST_CHECK_EQUAL(s.Check(120), "bad-txns-btcx-claim-index");
++        s.Sign(s.key, 0);
++        BOOST_CHECK_EQUAL(s.Check(120), "bad-txns-btcx-claim-index");
++        // No claim witness: frozen.
++        s.reveal.vin[0].scriptWitness.stack.clear();
++        BOOST_CHECK_EQUAL(s.Check(120), "bad-txns-btcx-legacy-frozen");
++        // A scriptSig is not allowed.
++        s.Sign(s.key);
++        s.reveal.vin[0].scriptSig = CScript() << OP_TRUE;
++        BOOST_CHECK_EQUAL(s.Check(120), "bad-txns-btcx-legacy-frozen");
++    }
++    // P2PKH and P2SH-P2WPKH can be claimed; P2TR and bare multisig cannot.
++    {
++        ClaimSetup s{CScript(), m_rng};
++        const CPubKey pub{s.key.GetPubKey()};
++        const CScript p2pkh{CScript() << OP_DUP << OP_HASH160 << key_hash(s.key) << OP_EQUALVERIFY << OP_CHECKSIG};
++        BOOST_CHECK(Consensus::BTCXClaimKeyMatches(p2pkh, pub));
++        const CScript redeem{CScript() << OP_0 << key_hash(s.key)};
++        const uint160 sh{Hash160(redeem)};
++        BOOST_CHECK(Consensus::BTCXClaimKeyMatches(CScript() << OP_HASH160 << std::vector<unsigned char>(sh.begin(), sh.end()) << OP_EQUAL, pub));
++        BOOST_CHECK(!Consensus::BTCXClaimKeyMatches(CScript() << OP_1 << std::vector<unsigned char>(32, 1), pub));
++        BOOST_CHECK(!Consensus::BTCXClaimKeyMatches(CScript() << OP_1 << std::vector<unsigned char>(pub.begin(), pub.end()) << OP_1 << OP_CHECKMULTISIG, pub));
++        BOOST_CHECK(!Consensus::BTCXClaimKeyMatches(CScript() << std::vector<unsigned char>(pub.begin(), pub.end()) << OP_CHECKSIG, pub));
++        BOOST_CHECK(!Consensus::BTCXClaimKeyMatches(p2pkh, dummy.GetPubKey()));
++    }
++    // Coins created after the fork follow the script rules and are not touched.
++    {
++        ClaimSetup s{CScript() << OP_2 << std::vector<unsigned char>(32, 3), m_rng};
++        s.view.SpendCoin(s.legacy);
++        s.view.AddCoin(s.legacy, Coin{CTxOut{50'000, CScript() << OP_2 << std::vector<unsigned char>(32, 3)}, 100, false}, false);
++        std::vector<bool> claimed;
++        BOOST_CHECK_EQUAL(s.Check(120, &claimed), "ok");
++        BOOST_CHECK(claimed == std::vector<bool>({false, false}));
++    }
++    // A commitment created before the fork does not count.
++    {
++        ClaimSetup s{CScript(), m_rng};
++        s.view.SpendCoin(s.legacy);
++        s.view.AddCoin(s.legacy, Coin{CTxOut{50'000, CScript() << OP_0 << key_hash(s.key)}, 5, false}, false);
++        const Coin commit{s.view.AccessCoin(s.commitment)};
++        s.view.SpendCoin(s.commitment);
++        s.view.AddCoin(s.commitment, Coin{commit.out, 99, false}, false);
++        s.Sign(s.key);
++        BOOST_CHECK_EQUAL(s.Check(200), "bad-txns-btcx-claim-commitment");
++    }
++}
++
++BOOST_AUTO_TEST_SUITE_END()
+diff --git a/core/src/validation.cpp b/core/src/validation.cpp
+index 8409b9a..7ab1408 100644
+--- a/core/src/validation.cpp
++++ b/core/src/validation.cpp
+@@ -12,6 +12,7 @@
+ #include <checkqueue.h>
+ #include <clientversion.h>
+ #include <consensus/amount.h>
++#include <consensus/btcx_fork.h>
+ #include <consensus/consensus.h>
+ #include <consensus/merkle.h>
+ #include <consensus/tx_check.h>
+@@ -890,15 +891,37 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
+         return false; // state filled in by CheckTxInputs
+     }
+ 
++    // BTCX alternative plan: the scheduled fork's output, legacy-freeze and claim rules for the next block.
++    // Inputs validated as claims are left out of the standardness checks below, which do not know them.
++    const CTransaction* standardness_tx{&tx};
++    std::optional<CTransaction> tx_without_claims;
++    if (BTCXForkActive(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman.GetConsensus())) {
++        if (!Consensus::CheckBTCXForkOutputs(tx, state)) return false;
++        ws.m_precomputed_txdata.m_btcx_fork = true;
++        auto& claimed{ws.m_precomputed_txdata.m_btcx_claimed_inputs};
++        if (!Consensus::CheckBTCXForkInputs(tx, state, m_view, m_active_chainstate.m_chain.Height() + 1,
++                                            m_active_chainstate.m_chainman.GetConsensus().btcx_fork, claimed)) {
++            return false;
++        }
++        if (std::find(claimed.begin(), claimed.end(), true) != claimed.end()) {
++            CMutableTransaction mtx{tx};
++            mtx.vin.clear();
++            for (size_t i = 0; i < tx.vin.size(); ++i) {
++                if (!claimed[i]) mtx.vin.push_back(tx.vin[i]);
++            }
++            standardness_tx = &tx_without_claims.emplace(mtx);
++        }
++    }
++
+     if (m_pool.m_opts.require_standard) {
+-        state = ValidateInputsStandardness(tx, m_view);
++        state = ValidateInputsStandardness(*standardness_tx, m_view);
+         if (state.IsInvalid()) {
+             return false;
+         }
+     }
+ 
+     // Check for non-standard witnesses.
+-    if (tx.HasWitness() && m_pool.m_opts.require_standard && !IsWitnessStandard(tx, m_view)) {
++    if (tx.HasWitness() && m_pool.m_opts.require_standard && !IsWitnessStandard(*standardness_tx, m_view)) {
+         return state.Invalid(TxValidationResult::TX_WITNESS_MUTATED, "bad-witness-nonstandard");
+     }
+ 
+@@ -1135,7 +1158,8 @@ bool MemPoolAccept::PolicyScriptChecks(Workspace& ws)
+ 
+     script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+     // BTCX: before P2MR activates, witness v2 spends stay non-standard (DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM).
+-    if (!DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_P2MR)) {
++    if (!DeploymentActiveAfter(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_P2MR) &&
++        !BTCXForkActive(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman.GetConsensus())) {
+         scriptVerifyFlags &= ~SCRIPT_VERIFY_P2MR;
+     }
+ 
+@@ -1177,6 +1201,10 @@ bool MemPoolAccept::ConsensusScriptChecks(Workspace& ws)
+     // invalid blocks (using TestBlockValidity), however allowing such
+     // transactions into the mempool can be exploited as a DoS attack.
+     script_verify_flags currentBlockScriptVerifyFlags{GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman)};
++    // BTCX alternative plan: the mempool holds transactions for the next block, which may be the fork block.
++    if (BTCXForkActive(m_active_chainstate.m_chain.Tip(), m_active_chainstate.m_chainman.GetConsensus())) {
++        currentBlockScriptVerifyFlags |= SCRIPT_VERIFY_P2MR;
++    }
+     if (!CheckInputsFromMempoolAndCache(tx, state, m_view, m_pool, currentBlockScriptVerifyFlags,
+                                         ws.m_precomputed_txdata, m_active_chainstate.CoinsTip(), GetValidationCache())) {
+         LogError("BUG! PLEASE REPORT THIS! CheckInputScripts failed against latest-block but not STANDARD flags %s, %s", hash.ToString(), state.ToString());
+@@ -2080,7 +2108,10 @@ bool CheckInputScripts(const CTransaction& tx, TxValidationState& state,
+     // transaction).
+     uint256 hashCacheEntry;
+     CSHA256 hasher = validation_cache.ScriptExecutionCacheHasher();
+-    hasher.Write(UCharCast(tx.GetWitnessHash().begin()), 32).Write((unsigned char*)&flags, sizeof(flags)).Finalize(hashCacheEntry.begin());
++    hasher.Write(UCharCast(tx.GetWitnessHash().begin()), 32).Write((unsigned char*)&flags, sizeof(flags));
++    // BTCX alternative plan: results under the scheduled fork's signature hash are cached apart.
++    if (txdata.m_btcx_fork) hasher.Write(UCharCast("BTCX/fork"), 9);
++    hasher.Finalize(hashCacheEntry.begin());
+     AssertLockHeld(cs_main); //TODO: Remove this requirement by making CuckooCache not require external locks
+     if (validation_cache.m_script_execution_cache.contains(hashCacheEntry, !cacheFullScriptStore)) {
+         return true;
+@@ -2100,7 +2131,13 @@ bool CheckInputScripts(const CTransaction& tx, TxValidationState& state,
+     }
+     assert(txdata.m_spent_outputs.size() == tx.vin.size());
+ 
++    // BTCX alternative plan: after the scheduled fork (txdata.m_btcx_fork, set by the caller), signature
++    // hashes carry the fork's tag, and inputs that the claim rules have validated
++    // (Consensus::CheckBTCXForkInputs) have no script to run.
++    const bool btcx_fork{txdata.m_btcx_fork};
++
+     for (unsigned int i = 0; i < tx.vin.size(); i++) {
++        if (btcx_fork && i < txdata.m_btcx_claimed_inputs.size() && txdata.m_btcx_claimed_inputs[i]) continue;
+ 
+         // We very carefully only pass in things to CScriptCheck which
+         // are clearly committed to by tx' witness hash. This provides
+@@ -2293,6 +2330,12 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
+         flags |= SCRIPT_VERIFY_P2MR;
+     }
+ 
++    // BTCX alternative plan: P2MR from the scheduled fork block (its signature hash and claim rules are
++    // applied in ConnectBlock)
++    if (BTCXForkActive(block_index.pprev, consensusparams)) {
++        flags |= SCRIPT_VERIFY_P2MR;
++    }
++
+     return flags;
+ }
+ 
+@@ -2520,6 +2563,8 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+     // doesn't invalidate pointers into the vector, and keep txsdata in scope
+     // for as long as `control`.
+     std::vector<PrecomputedTransactionData> txsdata(block.vtx.size());
++    // BTCX alternative plan: whether this block is at or after the scheduled fork.
++    const bool btcx_fork{BTCXForkActive(pindex->pprev, params.GetConsensus())};
+     std::optional<CCheckQueueControl<CScriptCheck>> control;
+     if (auto& queue = m_chainman.GetCheckQueue(); queue.HasThreads() && fScriptChecks) control.emplace(queue);
+ 
+@@ -2546,6 +2591,18 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state,
+                               tx_state.GetDebugMessage() + " in transaction " + tx.GetHash().ToString());
+                 break;
+             }
++            // BTCX alternative plan: legacy coins are frozen after the scheduled fork, except valid claims.
++            // Checked even when scripts are not (assumevalid), since it also checks commitment depth.
++            if (btcx_fork) {
++                txsdata[i].m_btcx_fork = true;
++                if (!Consensus::CheckBTCXForkInputs(tx, tx_state, view, pindex->nHeight, params.GetConsensus().btcx_fork,
++                                                    txsdata[i].m_btcx_claimed_inputs)) {
++                    state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
++                                  tx_state.GetRejectReason(),
++                                  tx_state.GetDebugMessage() + " in transaction " + tx.GetHash().ToString());
++                    break;
++                }
++            }
+             nFees += txfee;
+             if (!MoneyRange(nFees)) {
+                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-txns-accumulated-fee-outofrange",
+@@ -3091,6 +3148,14 @@ bool Chainstate::ConnectTip(
+         txs_removed_for_block = m_mempool->removeForBlock(block_to_connect->vtx);
+         disconnectpool.removeForBlock(block_to_connect->vtx);
+     }
++    // BTCX alternative plan: transactions accepted under the old rules cannot go into the fork block.
++    if (m_mempool && BTCXForkActive(pindexNew, m_chainman.GetConsensus()) && !BTCXForkActive(pindexNew->pprev, m_chainman.GetConsensus())) {
++        LOCK(m_mempool->cs);
++        std::vector<CTransactionRef> all;
++        for (const auto& entry : m_mempool->mapTx) all.push_back(entry.GetSharedTx());
++        for (const auto& tx : all) m_mempool->removeRecursive(*tx, MemPoolRemovalReason::REORG);
++        LogInfo("BTCX scheduled fork: the next block is the fork block; removed %u mempool transactions\n", all.size());
++    }
+     // Update m_chain & related variables.
+     m_chain.SetTip(*pindexNew);
+     m_chainman.UpdateIBDStatus();
+@@ -4187,6 +4252,27 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
+         return false;
+     }
+ 
++    // BTCX alternative plan: the scheduled fork's block rules.
++    if (BTCXForkActive(pindexPrev, chainman.GetConsensus())) {
++        // The fork block marks itself in its coinbase (its reset difficulty already makes it invalid on
++        // the chain it forks from).
++        if (nHeight == chainman.GetConsensus().btcx_fork.height) {
++            const CScript marker{Consensus::BTCXForkMarkerScript()};
++            const auto& vout{block.vtx[0]->vout};
++            if (std::none_of(vout.begin(), vout.end(), [&](const CTxOut& out) { return out.scriptPubKey == marker; })) {
++                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-btcx-fork-marker", "fork block coinbase lacks the fork marker");
++            }
++        }
++        // Every output must be P2MR or OP_RETURN.
++        for (const auto& tx : block.vtx) {
++            TxValidationState tx_state;
++            if (!Consensus::CheckBTCXForkOutputs(*tx, tx_state)) {
++                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, tx_state.GetRejectReason(),
++                                     tx_state.GetDebugMessage() + " in transaction " + tx->GetHash().ToString());
++            }
++        }
++    }
++
+     // After the coinbase witness reserved value and commitment are verified,
+     // we can check if the block weight passes (before we've checked the
+     // coinbase witness, it would be possible for the weight to be too
+diff --git a/core/test/functional/feature_btcx_scheduled_fork.py b/core/test/functional/feature_btcx_scheduled_fork.py
+new file mode 100755
+index 0000000..a8e8617
+--- /dev/null
++++ b/core/test/functional/feature_btcx_scheduled_fork.py
+@@ -0,0 +1,285 @@
++#!/usr/bin/env python3
++# Copyright (c) 2026 The BTCX developers
++# Distributed under the MIT software license, see the accompanying
++# file COPYING or http://www.opensource.org/licenses/mit-license.php.
++"""BTCX alternative plan: the scheduled fork (alternatives/scheduled-fork/spec.md), on regtest.
++
++Node 0 forks at height 200 (-btcxforkheight=200). Node 1 has no fork, like a Bitcoin node. Node 2 forks
++at 200 too, but its chain signals the stand-down bit before the deadline, so it never forks.
++
++- getbtcxforkinfo before and after the fork
++- the mempool is emptied before the fork block
++- the fork block needs the marker, and every output after the fork is P2MR or OP_RETURN
++- coins created before the fork are frozen
++- P2MR signatures use the fork's signature hash: a signature made for a chain without the fork fails
++- commit-delay-reveal claims for P2WPKH, P2PKH and P2SH-P2WPKH coins, and their failure paths
++- the stand-down rule cancels the fork
++"""
++
++from decimal import Decimal
++
++from test_framework.address import key_to_p2pkh, key_to_p2sh_p2wpkh, key_to_p2wpkh
++from test_framework.blocktools import create_block, create_coinbase
++from test_framework.key import ECKey
++from test_framework.script import CScript
++from test_framework.test_framework import BitcoinTestFramework
++from test_framework.util import assert_equal, assert_raises_rpc_error
++from test_framework.wallet_util import bytes_to_wif
++
++FORK_HEIGHT = 200
++CLAIM_DELAY = 5
++COMMIT_VALUE = Decimal("0.0001")
++FEE = Decimal("0.0002")
++
++
++class BTCXScheduledForkTest(BitcoinTestFramework):
++    def set_test_params(self):
++        self.num_nodes = 3
++        self.setup_clean_chain = True
++        self.extra_args = [
++            [f"-btcxforkheight={FORK_HEIGHT}", f"-btcxforkclaimdelay={CLAIM_DELAY}"],
++            [],
++            [f"-btcxforkheight={FORK_HEIGHT}", "-btcxforkstanddownbit=3", f"-blockversion={0x20000008}"],
++        ]
++
++    def skip_test_if_missing_module(self):
++        self.skip_if_no_wallet()
++
++    def setup_network(self):
++        self.setup_nodes()
++        self.connect_nodes(0, 1)  # node 2 mines its own chain
++
++    def run_test(self):
++        self.fork = self.nodes[0]
++        self.bitcoin = self.nodes[1]
++        self.prepare()
++        self.test_fork_block()
++        self.test_rules_after_fork()
++        self.test_claims()
++        self.test_stand_down()
++
++    # Helpers
++
++    def mine(self, n):
++        """Mine on the fork node after the fork, to a P2MR address."""
++        return self.generatetoaddress(self.fork, n, self.miner["address"], sync_fun=self.no_op)
++
++    def sync_pair(self):
++        self.sync_blocks(self.nodes[:2])
++
++    def new_legacy_key(self):
++        key = ECKey()
++        key.generate()
++        return key
++
++    def p2mr_tree(self):
++        key = self.fork.pqkeygen()
++        tree = self.fork.createp2mraddress([{"pubkey": key["pubkey"]}])
++        return {"seed": key["seed"], "address": tree["address"], "scriptPubKey": tree["scriptPubKey"],
++                "leaf": tree["leaves"][0]}
++
++    def sign_p2mr(self, node, raw, index, tree, prevtxs=None):
++        res = node.signp2mrtransaction(raw, index, tree["leaf"]["script"], tree["leaf"]["control_block"],
++                                       [{"seed": tree["seed"]}], prevtxs or [])
++        return res["hex"]
++
++    def mature_coinbase(self):
++        """A mature P2MR coinbase output from a block after the fork, not yet used."""
++        height = self.next_coinbase_height
++        self.next_coinbase_height += 1
++        block = self.fork.getblock(self.fork.getblockhash(height), 2)
++        cb = block["tx"][0]
++        assert_equal(cb["vout"][0]["scriptPubKey"]["address"], self.miner["address"])
++        return {"txid": cb["txid"], "vout": 0, "amount": cb["vout"][0]["value"],
++                "scriptPubKey": cb["vout"][0]["scriptPubKey"]["hex"]}
++
++    def reject_reason(self, node, tx_hex):
++        res = node.testmempoolaccept([tx_hex])[0]
++        assert not res["allowed"], res
++        return res["reject-reason"]
++
++    # Phases
++
++    def prepare(self):
++        self.log.info("Before the fork: the node follows the chain's own rules")
++        info = self.fork.getbtcxforkinfo()
++        assert_equal(info["enabled"], True)
++        assert_equal(info["fork_height"], FORK_HEIGHT)
++        assert_equal(info["ledger_height"], FORK_HEIGHT - 1)
++        assert_equal(info["status"], "scheduled")
++        assert_equal(info["claim_delay"], CLAIM_DELAY)
++        assert_equal(self.bitcoin.getbtcxforkinfo(), {"enabled": False})
++
++        self.generate(self.fork, 120, sync_fun=self.sync_pair)
++        self.miner = self.p2mr_tree()
++        self.change = self.p2mr_tree()
++
++        # Legacy coins of three claimable kinds, plus one to show the freeze.
++        self.legacy = []
++        for kind, to_address in (("p2wpkh", key_to_p2wpkh), ("p2pkh", key_to_p2pkh), ("p2sh-p2wpkh", key_to_p2sh_p2wpkh), ("frozen", key_to_p2wpkh)):
++            key = self.new_legacy_key()
++            address = to_address(key.get_pubkey().get_bytes())
++            txid = self.fork.sendtoaddress(address, Decimal("1.0"))
++            self.legacy.append({"kind": kind, "key": key, "address": address, "txid": txid})
++        self.generate(self.fork, 1, sync_fun=self.sync_pair)
++        for coin in self.legacy:
++            tx = self.fork.getrawtransaction(coin["txid"], True, self.fork.getbestblockhash())
++            out = next(o for o in tx["vout"] if o["scriptPubKey"].get("address") == coin["address"])
++            coin.update(vout=out["n"], amount=out["value"], scriptPubKey=out["scriptPubKey"]["hex"])
++
++        self.generate(self.fork, FORK_HEIGHT - 2 - self.fork.getblockcount(), sync_fun=self.sync_pair)
++        assert_equal(self.fork.getblockcount(), FORK_HEIGHT - 2)
++
++        self.log.info("The mempool is emptied when the next block is the fork block")
++        txid = self.fork.sendtoaddress(self.fork.getnewaddress(), Decimal("0.5"))
++        self.sync_mempools([self.fork, self.bitcoin])
++        self.generateblock(self.fork, self.fork.getnewaddress(), [], sync_fun=self.sync_pair)
++        assert_equal(self.fork.getblockcount(), FORK_HEIGHT - 1)
++        assert_equal(self.fork.getrawmempool(), [])
++        assert_equal(self.bitcoin.getrawmempool(), [txid])
++        assert_equal(self.fork.getbtcxforkinfo()["blocks_until_fork"], 0)
++        assert_equal(self.fork.getbtcxforkinfo()["status"], "active")
++        # The chains split here.
++        self.disconnect_nodes(0, 1)
++
++    def test_fork_block(self):
++        self.log.info("The fork block needs the marker and P2MR outputs")
++        marker = self.fork.getbtcxforkinfo()["marker_script"]
++        tmpl = self.fork.getblocktemplate({"rules": ["segwit"]})
++        assert_equal(tmpl["height"], FORK_HEIGHT)
++        assert_equal(tmpl["btcx_fork_marker"], marker)
++        tip = int(self.fork.getbestblockhash(), 16)
++        block_time = self.fork.getblock(self.fork.getbestblockhash())["time"] + 1
++        p2mr = CScript(bytes.fromhex(self.miner["scriptPubKey"]))
++
++        block = create_block(tip, create_coinbase(FORK_HEIGHT, script_pubkey=p2mr), ntime=block_time)
++        block.solve()
++        assert_equal(self.fork.submitblock(block.serialize().hex()), "bad-btcx-fork-marker")
++
++        block = create_block(tip, create_coinbase(FORK_HEIGHT, extra_output_script=CScript(bytes.fromhex(marker))), ntime=block_time)
++        block.solve()
++        assert_equal(self.fork.submitblock(block.serialize().hex()), "bad-txns-btcx-output-type")
++
++        # A Bitcoin block at the same height (here with the legacy transaction the fork node dropped).
++        bitcoin_block = self.generateblock(self.bitcoin, self.bitcoin.getnewaddress(), self.bitcoin.getrawmempool(), sync_fun=self.no_op)["hash"]
++        assert_equal(self.fork.submitblock(self.bitcoin.getblock(bitcoin_block, 0)), "bad-btcx-fork-marker")
++
++        assert_raises_rpc_error(-1, "bad-txns-btcx-output-type", self.generatetoaddress, self.fork, 1, self.fork.getnewaddress(), sync_fun=self.no_op)
++        fork_block = self.generatetoaddress(self.fork, 1, self.miner["address"], sync_fun=self.no_op)[0]
++        coinbase = self.fork.getblock(fork_block, 2)["tx"][0]
++        assert marker in [o["scriptPubKey"]["hex"] for o in coinbase["vout"]]
++        assert_equal(coinbase["vout"][0]["scriptPubKey"]["type"], "witness_v2_p2mr")
++
++        # Mine past coinbase maturity, all to P2MR.
++        self.next_coinbase_height = FORK_HEIGHT
++        self.generatetoaddress(self.fork, 101, self.miner["address"], sync_fun=self.no_op)
++
++    def test_rules_after_fork(self):
++        self.log.info("Coins created before the fork are frozen")
++        frozen = self.legacy[3]
++        raw = self.fork.createrawtransaction([{"txid": frozen["txid"], "vout": frozen["vout"]}],
++                                             {self.change["address"]: frozen["amount"] - FEE})
++        signed = self.fork.signrawtransactionwithkey(raw, [bytes_to_wif(frozen["key"].get_bytes())],
++                                                     [{"txid": frozen["txid"], "vout": frozen["vout"], "scriptPubKey": frozen["scriptPubKey"], "amount": frozen["amount"]}])
++        assert signed["complete"]
++        assert_equal(self.reject_reason(self.fork, signed["hex"]), "bad-txns-btcx-legacy-frozen")
++
++        self.log.info("New outputs must be P2MR or OP_RETURN")
++        coin = self.mature_coinbase()
++        raw = self.fork.createrawtransaction([coin], {self.fork.getnewaddress(): coin["amount"] - FEE})
++        assert_equal(self.reject_reason(self.fork, self.sign_p2mr(self.fork, raw, 0, self.miner)), "bad-txns-btcx-output-type")
++
++        self.log.info("P2MR signatures commit to the fork: a signature for a chain without it fails")
++        raw = self.fork.createrawtransaction([coin], [{self.change["address"]: coin["amount"] - FEE}, {"data": "00"}])
++        replayed = self.sign_p2mr(self.bitcoin, raw, 0, self.miner, prevtxs=[coin])
++        assert "script-verify-flag-failed" in self.reject_reason(self.fork, replayed)
++        good = self.sign_p2mr(self.fork, raw, 0, self.miner)
++        assert good != replayed
++        assert_equal(self.fork.testmempoolaccept([good])[0]["allowed"], True)
++
++    def test_claims(self):
++        self.log.info("Commit: one funding transaction creates a commitment for each legacy coin")
++        claims = []
++        for coin in self.legacy[:3]:
++            pubkey = coin["key"].get_pubkey().get_bytes().hex()
++            dest = self.p2mr_tree()
++            outputs = [{dest["address"]: coin["amount"] + COMMIT_VALUE - FEE}]
++            commitment = self.fork.createclaimcommitment(coin["txid"], coin["vout"], pubkey, outputs)
++            assert_equal(commitment["scriptPubKey"], "5220" + commitment["commitment"])
++            claims.append({"coin": coin, "outputs": outputs, "commitment": commitment, "dest": dest})
++        funding = self.mature_coinbase()
++        fund_outputs = [{c["commitment"]["address"]: COMMIT_VALUE} for c in claims]
++        fund_outputs.append({self.change["address"]: funding["amount"] - len(claims) * COMMIT_VALUE - FEE})
++        fund_tx = self.fork.sendrawtransaction(self.sign_p2mr(self.fork, self.fork.createrawtransaction([funding], fund_outputs), 0, self.miner))
++        self.mine(1)
++        commit_height = self.fork.getblockcount()
++
++        def reveal(claim, outputs=None):
++            coin = claim["coin"]
++            raw = self.fork.createrawtransaction(
++                [{"txid": coin["txid"], "vout": coin["vout"]}, {"txid": fund_tx, "vout": claims.index(claim)}],
++                outputs or claim["outputs"])
++            return self.fork.signclaimtransaction(raw, 0, 1, bytes_to_wif(coin["key"].get_bytes()))["hex"]
++
++        self.log.info("Reveal: not before the commitment is buried")
++        self.mine(CLAIM_DELAY - 2)
++        assert_equal(self.reject_reason(self.fork, reveal(claims[0])), "bad-txns-btcx-claim-premature")
++        self.mine(1)
++        assert_equal(self.fork.getblockcount() + 1 - commit_height, CLAIM_DELAY)
++
++        self.log.info("Reveal: the outputs, key and signature must match")
++        other = self.p2mr_tree()
++        stolen = reveal(claims[0], [{other["address"]: claims[0]["coin"]["amount"] + COMMIT_VALUE - FEE}])
++        assert_equal(self.reject_reason(self.fork, stolen), "bad-txns-btcx-claim-commitment")
++        wrong_key = self.fork.signclaimtransaction(
++            self.fork.createrawtransaction([{"txid": claims[0]["coin"]["txid"], "vout": claims[0]["coin"]["vout"]}, {"txid": fund_tx, "vout": 0}], claims[0]["outputs"]),
++            0, 1, bytes_to_wif(claims[1]["coin"]["key"].get_bytes()))["hex"]
++        assert_equal(self.reject_reason(self.fork, wrong_key), "bad-txns-btcx-claim-key")
++        wrong_commitment = self.fork.createrawtransaction(
++            [{"txid": claims[0]["coin"]["txid"], "vout": claims[0]["coin"]["vout"]}, {"txid": fund_tx, "vout": 1}], claims[0]["outputs"])
++        wrong_commitment = self.fork.signclaimtransaction(wrong_commitment, 0, 1, bytes_to_wif(claims[0]["coin"]["key"].get_bytes()))["hex"]
++        assert_equal(self.reject_reason(self.fork, wrong_commitment), "bad-txns-btcx-claim-commitment")
++
++        self.log.info("Reveal: P2WPKH, P2PKH and P2SH-P2WPKH coins are claimed")
++        for claim in claims:
++            tx = reveal(claim)
++            assert_equal(self.fork.testmempoolaccept([tx])[0]["allowed"], True)
++            self.fork.sendrawtransaction(tx)
++        self.mine(1)
++        for claim in claims:
++            coin = claim["coin"]
++            assert self.fork.gettxout(coin["txid"], coin["vout"]) is None, coin["kind"]
++            spent = self.fork.getblock(self.fork.getbestblockhash(), 2)["tx"]
++            out = [o for tx in spent for o in tx["vout"] if o["scriptPubKey"].get("address") == claim["dest"]["address"]]
++            assert_equal(len(out), 1)
++            assert_equal(out[0]["value"], coin["amount"] + COMMIT_VALUE - FEE)
++        # The commitment outputs are spent too.
++        for i in range(len(claims)):
++            assert self.fork.gettxout(fund_tx, i) is None
++
++        self.log.info("Claimed coins are ordinary P2MR coins")
++        claimed = self.fork.getblock(self.fork.getbestblockhash(), 2)["tx"][1]
++        dest = next(c["dest"] for c in claims if c["dest"]["address"] == claimed["vout"][0]["scriptPubKey"]["address"])
++        spend = self.fork.createrawtransaction([{"txid": claimed["txid"], "vout": 0}], {self.change["address"]: claimed["vout"][0]["value"] - FEE})
++        self.fork.sendrawtransaction(self.sign_p2mr(self.fork, spend, 0, dest))
++        self.mine(1)
++        assert_equal(self.fork.getrawmempool(), [])
++
++    def test_stand_down(self):
++        self.log.info("The stand-down rule: a locked-in signal before the deadline cancels the fork")
++        node = self.nodes[2]
++        self.generate(node, 120, sync_fun=self.no_op)
++        assert_equal(node.getblock(node.getbestblockhash())["version"], 0x20000008)
++        self.generate(node, FORK_HEIGHT + 5 - node.getblockcount(), sync_fun=self.no_op)
++        info = node.getbtcxforkinfo()
++        assert_equal(info["status"], "stood_down")
++        coinbase = node.getblock(node.getblockhash(FORK_HEIGHT), 2)["tx"][0]
++        assert info["marker_script"] not in [o["scriptPubKey"]["hex"] for o in coinbase["vout"]]
++        # Legacy outputs keep working.
++        txid = node.sendtoaddress(node.getnewaddress(address_type="bech32"), Decimal("1.0"))
++        self.generate(node, 1, sync_fun=self.no_op)
++        assert_equal(node.gettransaction(txid)["confirmations"], 1)
++
++
++if __name__ == '__main__':
++    BTCXScheduledForkTest(__file__).main()
+diff --git a/core/test/functional/test_runner.py b/core/test/functional/test_runner.py
+index a47c10e..3c25d66 100755
+--- a/core/test/functional/test_runner.py
++++ b/core/test/functional/test_runner.py
+@@ -105,6 +105,7 @@ BASE_SCRIPTS = [
+     'feature_fee_estimation.py',
+     'feature_taproot.py',
+     'feature_btcx_p2mr.py',
++    'feature_btcx_scheduled_fork.py',
+     'feature_btcx_chain.py',
+     'feature_block.py',
+     'mempool_ephemeral_dust.py',

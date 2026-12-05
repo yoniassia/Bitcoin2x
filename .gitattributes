@@ -27,3 +27,4 @@ core/** -text
 
 # Patches for upstream projects: keep them byte for byte (some upstream files use CRLF).
 integrations/**/patches/*.patch -text
+alternatives/scheduled-fork/*.patch -text

@@ -15,6 +15,11 @@ two tracks ([the plan](https://bitcoin2x.org/plan/), [docs/plan-and-migration.md
    [draft spec](docs/lifeboat-mainnet-spec.md), [trigger rules](https://bitcoin2x.org/trigger/) and
    [legacy-coin policy](https://bitcoin2x.org/migration/#legacy). We hope Bitcoin never needs it.
 
+An **alternative to Track 2** is also on the table, not adopted: a scheduled fork at Bitcoin block
+1,000,000 that stands down if Bitcoin locks in a post-quantum soft fork first. Its plan, specification
+and code live in [`alternatives/scheduled-fork/`](alternatives/scheduled-fork/)
+([details](#alternative-scheduled-fork-at-block-1000000)).
+
 **Help test:** [run a node](https://bitcoin2x.org/run-a-node/) (one command, or a copy-paste prompt for
 your AI agent), connect a wallet, mine, or integrate, and
 [sign up as a tester](https://bitcoin2x.org/join/).
@@ -44,6 +49,7 @@ explorer and faucet (`explorer/`), and the bitcoin2x.org website (`website/`).
 - [Integration guide for miners, exchanges and wallets](#integration-guide-for-miners-exchanges-and-wallets)
 - [Relationship to other work](#relationship-to-other-work)
 - [Roadmap](#roadmap)
+- [Alternative: scheduled fork at block 1,000,000](#alternative-scheduled-fork-at-block-1000000)
 - [Risks and open questions](#risks-and-open-questions)
 - [Sources](#sources)
 - [Licence](#licence)
@@ -99,9 +105,10 @@ real integration data.
 | [`explorer/`](explorer/) | Block explorer and testnet faucet (Node.js, zero dependencies) | [`explorer/README.md`](explorer/README.md) |
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build) | [`website/README.md`](website/README.md) |
 | [`docs/`](docs/) | Fork plan, node guide and specifications: [post-quantum leaf](docs/btcx-pq-leaf.md), [btcxtest network](docs/btcxtest.md) | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
+| [`alternatives/scheduled-fork/`](alternatives/scheduled-fork/) | An alternative mainnet plan (a scheduled fork at block 1,000,000, not adopted): plan, consensus spec and a patch to `core/` with its tests | [`alternatives/scheduled-fork/README.md`](alternatives/scheduled-fork/README.md) |
 | [`contrib/`](contrib/) | `install-node.sh` (one-command node install) and `make-core-patch.sh` (writes `patches/`) | [`docs/run-a-node.md`](docs/run-a-node.md) |
 | [`infra/hetzner/`](infra/hetzner/) | Scripts that create and run the live testnet servers on Hetzner Cloud | [`infra/hetzner/README.md`](infra/hetzner/README.md) |
-| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `btcx-integrations.yml` (wallet and pool end-to-end tests), `btcx-release.yml` (release binaries), `btcx-testnet.yml` (deploys the testnet servers), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
+| [`.github/workflows/`](.github/workflows/) | CI: `btcx-ci.yml` (build and tests), `btcx-alt-scheduled-fork.yml` (the scheduled-fork alternative, patched in), `btcx-integrations.yml` (wallet and pool end-to-end tests), `btcx-release.yml` (release binaries), `btcx-testnet.yml` (deploys the testnet servers), `secret-scan.yml` (Gitleaks, allowlist in [`.gitleaks.toml`](.gitleaks.toml)) | |
 
 ## How BTCX works
 
@@ -434,6 +441,25 @@ Near-term engineering work:
 - Descriptor wallet support for P2MR and post-quantum keys (`mr()` descriptors; the PSBT fields exist).
 - Calibrate validation weights on more hardware, and use optimised (AVX2) ML-DSA code.
 - Reproducible release builds (Guix) for Linux, macOS and Windows.
+
+## Alternative: scheduled fork at block 1,000,000
+
+A proposal to replace Track 2's trigger with a date, kept apart from the current plan so it can be
+reviewed on its own ([plan](alternatives/scheduled-fork/plan.md),
+[spec](alternatives/scheduled-fork/spec.md), [code](alternatives/scheduled-fork/README.md)).
+
+- **The rule.** Bitcoin2x forks at Bitcoin block 1,000,000 (about early May 2027) unless Bitcoin locks in a
+  post-quantum soft fork before block 995,000. Every BTC balance at block 999,999 carries over; there is
+  no premine.
+- **After the fork.** New outputs are P2MR with the btcxtest post-quantum rules; legacy coins are frozen
+  and can be claimed by commit-delay-reveal (seed proofs later); signatures commit to the fork, so nothing
+  replays in either direction; the difficulty resets, then follows ASERT.
+- **Code.** A patch to `core/`, off unless a node starts with `-btcxfork=scheduled`, with unit tests and a
+  regtest end-to-end test, built and tested in CI. It does not change btcxtest or the node built from
+  `core/`.
+- **Not decided.** Whether to adopt it at all, plus network IDs, reset difficulty, commit delay, name and
+  dev fund (proposed: none). The decisions are due by 10 January 2027; nothing on the website changes
+  unless it is adopted.
 
 ## Risks and open questions
 
