@@ -1,6 +1,6 @@
 # BIP 360 P2MR support: post-quantum wallets on test networks (Qt GUI, PSBT, CLI)
 
-**Draft for [spesmilo/electrum](https://github.com/spesmilo/electrum).** Three commits on top of
+**Draft for [spesmilo/electrum](https://github.com/spesmilo/electrum).** Five commits on top of
 `32fef249`. Read the scope first: this is **test networks only**.
 
 ## Scope and honesty
@@ -31,6 +31,10 @@
   records and PSBT version 2 import, `create --p2mr_scheme` / `restore --p2mr_scheme`.
 * **0003** Qt GUI: wizard, address dialog, send/transaction dialogs with the post-quantum sizes, warnings and
   disabled menus for what cannot work.
+* **0004** (general fix) without server fee estimates, regtest and btcxtest fall back to 2 sat/vB instead of
+  the mainnet fallback of 150 sat/vB; a P2MR input is 1 to 2 kvB, so the old default was costly even on test coins.
+* **0005** (general fix) the Send tab's *Pay to* field kept a height computed before its font and style were
+  applied, and shrank on first use, moving the form below it; it is now sized when shown.
 
 ## Why
 

@@ -1,0 +1,88 @@
+From e831a647f88e133091d96b081d335e74c9d0b62e Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 14:11:14 +0000
+Subject: [PATCH 5/5] qt send tab: do not shrink the Pay to field on first use
+
+PayToEdit fixed its height from the line edit's size hint before the
+monospace font was set and before the widget was styled, and only recomputed
+it on the first text change. The field then shrank by a few pixels and the
+whole form below moved up, so clicks could land in the wrong field. Set the
+fonts first and size the field when it is shown.
+---
+ electrum/gui/qt/paytoedit.py | 10 ++++++++--
+ tests/qt/test_p2mr_gui.py    | 31 +++++++++++++++++++++++++++++++
+ 2 files changed, 39 insertions(+), 2 deletions(-)
+
+diff --git a/electrum/gui/qt/paytoedit.py b/electrum/gui/qt/paytoedit.py
+index ab3db0f7b..c9c9f9370 100644
+--- a/electrum/gui/qt/paytoedit.py
++++ b/electrum/gui/qt/paytoedit.py
+@@ -165,11 +165,12 @@ class PayToEdit(QWidget, Logger, GenericInputHandler, QtEventListener):
+         self._layout.addWidget(self.line_edit)
+         self._layout.addWidget(self.text_edit)
+ 
++        # fonts first: the height is fixed from the editor's size hint, which depends on the font
++        self.line_edit.setFont(QFont(MONOSPACE_FONT))
++        self.text_edit.setFont(QFont(MONOSPACE_FONT))
+         self.multiline = False
+ 
+         self._is_paytomany = False
+-        self.line_edit.setFont(QFont(MONOSPACE_FONT))
+-        self.text_edit.setFont(QFont(MONOSPACE_FONT))
+         self.send_tab = send_tab
+         self.config = send_tab.config
+ 
+@@ -250,6 +251,11 @@ class PayToEdit(QWidget, Logger, GenericInputHandler, QtEventListener):
+         h = self._layout.currentWidget().sizeHint().height()
+         self.setMaximumHeight(h)
+ 
++    def showEvent(self, event) -> None:
++        # the style is only applied once shown; size the field now, or it shrinks on first use and the form below moves
++        self.update_height()
++        super().showEvent(event)
++
+     def setText(self, text: str) -> None:
+         if self._text != text:
+             self.line_edit.setText(text)
+diff --git a/tests/qt/test_p2mr_gui.py b/tests/qt/test_p2mr_gui.py
+index 63b525481..e65ccf11c 100644
+--- a/tests/qt/test_p2mr_gui.py
++++ b/tests/qt/test_p2mr_gui.py
+@@ -364,3 +364,34 @@ def test_wizard_hides_p2mr_on_other_networks(qtbot, gui):
+             assert 'p2mr' not in [c.key for c in page.choice_w.choices], net.NET_NAME
+         finally:
+             constants.BitcoinRegtest.set_as_network()
++
++
++def test_send_tab_layout_is_stable(qtbot, gui):
++    """The send form must not move after first use, or clicks land in the field below the intended one."""
++    from PyQt6.QtCore import QPoint
++    from electrum.gui.qt.main_window import ElectrumWindow
++    wallet = run_p2mr_wizard(qtbot, gui, name='p2mr_layout_wallet', scheme='mldsa44')
++    window = ElectrumWindow(gui, wallet)
++    gui.windows.append(window)
++    qtbot.addWidget(window)
++    window.show()
++    window.tabs.setCurrentWidget(window.send_tab)
++    QApplication.processEvents()
++    st = window.send_tab
++    widgets = ('payto_e', 'message_e', 'amount_e', 'max_button', 'paste_button', 'clear_button', 'save_button', 'send_button')
++
++    def geometry():
++        return {n: (getattr(st, n).mapTo(window, QPoint(0, 0)), getattr(st, n).size()) for n in widgets}
++
++    before = geometry()
++    fund(wallet, wallet.get_receiving_addresses()[0], 400_000)
++    st.payto_e.setText(EXTERNAL_ADDRESS)
++    qtbot.wait(1000)
++    assert geometry() == before
++    st.amount_e.setText('0.001')
++    qtbot.wait(300)
++    assert geometry() == before
++    st.do_clear()
++    qtbot.wait(300)
++    assert geometry() == before
++    window.close()
+-- 
+2.43.0
+

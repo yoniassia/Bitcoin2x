@@ -1,0 +1,104 @@
+From 982264be45918db0068092a1975f2646f1d56843 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 14:11:14 +0000
+Subject: [PATCH 4/5] fee_policy: 2 sat/vB fallback on regtest and btcxtest,
+ not 150
+
+Without fee estimates from the server, regtest used the mainnet fallback of
+150 sat/vB, and btcxtest had none. Neither has a fee market, and a P2MR input
+with a post-quantum signature is 1 to 2 kvB, so a default spend paid a few
+hundred thousand sats. Use 2 sat/vB on both; an estimate from the server
+still wins.
+---
+ electrum/fee_policy.py   | 22 +++++++++++++++++-----
+ tests/test_fee_policy.py | 28 +++++++++++++++++++++++++++-
+ 2 files changed, 44 insertions(+), 6 deletions(-)
+
+diff --git a/electrum/fee_policy.py b/electrum/fee_policy.py
+index 76b983ebb..3385301b4 100644
+--- a/electrum/fee_policy.py
++++ b/electrum/fee_policy.py
+@@ -24,7 +24,19 @@ FEERATE_STATIC_VALUES = [1000, 2000, 5000, 10000, 20000, 30000,
+ FEERATE_MAX_DYNAMIC = 1500000
+ FEERATE_WARNING_HIGH_FEE = 600000
+ FEERATE_FALLBACK_STATIC_FEE = 150000
+-FEERATE_REGTEST_STATIC_FEE = FEERATE_FALLBACK_STATIC_FEE  # hardcoded fee used on regtest
++# regtest and btcxtest (the BTCX test network for BIP 360) have no fee market, and a P2MR input
++# with a post-quantum signature is 1 to 2 kvB: without an estimate from the server, use 2 sat/vB.
++FEERATE_TEST_NETWORK_STATIC_FEE = 2000
++FEERATE_REGTEST_STATIC_FEE = FEERATE_TEST_NETWORK_STATIC_FEE  # hardcoded fee used on regtest
++
++
++def is_static_fee_test_network() -> bool:
++    return constants.net.NET_NAME in ('regtest', 'btcxtest')
++
++
++def fallback_static_feerate() -> int:
++    """sat/kvB to use when there are no dynamic fee estimates."""
++    return FEERATE_TEST_NETWORK_STATIC_FEE if is_static_fee_test_network() else FEERATE_FALLBACK_STATIC_FEE
+ FEERATE_MIN_RELAY = 100
+ FEERATE_DEFAULT_RELAY = 1000  # conservative "min relay fee"
+ FEERATE_MAX_RELAY = 50000
+@@ -261,7 +273,7 @@ class FeePolicy(Logger):
+         fee_per_kb = self.fee_per_kb(network)
+         if fee_per_kb is None and self.use_dynamic_estimates:
+             if allow_fallback_to_static_rates:
+-                fee_per_kb = FEERATE_FALLBACK_STATIC_FEE
++                fee_per_kb = fallback_static_feerate()
+             else:
+                 raise NoDynamicFeeEstimates()
+ 
+@@ -444,7 +456,7 @@ class FeeTimeEstimates:
+             fee = self.data.get(num_blocks)
+             if fee is not None:
+                 fee = int(fee)
+-        # fallback for regtest
+-        if fee is None and constants.net is constants.BitcoinRegtest:
+-            return FEERATE_REGTEST_STATIC_FEE
++        # fallback for regtest and btcxtest
++        if fee is None and is_static_fee_test_network():
++            return FEERATE_TEST_NETWORK_STATIC_FEE
+         return fee
+diff --git a/tests/test_fee_policy.py b/tests/test_fee_policy.py
+index 3eecf4f34..78f2af060 100644
+--- a/tests/test_fee_policy.py
++++ b/tests/test_fee_policy.py
+@@ -1,4 +1,5 @@
+-from electrum.fee_policy import FeeHistogram, FeePolicy
++from electrum import constants
++from electrum.fee_policy import FeeHistogram, FeePolicy, FeeTimeEstimates, FEERATE_FALLBACK_STATIC_FEE, FEERATE_TEST_NETWORK_STATIC_FEE
+ 
+ from . import ElectrumTestCase
+ 
+@@ -68,3 +69,28 @@ class Test_FeePolicy(ElectrumTestCase):
+         # to stay consistent with what is displayed in the GUI
+         self.assertEqual(40, FeePolicy.estimate_fee_for_feerate(fee_per_kb=450, size=100))
+         self.assertEqual(120, FeePolicy.estimate_fee_for_feerate(fee_per_kb=1250, size=100))
++
++
++class Test_TestNetworkStaticFee(ElectrumTestCase):
++    """regtest and btcxtest have no fee market: without server estimates, fall back to 2 sat/vB, not 150."""
++
++    def tearDown(self):
++        constants.BitcoinMainnet.set_as_network()
++        super().tearDown()
++
++    def test_fallback_without_estimates(self):
++        self.assertEqual(2000, FEERATE_TEST_NETWORK_STATIC_FEE)
++        for net, expected in ((constants.BitcoinRegtest, FEERATE_TEST_NETWORK_STATIC_FEE),
++                              (constants.BitcoinBTCXTest, FEERATE_TEST_NETWORK_STATIC_FEE),
++                              (constants.BitcoinTestnet, None),
++                              (constants.BitcoinMainnet, None)):
++            net.set_as_network()
++            self.assertEqual(expected, FeeTimeEstimates().eta_target_to_fee(2), net.NET_NAME)
++            fee = FeePolicy('eta:2').estimate_fee(1000, network=None, allow_fallback_to_static_rates=True)
++            self.assertEqual(expected or FEERATE_FALLBACK_STATIC_FEE, fee, net.NET_NAME)   # 1000 vB
++
++    def test_server_estimate_is_used(self):
++        constants.BitcoinRegtest.set_as_network()
++        estimates = FeeTimeEstimates()
++        estimates.set_data(2, 7000)
++        self.assertEqual(7000, estimates.eta_target_to_fee(2))
+-- 
+2.43.0
+

@@ -12,7 +12,7 @@ network (no servers yet), the QML (Android) GUI, hardware wallets (not supported
 |---|---|
 | Upstream | [spesmilo/electrum](https://github.com/spesmilo/electrum) (MIT), [spesmilo/electrumx](https://github.com/spesmilo/electrumx) (MIT) |
 | Base commit | electrum `32fef249`, electrumx `b267f3c5` (both 3 Dec 2026) |
-| Patches | [`patches/`](patches/) (three commits), [`electrumx/patches/`](electrumx/patches/) |
+| Patches | [`patches/`](patches/) (five commits), [`electrumx/patches/`](electrumx/patches/) |
 | Draft upstream PRs | [PR.md](PR.md), [electrumx/PR.md](electrumx/PR.md) |
 | Screenshots | [`screenshots/`](screenshots/) |
 
@@ -68,9 +68,18 @@ normal balance, history, addresses and coins tabs.
 * *Wallet > Extend address pool*, a notice in the Receive and Addresses tabs when the pool
   runs low while the wallet is locked, and a *Wallet information* page for the scheme and the pool.
 
+**0004 and 0005, fixes from the regtest click-through** (general Electrum fixes, separate so they
+can be taken on their own):
+
+* 0004: without fee estimates from the server, regtest and btcxtest fall back to 2 sat/vB instead
+  of 150 sat/vB (an estimate from the server still wins). `tests/test_fee_policy.py`.
+* 0005: the Send tab's *Pay to* field no longer shrinks on first use, which moved the whole form
+  up a few pixels so clicks could land in the wrong field. `test_send_tab_layout_is_stable` in
+  `tests/qt/test_p2mr_gui.py`.
+
 ## Install, apply and test
 
-    integrations/tools/apply.sh integrations/electrum /tmp/work    # clones upstream, applies the three patches
+    integrations/tools/apply.sh integrations/electrum /tmp/work    # clones upstream, applies the five patches
     cd /tmp/work/electrum
     python3 -m venv ~/venv && . ~/venv/bin/activate
     sudo apt-get install -y libsecp256k1-dev                        # Debian/Ubuntu; electrum_ecc also ships wheels
