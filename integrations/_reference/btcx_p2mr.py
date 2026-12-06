@@ -15,9 +15,13 @@ dependency-light file:
 * the BIP 341/342 signature message for a script-path (leaf) spend
 * signing a P2MR input with ML-DSA-44 / ML-DSA-87
 
+* the hybrid template (Schnorr and post-quantum signatures both required) and
+  the BIP 32 / BIP 340 code its Schnorr key needs
+* input size estimates per scheme, and the PSBT `btcx` proprietary records
+
 ML-DSA comes from the `cryptography` package (>= 46, OpenSSL 3.5+ backend).
-SLH-DSA-SHA2-128s is not in `cryptography`; it is only needed to *verify*
-fixtures, never to receive or spend with the default ML-DSA-87 keys.
+SLH-DSA-SHA2-128s is not in `cryptography`; slhdsa_sha2_128s.py next to this
+file implements it in pure Python (slow, but byte-identical to the node).
 
 The wallet patches in integrations/* port this file into each project's own
 code base. integrations/tools/e2e checks it against a real BTCX node.
@@ -331,9 +335,24 @@ class PQKey:
         return self._priv.sign(msg32)
 
 
+class _SLHDSAPrivateKey:
+    """SLH-DSA-SHA2-128s secret key, signing deterministically like the node (opt_rand = PK.seed)."""
+
+    def __init__(self, sk: bytes):
+        self.sk = sk
+
+    def sign(self, msg: bytes) -> bytes:
+        import slhdsa_sha2_128s
+        return slhdsa_sha2_128s.sign(msg, self.sk)
+
+
 def pq_keygen(algo: str, seed: bytes) -> PQKey:
+    if algo == "slhdsa128s":
+        import slhdsa_sha2_128s
+        sk, pk = slhdsa_sha2_128s.keygen_from_expanded(expand_seed(algo, seed))
+        return PQKey(algo, seed, pk, _SLHDSAPrivateKey(sk))
     if algo not in ("mldsa44", "mldsa87"):
-        raise NotImplementedError(f"{algo}: only ML-DSA-44 and ML-DSA-87 are supported here")
+        raise ValueError(f"unknown post-quantum algorithm {algo}")
     from cryptography.hazmat.primitives import serialization
     priv = _mldsa_class(algo).from_seed_bytes(expand_seed(algo, seed))
     pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
@@ -341,9 +360,12 @@ def pq_keygen(algo: str, seed: bytes) -> PQKey:
 
 
 def pq_verify(pubkey: bytes, sig: bytes, msg32: bytes, algo: Optional[str] = None) -> bool:
+    algo = algo or algo_from_pubkey(pubkey)
+    if algo == "slhdsa128s":
+        import slhdsa_sha2_128s
+        return slhdsa_sha2_128s.verify(msg32, sig, pubkey)
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric import mldsa
-    algo = algo or algo_from_pubkey(pubkey)
     cls = {"mldsa44": mldsa.MLDSA44PublicKey, "mldsa87": mldsa.MLDSA87PublicKey}.get(algo)
     if cls is None:
         raise NotImplementedError(algo)
@@ -406,6 +428,211 @@ def single_key_p2mr(pubkey: bytes, algo: Optional[str] = None) -> SingleKeyP2MR:
     root = tapbranch_hash(lh, ph)
     return SingleKeyP2MR(algo, pubkey, script, lh, pad, root, p2mr_script_pubkey(root),
                          control_block(LEAF_PQ_TAPSCRIPT, [ph]))
+
+
+# --------------------------------------------------------------------------
+# The hybrid template (SPEC.md, draft v3): Schnorr AND post-quantum signatures
+# --------------------------------------------------------------------------
+
+OP_CHECKSIGVERIFY = 0xAD
+
+
+def hybrid_leaf_script(xonly: bytes, pq_pubkey: bytes, algo: str) -> bytes:
+    """<xonly_pubkey> OP_CHECKSIGVERIFY <algo_id || pq_pubkey> OP_CHECKSIGPQ, in a 0xc2 leaf.
+
+    The output stays safe if either secp256k1 or the post-quantum scheme is broken.
+    """
+    if len(xonly) != 32:
+        raise ValueError("x-only public key must be 32 bytes")
+    return push_data(xonly) + bytes([OP_CHECKSIGVERIFY]) + push_data(pq_key_element(algo, pq_pubkey)) + bytes([OP_CHECKSIGPQ])
+
+
+@dataclass
+class HybridP2MR:
+    algo: str
+    xonly: bytes
+    pq_pubkey: bytes
+    leaf_script: bytes
+    leaf_hash: bytes
+    padding_script: bytes
+    merkle_root: bytes
+    script_pubkey: bytes
+    control_block: bytes
+
+    def address(self, net: Network = BTCXTEST) -> str:
+        return p2mr_address(self.merkle_root, net)
+
+
+def hybrid_p2mr(xonly: bytes, pq_pubkey: bytes, algo: str) -> HybridP2MR:
+    """The hybrid leaf plus the same deterministic padding leaf as the single-key template."""
+    script = hybrid_leaf_script(xonly, pq_pubkey, algo)
+    lh = tapleaf_hash(script, LEAF_PQ_TAPSCRIPT)
+    pad = padding_leaf_script(lh)
+    ph = tapleaf_hash(pad, LEAF_TAPSCRIPT)
+    root = tapbranch_hash(lh, ph)
+    return HybridP2MR(algo, xonly, pq_pubkey, script, lh, pad, root, p2mr_script_pubkey(root),
+                      control_block(LEAF_PQ_TAPSCRIPT, [ph]))
+
+
+# Minimal secp256k1, BIP 32 and BIP 340, only for the hybrid template's Schnorr key.
+# Not constant time: fine for test vectors, wallets use their own secp256k1 library.
+_P = 2 ** 256 - 2 ** 32 - 977
+_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+_G = (0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
+      0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8)
+
+
+def _point_add(p1, p2):
+    if p1 is None:
+        return p2
+    if p2 is None:
+        return p1
+    if p1[0] == p2[0] and (p1[1] + p2[1]) % _P == 0:
+        return None
+    if p1 == p2:
+        lam = 3 * p1[0] * p1[0] * pow(2 * p1[1], _P - 2, _P) % _P
+    else:
+        lam = (p2[1] - p1[1]) * pow(p2[0] - p1[0], _P - 2, _P) % _P
+    x = (lam * lam - p1[0] - p2[0]) % _P
+    return x, (lam * (p1[0] - x) - p1[1]) % _P
+
+
+def _point_mul(k: int, p=_G):
+    r = None
+    while k:
+        if k & 1:
+            r = _point_add(r, p)
+        p = _point_add(p, p)
+        k >>= 1
+    return r
+
+
+def _ser_point(p) -> bytes:
+    return bytes([2 + (p[1] & 1)]) + p[0].to_bytes(32, "big")
+
+
+HARDENED = 0x80000000
+
+
+def bip32_derive_privkey(root_seed: bytes, path: Sequence[int]) -> int:
+    """BIP 32 private key at path (indices >= HARDENED are hardened) from the root seed."""
+    import hmac
+    i = hmac.new(b"Bitcoin seed", root_seed, hashlib.sha512).digest()
+    k, c = int.from_bytes(i[:32], "big"), i[32:]
+    for index in path:
+        if index >= HARDENED:
+            data = b"\x00" + k.to_bytes(32, "big") + struct.pack(">I", index)
+        else:
+            data = _ser_point(_point_mul(k)) + struct.pack(">I", index)
+        i = hmac.new(c, data, hashlib.sha512).digest()
+        k, c = (int.from_bytes(i[:32], "big") + k) % _N, i[32:]
+    return k
+
+
+def hybrid_schnorr_path(account: int, change: int, index: int, coin_type: int = 1) -> List[int]:
+    """m/360'/coin'/account'/change/index: the hybrid template's Schnorr key (SPEC.md)."""
+    return [360 | HARDENED, coin_type | HARDENED, account | HARDENED, change, index]
+
+
+def xonly_pubkey(privkey: int) -> bytes:
+    return _point_mul(privkey)[0].to_bytes(32, "big")
+
+
+def schnorr_sign(msg32: bytes, privkey: int, aux32: bytes = bytes(32)) -> bytes:
+    """BIP 340 signature."""
+    p = _point_mul(privkey)
+    d = privkey if p[1] % 2 == 0 else _N - privkey
+    t = (d ^ int.from_bytes(tagged_hash("BIP0340/aux", aux32), "big")).to_bytes(32, "big")
+    k0 = int.from_bytes(tagged_hash("BIP0340/nonce", t + p[0].to_bytes(32, "big") + msg32), "big") % _N
+    r = _point_mul(k0)
+    k = k0 if r[1] % 2 == 0 else _N - k0
+    e = int.from_bytes(tagged_hash("BIP0340/challenge", r[0].to_bytes(32, "big") + p[0].to_bytes(32, "big") + msg32), "big") % _N
+    return r[0].to_bytes(32, "big") + ((k + e * d) % _N).to_bytes(32, "big")
+
+
+def schnorr_verify(msg32: bytes, xonly: bytes, sig: bytes) -> bool:
+    x = int.from_bytes(xonly, "big")
+    y_sq = (pow(x, 3, _P) + 7) % _P
+    y = pow(y_sq, (_P + 1) // 4, _P)
+    if pow(y, 2, _P) != y_sq:
+        return False
+    p = (x, y if y % 2 == 0 else _P - y)
+    r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+    if r >= _P or s >= _N:
+        return False
+    e = int.from_bytes(tagged_hash("BIP0340/challenge", sig[:32] + xonly + msg32), "big") % _N
+    big_r = _point_add(_point_mul(s), _point_mul(_N - e, p))
+    return big_r is not None and big_r[1] % 2 == 0 and big_r[0] == r
+
+
+# --------------------------------------------------------------------------
+# Wallet schemes: what a wallet offers when creating a P2MR wallet
+# --------------------------------------------------------------------------
+
+SCHEMES = ("mldsa87", "mldsa44", "slhdsa128s", "hybrid-mldsa87", "hybrid-mldsa44", "hybrid-slhdsa128s")
+
+
+def scheme_algo(scheme: str) -> str:
+    return scheme[len("hybrid-"):] if scheme.startswith("hybrid-") else scheme
+
+
+def scheme_is_hybrid(scheme: str) -> bool:
+    return scheme.startswith("hybrid-")
+
+
+def estimate_witness_size(scheme: str = DEFAULT_ALGO, hash_type: int = 0) -> int:
+    """Serialized witness of one spend of the scheme's leaf (stack count included)."""
+    algo = scheme_algo(scheme)
+    _, pk, sig = ALGOS[algo]
+    sig += 1 if hash_type else 0
+    if scheme_is_hybrid(scheme):
+        script = len(hybrid_leaf_script(b"\x01" * 32, b"\x00" * pk, algo))
+        items = [sig, 64 + (1 if hash_type else 0), script, 33]
+    else:
+        script = len(pq_leaf_script(b"\x00" * pk, algo))
+        items = [sig, script, 33]
+    return len(compact_size(len(items))) + sum(len(compact_size(n)) + n for n in items)
+
+
+def estimate_input_vsize(scheme: str = DEFAULT_ALGO) -> int:
+    """Virtual size of one P2MR input of this scheme, for fee estimation (rounded up)."""
+    non_witness = 32 + 4 + 1 + 4
+    return (non_witness * 4 + estimate_witness_size(scheme) + 3) // 4
+
+
+# --------------------------------------------------------------------------
+# PSBT: BTCX proprietary input records (docs/btcx-pq-leaf.md#psbt)
+# --------------------------------------------------------------------------
+
+PSBT_IN_PROPRIETARY = 0xFC
+BTCX_PSBT_ID = b"btcx"
+BTCX_PSBT_IN_LEAF = 0x00   # key data: control block; value: leaf script || leaf version
+BTCX_PSBT_IN_SIG = 0x01    # key data: leaf hash || SHA256(key element); value: signature (+ hash type byte)
+
+
+def btcx_psbt_key(subtype: int, keydata: bytes) -> bytes:
+    """The full PSBT key (without its length prefix) of a BTCX proprietary input record."""
+    return (bytes([PSBT_IN_PROPRIETARY]) + compact_size(len(BTCX_PSBT_ID)) + BTCX_PSBT_ID
+            + compact_size(subtype) + keydata)
+
+
+def btcx_leaf_record(leaf_script: bytes, control: bytes, leaf_version: int = LEAF_PQ_TAPSCRIPT) -> Tuple[bytes, bytes]:
+    return btcx_psbt_key(BTCX_PSBT_IN_LEAF, control), leaf_script + bytes([leaf_version])
+
+
+def btcx_sig_record(leaf_hash: bytes, key_element: bytes, signature: bytes) -> Tuple[bytes, bytes]:
+    return btcx_psbt_key(BTCX_PSBT_IN_SIG, leaf_hash + sha256(key_element)), signature
+
+
+def parse_btcx_psbt_key(key: bytes) -> Optional[Tuple[int, bytes]]:
+    """(subtype, key data) of a BTCX proprietary input record key, or None for any other key."""
+    prefix = bytes([PSBT_IN_PROPRIETARY]) + compact_size(len(BTCX_PSBT_ID)) + BTCX_PSBT_ID
+    if not key.startswith(prefix) or len(key) <= len(prefix):
+        return None
+    subtype = key[len(prefix)]
+    if subtype >= 0xFD:
+        return None
+    return subtype, key[len(prefix) + 1:]
 
 
 # --------------------------------------------------------------------------
@@ -508,10 +735,18 @@ def sign_single_key_input(tx: Tx, index: int, spent: Sequence[TxOut], key: PQKey
     return tx.vin[index].witness
 
 
-def estimate_input_vsize(algo: str = DEFAULT_ALGO) -> int:
-    """Virtual size of one single-key P2MR input, for fee estimation."""
-    _, pk, sig = ALGOS[algo]
-    script = len(pq_leaf_script(b"\x00" * pk))
-    witness = 1 + len(compact_size(sig)) + sig + len(compact_size(script)) + script + 1 + 33
-    non_witness = 32 + 4 + 1 + 4
-    return (non_witness * 4 + witness + 3) // 4
+def sign_hybrid_input(tx: Tx, index: int, spent: Sequence[TxOut], schnorr_privkey: int, key: PQKey,
+                      hash_type: int = SIGHASH_DEFAULT, aux32: bytes = bytes(32)) -> List[bytes]:
+    """Sign input `index` (a hybrid BTCX P2MR output): both keys sign the same leaf sighash.
+
+    Witness [pq_sig, schnorr_sig, leaf, control block]: OP_CHECKSIGVERIFY pops the Schnorr
+    signature first, so it sits above the post-quantum one (the node's p2mrfinalizepsbt order).
+    """
+    t = hybrid_p2mr(xonly_pubkey(schnorr_privkey), key.pubkey, key.algo)
+    if spent[index].script_pubkey != t.script_pubkey:
+        raise ValueError("input does not pay to this hybrid P2MR output")
+    msg = tapscript_sighash(tx, index, spent, t.leaf_hash, hash_type)
+    suffix = bytes([hash_type]) if hash_type != SIGHASH_DEFAULT else b""
+    tx.vin[index].witness = [key.sign(msg) + suffix, schnorr_sign(msg, schnorr_privkey, aux32) + suffix,
+                             t.leaf_script, t.control_block]
+    return tx.vin[index].witness

@@ -1,0 +1,1128 @@
+From 26c9cd56e15ef59957ce53a46a6a0b4ae12e426d Mon Sep 17 00:00:00 2001
+From: btcx <btcx@localhost>
+Date: Sat, 5 Dec 2026 21:08:34 +0000
+Subject: [PATCH 3/3] Qt GUI for P2MR post-quantum wallets
+
+* New-wallet wizard: 'Post-quantum P2MR wallet (BIP 360, test networks
+  only)', shown on btcxtest and regtest only. Create or restore (Electrum
+  seed or BIP 39, seed extension), a scheme page with sizes and warnings,
+  then the password. No master key or hardware choice for this type.
+* The Addresses and Receive tabs list P2MR addresses. The address dialog
+  shows scheme, algorithm ID, PQ public key (and x-only key), derivation,
+  leaf script, padding leaf, Merkle root, control block and expected
+  witness size.
+* The confirmation and transaction dialogs show the post-quantum witness
+  size per input, weight and scheme; the fee reflects 1 to 2 kvB per input.
+* Menus for what P2MR wallets cannot do (message signing and encryption,
+  private key export) are disabled with a tooltip; Lightning is off with a
+  note; start-up warning for regtest on a non-BTCX node and SLH-DSA signing
+  time. Wallet information shows scheme and pool.
+* Address pool: notice in the Receive and Addresses tabs and a Wallet >
+  'Extend address pool' action when the pool runs out while locked.
+* tests/qt/test_p2mr_gui.py: headless pytest-qt smoke test (wizard,
+  main window, dialogs, PSBT v2 import and signing) that saves screenshots.
+---
+ electrum/gui/qt/__init__.py           |   1 +
+ electrum/gui/qt/address_dialog.py     |  51 +++-
+ electrum/gui/qt/address_list.py       |   9 +-
+ electrum/gui/qt/confirm_tx_dialog.py  |   5 +-
+ electrum/gui/qt/main_window.py        |  59 ++++-
+ electrum/gui/qt/receive_tab.py        |  46 +++-
+ electrum/gui/qt/seed_dialog.py        |   6 +-
+ electrum/gui/qt/transaction_dialog.py |  38 ++-
+ electrum/gui/qt/wallet_info_dialog.py |  38 ++-
+ electrum/gui/qt/wizard/wallet.py      |  99 ++++++-
+ tests/qt/__init__.py                  |   0
+ tests/qt/test_p2mr_gui.py             | 366 ++++++++++++++++++++++++++
+ 12 files changed, 696 insertions(+), 22 deletions(-)
+ create mode 100644 tests/qt/__init__.py
+ create mode 100644 tests/qt/test_p2mr_gui.py
+
+diff --git a/electrum/gui/qt/__init__.py b/electrum/gui/qt/__init__.py
+index 5268249b6..97e891465 100644
+--- a/electrum/gui/qt/__init__.py
++++ b/electrum/gui/qt/__init__.py
+@@ -366,6 +366,7 @@ class ElectrumGui(BaseElectrumGui, Logger):
+         self.windows.append(w)
+         self.build_tray_menu()
+         w.warn_if_testnet()
++        w.warn_if_p2mr()
+         w.warn_if_watching_only()
+         w.show_startup_warnings()
+         return w
+diff --git a/electrum/gui/qt/address_dialog.py b/electrum/gui/qt/address_dialog.py
+index e06c65132..28faa9cf7 100644
+--- a/electrum/gui/qt/address_dialog.py
++++ b/electrum/gui/qt/address_dialog.py
+@@ -29,7 +29,11 @@ from PyQt6.QtWidgets import QVBoxLayout, QLabel
+ 
+ from electrum.i18n import _
+ 
+-from .util import WindowModalDialog, ButtonsLineEdit, ShowQRLineEdit, Buttons, CloseButton
++from electrum import p2mr
++from electrum.wallet import P2MR_Wallet
++
++from .util import (WindowModalDialog, ButtonsLineEdit, ButtonsTextEdit, ShowQRLineEdit, Buttons, CloseButton,
++                   font_height)
+ from .history_list import HistoryList, HistoryModel
+ from .qrtextedit import ShowQRTextEdit
+ 
+@@ -74,7 +78,9 @@ class AddressDialog(WindowModalDialog):
+             pubkeys = self.wallet.get_public_keys(address)
+         except BaseException as e:
+             pubkeys = None
+-        if pubkeys:
++        if isinstance(self.wallet, P2MR_Wallet) and self.wallet.is_mine(address):
++            self._add_p2mr_details(vbox, address)
++        elif pubkeys:
+             vbox.addWidget(QLabel(_("Public keys") + ':'))
+             for pubkey in pubkeys:
+                 pubkey_e = ShowQRLineEdit(pubkey, self.config, title=_("Public Key"))
+@@ -113,6 +119,47 @@ class AddressDialog(WindowModalDialog):
+         self.format_amount = self.window.format_amount
+         addr_hist_model.refresh('address dialog constructor')
+ 
++    def _add_p2mr_details(self, vbox, address: str):
++        """Scheme, keys, leaf script, tree and expected size of a post-quantum P2MR address."""
++        try:
++            out = self.wallet.get_p2mr_output(address)
++        except Exception as e:
++            vbox.addWidget(QLabel(_("Post-quantum key data unavailable") + f": {e!r}"))
++            return
++        change, index = self.wallet.get_address_index(address)
++        vbox.addWidget(QLabel(_("Post-quantum P2MR address (BIP 360)") + ':'))
++
++        def add_line(label, value, *, multiline=False, name=None):
++            vbox.addWidget(QLabel(label + ':'))
++            if multiline:
++                e = ButtonsTextEdit(value)
++                e.setReadOnly(True)
++                e.setMaximumHeight(max(70, 4 * font_height()))
++                e.addCopyButton()
++            else:
++                e = ButtonsLineEdit(value)
++                e.setReadOnly(True)
++                e.addCopyButton()
++            if name:
++                e.setObjectName(name)
++            vbox.addWidget(e)
++
++        add_line(_("Scheme"), p2mr.SCHEME_NAMES[out.scheme], name='p2mr_scheme')
++        add_line(_("Algorithm ID"), f"0x{out.algo_id:02x} ({out.algo})", name='p2mr_algo_id')
++        add_line(_("Post-quantum public key"), out.pubkey.hex(), name='p2mr_pubkey')
++        if out.xonly:
++            add_line(_("Schnorr x-only public key"), out.xonly.hex(), name='p2mr_xonly')
++        add_line(_("Derivation"), f"BTCX/PQHD/v1, account {self.wallet.keystore.account}, "
++                                  f"{'change' if change else 'receiving'} {index}"
++                                  + (f"; Schnorr key m/360'/1'/{self.wallet.keystore.account}'/{change}/{index}" if out.xonly else ''),
++                 name='p2mr_derivation')
++        add_line(_("Leaf script (version 0xc2)"), out.leaf_script.hex(), multiline=True, name='p2mr_leaf_script')
++        add_line(_("Padding leaf script (version 0xc0)"), out.padding_script.hex(), name='p2mr_padding_script')
++        add_line(_("Merkle root"), out.merkle_root.hex(), name='p2mr_merkle_root')
++        add_line(_("Control block"), out.control_block.hex(), name='p2mr_control_block')
++        sizes = _("Spending: witness {} bytes, about {} vbytes per input").format(f"{out.witness_size():,}", f"{out.input_vsize():,}")
++        add_line(_("Expected size"), sizes, name='p2mr_size')
++
+     def show_qr(self):
+         text = self.address
+         try:
+diff --git a/electrum/gui/qt/address_list.py b/electrum/gui/qt/address_list.py
+index e546b33ef..7f9835a75 100644
+--- a/electrum/gui/qt/address_list.py
++++ b/electrum/gui/qt/address_list.py
+@@ -35,7 +35,7 @@ from electrum.i18n import _
+ from electrum.util import block_explorer_URL, profiler
+ from electrum.plugin import run_hook
+ from electrum.bitcoin import is_address
+-from electrum.wallet import InternalAddressCorruption
++from electrum.wallet import InternalAddressCorruption, P2MR_Wallet
+ from electrum.simple_config import SimpleConfig
+ 
+ from .util import MONOSPACE_FONT, ColorScheme, webopen
+@@ -247,7 +247,10 @@ class AddressList(MyTreeView):
+         self.filter()
+         self.proxy.setDynamicSortFilter(True)
+         # update counter
+-        self.num_addr_label.setText(_("{} addresses").format(num_shown))
++        num_addr_text = _("{} addresses").format(num_shown)
++        if isinstance(self.wallet, P2MR_Wallet) and self.wallet.p2mr_pool_needs_unlock():
++            num_addr_text += "  -  " + _("address pool running out: unlock to extend it (Wallet menu, Extend address pool)")
++        self.num_addr_label.setText(num_addr_text)
+ 
+     @staticmethod
+     def address_index_as_sortable_key(address_index: Optional['AddressIndexGeneric']) -> str:
+@@ -318,7 +321,7 @@ class AddressList(MyTreeView):
+             #menu.addAction(_("Request payment"), lambda: self.main_window.receive_at(addr))
+             if self.wallet.can_export():
+                 menu.addAction(_("Private key"), lambda: self.main_window.show_private_key(addr))
+-            if not is_multisig and not self.wallet.is_watching_only():
++            if not is_multisig and not self.wallet.is_watching_only() and self.wallet.supports_messages():
+                 menu.addAction(_("Sign/verify message"), lambda: self.main_window.sign_verify_message(addr))
+                 menu.addAction(_("Encrypt/decrypt message"), lambda: self.main_window.encrypt_message(addr))
+             if can_delete:
+diff --git a/electrum/gui/qt/confirm_tx_dialog.py b/electrum/gui/qt/confirm_tx_dialog.py
+index ff6067382..b8beb5978 100644
+--- a/electrum/gui/qt/confirm_tx_dialog.py
++++ b/electrum/gui/qt/confirm_tx_dialog.py
+@@ -50,7 +50,7 @@ from electrum.gui.common_qt.swaps import SubmarineSwapMixin
+ 
+ from .util import (WindowModalDialog, ColorScheme, HelpLabel, Buttons, CancelButton, WWLabel,
+                    read_QIcon, IconLabel, HelpButton, RunCoroutineDialog)
+-from .transaction_dialog import TxSizeLabel, TxFiatLabel, TxInOutWidget
++from .transaction_dialog import TxSizeLabel, TxFiatLabel, TxInOutWidget, describe_pq_inputs
+ from .fee_slider import FeeSlider, FeeComboBox
+ from .amountedit import FeerateEdit, BTCAmountEdit
+ from .locktimeedit import LockTimeEdit
+@@ -689,6 +689,9 @@ class TxEditor(WindowModalDialog, SubmarineSwapMixin, Logger):
+                 swap_msg = self.swap_manager.get_message_for_swap_change(self.swap_transport, self.tx)
+             if swap_msg:
+                 messages.append(swap_msg)
++        # post-quantum inputs are big: say how much of the fee they are
++        if pq_msg := describe_pq_inputs(self.tx, self.main_window.config):
++            messages.append(pq_msg)
+         # warn if spending unconf
+         if any((txin.block_height is not None and txin.block_height<=0) for txin in self.tx.inputs()):
+             messages.append(_('This transaction will spend unconfirmed coins.'))
+diff --git a/electrum/gui/qt/main_window.py b/electrum/gui/qt/main_window.py
+index 9cb2c13bf..8a757ed9a 100644
+--- a/electrum/gui/qt/main_window.py
++++ b/electrum/gui/qt/main_window.py
+@@ -49,7 +49,7 @@ import electrum_ecc as ecc
+ 
+ import electrum
+ from electrum.gui import messages
+-from electrum import keystore, constants, util, bitcoin, commands, lnutil, platform
++from electrum import keystore, constants, util, bitcoin, commands, lnutil, platform, p2mr
+ from electrum.bitcoin import COIN, is_address, DummyAddress
+ from electrum.plugin import run_hook
+ from electrum.i18n import _
+@@ -63,7 +63,7 @@ from electrum.payment_identifier import PaymentIdentifier
+ from electrum.invoices import PR_PAID, Invoice
+ from electrum.transaction import (Transaction, PartialTxInput, TxOutput,
+                                   PartialTransaction, PartialTxOutput)
+-from electrum.wallet import (Multisig_Wallet, Abstract_Wallet,
++from electrum.wallet import (Multisig_Wallet, Abstract_Wallet, P2MR_Wallet,
+                              sweep_preparations, InternalAddressCorruption,
+                              CannotCPFP)
+ from electrum.version import ELECTRUM_VERSION
+@@ -645,6 +645,13 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+         self.import_privkey_menu.setVisible(self.wallet.can_import_privkey())
+         self.import_address_menu.setVisible(self.wallet.can_import_address())
+         self.export_menu.setEnabled(self.wallet.can_export())
++        self.p2mr_pool_menu.setVisible(isinstance(self.wallet, P2MR_Wallet))
++        unsupported = _("Not supported for post-quantum P2MR wallets.")
++        for action in (self.sign_verify_message_menu, self.encrypt_message_menu):
++            action.setEnabled(self.wallet.supports_messages())
++            action.setToolTip('' if self.wallet.supports_messages() else unsupported)
++        if isinstance(self.wallet, P2MR_Wallet):
++            self.export_menu.setToolTip(unsupported)
+ 
+     def warn_if_watching_only(self):
+         if self.wallet.is_watching_only():
+@@ -680,6 +687,40 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+         if cb_checked:
+             self.config.DONT_SHOW_TESTNET_WARNING = True
+ 
++    def warn_if_p2mr(self):
++        if not isinstance(self.wallet, P2MR_Wallet):
++            return
++        msg = [
++            _("This is a post-quantum P2MR wallet (BIP 360), for test networks only."),
++            _("Not supported: Lightning, hardware wallets, multisig, watch-only wallets, master public keys, "
++              "exporting private keys, and signing or encrypting messages."),
++        ]
++        if constants.net.NET_NAME == 'regtest':
++            msg.append(_("Regtest: only a BTCX node enforces BIP 360 and the post-quantum leaf. "
++                         "On a plain Bitcoin Core regtest node these outputs can be spent by anyone."))
++        if p2mr.scheme_algo(self.wallet.p2mr_scheme) == 'slhdsa128s':
++            msg.append(_("SLH-DSA signing is slow: about {} seconds per input.").format(2))
++        self.show_warning('\n\n'.join(msg), title=_('Post-quantum wallet'))
++
++    @protected
++    def extend_p2mr_address_pool(self, password, message=None):
++        """Derive the post-quantum addresses the pool is missing. They can only be derived while the seed is decrypted."""
++        wallet = self.wallet
++
++        def on_success(count):
++            self.wallet.save_db()
++            self.update_lock_icon()
++            self.address_list.update()
++            self.receive_tab.update_p2mr_pool_notice()
++            if count:
++                self.show_message(_("Derived {} new post-quantum addresses.").format(count))
++            else:
++                self.show_message(_("The address pool is long enough: no new addresses were needed."))
++        msg = _('Deriving post-quantum addresses...')
++        if p2mr.scheme_algo(wallet.p2mr_scheme) == 'slhdsa128s':
++            msg += '\n' + _('SLH-DSA keys are slow to generate.')
++        WaitingDialog(self, msg, partial(wallet.extend_address_pool, password), on_success, self.on_error)
++
+     def show_startup_warnings(self):
+         for warning in self.wallet.get_startup_warnings():
+             self.show_warning(warning.message, title=warning.title)
+@@ -794,6 +835,7 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+         self.import_privkey_menu = self.private_keys_menu.addAction(_("&Import"), self.do_import_privkey)
+         self.export_menu = self.private_keys_menu.addAction(_("&Export"), self.export_privkeys_dialog)
+         self.import_address_menu = self.wallet_menu.addAction(_("Import addresses"), self.import_addresses)
++        self.p2mr_pool_menu = self.wallet_menu.addAction(_("Extend address pool"), self.extend_p2mr_address_pool)
+ 
+         self.labels_menu = self.wallet_menu.addMenu(_("&Labels"))
+         self.labels_menu.addAction(_("&Import"), self.do_import_labels)
+@@ -829,8 +871,8 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+         self.tools_menu.addAction(_("&Network"), self.gui_object.show_network_dialog).setEnabled(bool(self.network))
+         self.tools_menu.addAction(_("&Plugins"), self.gui_object.show_plugins_dialog)
+         self.tools_menu.addSeparator()
+-        self.tools_menu.addAction(_("&Sign/verify message"), self.sign_verify_message)
+-        self.tools_menu.addAction(_("&Encrypt/decrypt message"), self.encrypt_message)
++        self.sign_verify_message_menu = self.tools_menu.addAction(_("&Sign/verify message"), self.sign_verify_message)
++        self.encrypt_message_menu = self.tools_menu.addAction(_("&Encrypt/decrypt message"), self.encrypt_message)
+         self.tools_menu.addSeparator()
+ 
+         raw_transaction_menu = self.tools_menu.addMenu(_("&Load transaction"))
+@@ -1134,6 +1176,7 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+         self.history_model.refresh('update_tabs')
+         self.receive_tab.request_list.update()
+         self.receive_tab.update_current_request()
++        self.receive_tab.update_p2mr_pool_notice()
+         self.send_tab.invoice_list.update()
+         self.address_list.update()
+         self.utxo_list.update()
+@@ -1476,6 +1519,8 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+             # ignore_warnings=True, because UI checks and asks user confirmation itself
+             task = partial(self.wallet.sign_transaction, tx, password, ignore_warnings=True)
+         msg = _('Signing transaction...')
++        if isinstance(self.wallet, P2MR_Wallet) and p2mr.scheme_algo(self.wallet.p2mr_scheme) == 'slhdsa128s':
++            msg += '\n' + _('SLH-DSA signatures are slow: about {} seconds per input.').format(2)
+         WaitingDialog(self, msg, task, on_success, on_failure)
+ 
+     def mktx_for_open_channel(self, *, funding_sat, node_id, get_coins=None):
+@@ -2087,7 +2132,11 @@ class ElectrumWindow(QMainWindow, MessageBoxMixin, Logger, QtEventListener):
+             self.show_error(repr(e))
+             return
+         from .seed_dialog import SeedDialog
+-        d = SeedDialog(self, seed, passphrase, config=self.config)
++        note = None
++        if isinstance(self.wallet, P2MR_Wallet):
++            note = _("The seed does not include the signature scheme. To restore this wallet you need the seed and the scheme: {}.").format(
++                p2mr.SCHEME_NAMES[self.wallet.p2mr_scheme])
++        d = SeedDialog(self, seed, passphrase, config=self.config, note=note)
+         d.exec()
+ 
+     def show_qrcode(self, data, title=None, parent=None, *,
+diff --git a/electrum/gui/qt/receive_tab.py b/electrum/gui/qt/receive_tab.py
+index fe60c5698..194ecfdd2 100644
+--- a/electrum/gui/qt/receive_tab.py
++++ b/electrum/gui/qt/receive_tab.py
+@@ -9,8 +9,10 @@ from PyQt6.QtCore import Qt, QSize
+ from PyQt6.QtWidgets import (QLabel, QVBoxLayout, QGridLayout, QTextEdit,
+                              QHBoxLayout, QPushButton, QWidget, QSizePolicy, QFrame)
+ 
++from electrum import p2mr
+ from electrum.i18n import _
+ from electrum.util import InvoiceError, ChoiceItem
++from electrum.wallet import P2MR_Wallet
+ from electrum.invoices import pr_expiration_values
+ from electrum.logging import Logger
+ 
+@@ -170,9 +172,29 @@ class ReceiveTab(QWidget, MessageBoxMixin, Logger):
+         hbox.addStretch()
+         hbox.addWidget(self.receive_widget, 1)
+ 
++        # post-quantum P2MR wallets: no Lightning, and a limited address pool
++        self.p2mr_note = WWLabel('')
++        self.p2mr_note.setVisible(False)
++        self.p2mr_pool_notice = WWLabel('')
++        self.p2mr_pool_button = QPushButton(_('Extend address pool'))
++        self.p2mr_pool_button.clicked.connect(self.window.extend_p2mr_address_pool)
++        self.p2mr_pool_box = QWidget()
++        pool_hbox = QHBoxLayout(self.p2mr_pool_box)
++        pool_hbox.setContentsMargins(0, 0, 0, 0)
++        pool_hbox.addWidget(self.p2mr_pool_notice, 1)
++        pool_hbox.addWidget(self.p2mr_pool_button)
++        self.p2mr_pool_box.setVisible(False)
++        if isinstance(self.wallet, P2MR_Wallet):
++            self.p2mr_note.setText(_("Post-quantum P2MR wallet: addresses are BIP 360 outputs ({}). "
++                                     "Lightning is not available for this wallet.").format(
++                                         p2mr.SCHEME_NAMES[self.wallet.p2mr_scheme]))
++            self.p2mr_note.setVisible(True)
++
+         self.searchable_list = self.request_list
+         vbox = QVBoxLayout(self)
+         vbox.addLayout(self.toolbar)
++        vbox.addWidget(self.p2mr_note)
++        vbox.addWidget(self.p2mr_pool_box)
+         vbox.addLayout(hbox)
+         vbox.addStretch()
+         vbox.addWidget(self.receive_requests_label)
+@@ -182,6 +204,17 @@ class ReceiveTab(QWidget, MessageBoxMixin, Logger):
+         self.request_list.update()  # after parented and put into a layout, can update without flickering
+         self.update_expiry_text()
+ 
++    def update_p2mr_pool_notice(self):
++        if not isinstance(self.wallet, P2MR_Wallet):
++            return
++        locked = self.wallet.p2mr_pool_needs_unlock()
++        self.p2mr_pool_box.setVisible(locked)
++        if locked:
++            self.p2mr_pool_notice.setText(_(
++                "The address pool is running out ({} receiving addresses left past the last used one). Post-quantum addresses "
++                "can only be derived while your seed is decrypted: unlock to extend the address pool.").format(
++                    self.wallet.p2mr_unused_receiving_addresses()))
++
+     def update_expiry_text(self):
+         expiry = self.config.WALLET_PAYREQ_EXPIRY_SECONDS
+         text = pr_expiration_values()[expiry]
+@@ -335,7 +368,18 @@ class ReceiveTab(QWidget, MessageBoxMixin, Logger):
+ 
+     def get_bitcoin_address_for_request(self, amount) -> Optional[str]:
+         addr = self.wallet.get_unused_address()
+-        if addr is None:
++        if addr is None and isinstance(self.wallet, P2MR_Wallet):
++            # never invent an address: either derive more now (nothing to unlock, or already unlocked),
++            # or ask for the password to extend the pool
++            if self.wallet.p2mr_pool_needs_unlock():
++                self.window.extend_p2mr_address_pool()
++            else:
++                self.wallet.synchronize()
++            addr = self.wallet.get_unused_address()
++            if addr is None:
++                self.show_error(_("No unused address left. Unlock the wallet to extend the address pool."))
++                return
++        elif addr is None:
+             if not self.wallet.is_deterministic():  # imported wallet
+                 msg = [
+                     _('No more addresses in your wallet.'), ' ',
+diff --git a/electrum/gui/qt/seed_dialog.py b/electrum/gui/qt/seed_dialog.py
+index 6f8f36108..62a0df3f5 100644
+--- a/electrum/gui/qt/seed_dialog.py
++++ b/electrum/gui/qt/seed_dialog.py
+@@ -23,7 +23,7 @@
+ # CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ # SOFTWARE.
+ 
+-from typing import TYPE_CHECKING
++from typing import TYPE_CHECKING, Optional
+ 
+ from PyQt6.QtCore import Qt, pyqtSignal
+ from PyQt6.QtGui import QPixmap
+@@ -421,11 +421,13 @@ class KeysWidget(QWidget):
+ 
+ class SeedDialog(WindowModalDialog):
+ 
+-    def __init__(self, parent, seed, passphrase, *, config: 'SimpleConfig'):
++    def __init__(self, parent, seed, passphrase, *, config: 'SimpleConfig', note: Optional[str] = None):
+         WindowModalDialog.__init__(self, parent, ('Electrum - ' + _('Seed')))
+         self.setMinimumWidth(400)
+         vbox = QVBoxLayout(self)
+         title = _("Your wallet generation seed is:")
+         seed_widget = SeedWidget(title=title, seed=seed, msg=True, passphrase=passphrase, config=config)
+         vbox.addWidget(seed_widget)
++        if note:
++            vbox.addWidget(WWLabel(note))
+         vbox.addLayout(Buttons(CloseButton(self)))
+diff --git a/electrum/gui/qt/transaction_dialog.py b/electrum/gui/qt/transaction_dialog.py
+index ea9b478a3..d71da38b9 100644
+--- a/electrum/gui/qt/transaction_dialog.py
++++ b/electrum/gui/qt/transaction_dialog.py
+@@ -40,7 +40,7 @@ from PyQt6.QtWidgets import (QDialog, QLabel, QPushButton, QHBoxLayout, QVBoxLay
+ import qrcode
+ from qrcode import exceptions
+ 
+-from electrum import bitcoin
++from electrum import bitcoin, p2mr
+ 
+ from electrum.bitcoin import NLOCKTIME_BLOCKHEIGHT_MAX, DummyAddress
+ from electrum.i18n import _
+@@ -72,6 +72,24 @@ _logger = get_logger(__name__)
+ dialogs = []  # Otherwise python randomly garbage collects the dialogs...
+ 
+ 
++def describe_pq_inputs(tx: 'Transaction', config=None) -> Optional[str]:
++    """One line about the post-quantum P2MR inputs of a transaction: scheme, witness size, share of the size."""
++    infos = [info for txin in tx.inputs() if (info := p2mr.pq_input_info(txin))]
++    if not infos:
++        return None
++    total_vsize = tx.estimated_size()
++    schemes = sorted({i.scheme for i in infos})
++    sizes = sorted({i.witness_size for i in infos})
++    each = f"{sizes[0]:,} bytes each" if len(sizes) == 1 else ', '.join(f"{n:,}" for n in sizes) + " bytes"
++    msg = _("{n} post-quantum input(s) ({schemes}): witness {each}, {vsize} of {total} vbytes in total. "
++            "Post-quantum signatures are large, so the fee is higher than for an ordinary transaction.").format(
++        n=len(infos), schemes=', '.join(p2mr.SCHEME_NAMES[s] for s in schemes), each=each,
++        vsize=f"{sum(i.vsize for i in infos):,}", total=f"{total_vsize:,}")
++    if any(p2mr.scheme_algo(s) == 'slhdsa128s' for s in schemes):
++        msg += ' ' + _("SLH-DSA signing is slow: about {} seconds per input.").format(2)
++    return msg
++
++
+ class TxSizeLabel(QLabel):
+     def setAmount(self, byte_size):
+         text = ""
+@@ -220,6 +238,7 @@ class TxInOutWidget(QWidget):
+             short_id: str,
+             addr: Optional[str],
+             value: Optional[int],
++            extra: str = '',
+         ):
+             tcf_ext = QTextCharFormat(ext)
+             tcf_addr = addr_text_format(addr)
+@@ -248,6 +267,8 @@ class TxInOutWidget(QWidget):
+                 # value
+                 value_str = self.main_window.format_amount(value, whitespaces=True)
+                 cursor.insertText(value_str, tcf_ext)
++                if extra:
++                    cursor.insertText('\t' + extra, tcf_ext)
+             cursor.insertBlock()
+ 
+         i_text = self.inputs_textedit
+@@ -260,10 +281,14 @@ class TxInOutWidget(QWidget):
+             txin_value = self.wallet.adb.get_txin_value(txin)
+             tcf_shortid = QTextCharFormat(lnk)
+             tcf_shortid.setAnchorHref(txin.prevout.txid.hex())
++            extra = ''
++            if pq_info := p2mr.pq_input_info(txin):
++                extra = _("PQ witness {size} bytes{est}").format(
++                    size=f"{pq_info.witness_size:,}", est=' (' + _('estimated') + ')' if pq_info.is_estimate else '')
+             insert_tx_io(
+                 cursor=cursor, is_coinbase=txin.is_coinbase_input(), txio_idx=txin_idx,
+                 tcf_shortid=tcf_shortid,
+-                short_id=str(txin.short_id), addr=addr, value=txin_value,
++                short_id=str(txin.short_id), addr=addr, value=txin_value, extra=extra,
+             )
+ 
+         if isinstance(self.tx, PartialTransaction):
+@@ -935,6 +960,9 @@ class TxDialog(QDialog, MessageBoxMixin):
+         else:
+             self.amount_label.hide()
+         size_str = _("Size: {} {}").format(size, UI_UNIT_NAME_TXSIZE_VBYTES)
++        pq_infos = [info for txin in self.tx.inputs() if (info := p2mr.pq_input_info(txin))]
++        if pq_infos:
++            size_str += _(", weight: {} WU").format(f"{self.tx.estimated_weight():,}")
+         if fee is None:
+             if prog := self._fetch_txin_data_progress:
+                 if not prog.has_errored:
+@@ -971,6 +999,9 @@ class TxDialog(QDialog, MessageBoxMixin):
+             self.fee_warning_icon.setVisible(can_sign and bool(sh_warning))
+         self.fee_label.setText(fee_str)
+         self.size_label.setText(size_str)
++        pq_text = describe_pq_inputs(self.tx) if pq_infos else None
++        self.pq_label.setText(pq_text or '')
++        self.pq_label.setVisible(bool(pq_text))
+         if ln_amount is None or ln_amount == 0:
+             ln_amount_str = ''
+         elif ln_amount > 0:
+@@ -1041,6 +1072,9 @@ class TxDialog(QDialog, MessageBoxMixin):
+         vbox_right = QVBoxLayout()
+         self.size_label = TxDetailLabel()
+         vbox_right.addWidget(self.size_label)
++        self.pq_label = TxDetailLabel(word_wrap=True)
++        self.pq_label.setVisible(False)
++        vbox_right.addWidget(self.pq_label)
+         self.rbf_label = TxDetailLabel()
+         vbox_right.addWidget(self.rbf_label)
+ 
+diff --git a/electrum/gui/qt/wallet_info_dialog.py b/electrum/gui/qt/wallet_info_dialog.py
+index 3ed1677d6..0b02b88d7 100644
+--- a/electrum/gui/qt/wallet_info_dialog.py
++++ b/electrum/gui/qt/wallet_info_dialog.py
+@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import (
+ 
+ from electrum.plugin import run_hook
+ from electrum.i18n import _
+-from electrum.wallet import Multisig_Wallet
++from electrum import p2mr
++from electrum.wallet import Multisig_Wallet, P2MR_Wallet
+ from electrum.wizard import WizardViewState
+ 
+ from .main_window import protected
+@@ -111,7 +112,9 @@ class WalletInfoDialog(WindowModalDialog):
+ 
+         labels_clayout = None
+ 
+-        if wallet.is_deterministic():
++        if isinstance(wallet, P2MR_Wallet):
++            vbox.addWidget(self._create_p2mr_box())
++        elif wallet.is_deterministic():
+             keystores = sorted(wallet.get_keystores(), key=lambda _ks: _ks.get_root_fingerprint() or '')
+ 
+             self.keystore_tabs = QTabWidget()
+@@ -179,6 +182,37 @@ class WalletInfoDialog(WindowModalDialog):
+         vbox.addLayout(btns)
+         self.setLayout(vbox)
+ 
++    def _create_p2mr_box(self) -> QWidget:
++        wallet = self.wallet  # type: P2MR_Wallet
++        ks = wallet.keystore
++        box = QWidget()
++        grid = QGridLayout(box)
++        grid.setContentsMargins(0, 0, 0, 0)
++        rows = [
++            (_("Signature scheme"), p2mr.SCHEME_NAMES[wallet.p2mr_scheme]),
++            (_("Spending cost"), _("witness {} bytes, about {} vbytes per input").format(
++                f"{p2mr.estimate_witness_size(wallet.p2mr_scheme):,}", f"{p2mr.estimate_input_vsize(wallet.p2mr_scheme):,}")),
++            (_("Key derivation"), "BTCX/PQHD/v1 from the root seed" + (", Schnorr key m/360'/1'/0'/change/index" if p2mr.scheme_is_hybrid(wallet.p2mr_scheme) else "")),
++            (_("BIP32 root fingerprint"), ks.root_fingerprint or _("unknown")),
++            (_("Address pool"), _("{} receiving ({} past the last used one), {} change").format(
++                len(wallet.get_receiving_addresses()), wallet.p2mr_unused_receiving_addresses(), len(wallet.get_change_addresses()))),
++        ]
++        for n, (k, v) in enumerate(rows):
++            grid.addWidget(WWLabel(k + ':'), n, 0)
++            label = WWLabel(v)
++            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
++            grid.addWidget(label, n, 1)
++        button = QPushButton(_("Extend address pool"))
++        button.clicked.connect(lambda: (self.accept(), self.window.extend_p2mr_address_pool()))
++        grid.addWidget(button, len(rows) - 1, 2)
++        note = WWLabel(' '.join([
++            _("Post-quantum keys have no xpub: this wallet has no master public key and cannot be made watch-only."),
++            _("Addresses are derived while the seed is decrypted and kept in a pool; only public keys are stored."),
++            _("Not supported: Lightning, hardware wallets, multisig, exporting private keys, message signing and encryption."),
++        ]))
++        grid.addWidget(note, len(rows), 0, 1, 3)
++        return box
++
+     def disable_keystore(self, keystore):
+         if self.wallet.lightning_needs_keystore():
+             self.window.show_message(' '.join([
+diff --git a/electrum/gui/qt/wizard/wallet.py b/electrum/gui/qt/wizard/wallet.py
+index 85115ac47..b6147d0e5 100644
+--- a/electrum/gui/qt/wizard/wallet.py
++++ b/electrum/gui/qt/wizard/wallet.py
+@@ -22,7 +22,7 @@ from electrum.util import is_subpath, ChoiceItem, multisig_type, UserCancelled,
+ from electrum.wallet import wallet_types
+ from .wizard import QEAbstractWizard, WizardComponent
+ from electrum.logging import get_logger, Logger
+-from electrum import WalletStorage, mnemonic, keystore
++from electrum import WalletStorage, mnemonic, keystore, p2mr, constants
+ from electrum.wallet_db import WalletDB
+ from electrum.wizard import NewWalletWizard, KeystoreWizard, WizardViewState
+ 
+@@ -111,6 +111,7 @@ class QENewWalletWizard(NewWalletWizard, QEAbstractWizard, MessageBoxMixin):
+             'have_ext': {'gui': WCEnterExt},
+             'choose_hardware_device': {'gui': WCChooseHWDevice},
+             'script_and_derivation': {'gui': WCScriptAndDerivation},
++            'p2mr_scheme': {'gui': WCP2MRScheme},
+             'have_master_key': {'gui': WCHaveMasterKey},
+             'multisig': {'gui': WCMultisig},
+             'multisig_cosigner_keystore': {'gui': WCCosignerKeystore},
+@@ -152,7 +153,14 @@ class QENewWalletWizard(NewWalletWizard, QEAbstractWizard, MessageBoxMixin):
+ 
+         path = os.path.join(os.path.dirname(self._daemon.config.get_wallet_path()), data['wallet_name'])
+ 
+-        super().create_storage(path, data)
++        if data['wallet_type'] == 'p2mr':
++            # deriving the address pool takes a while for SLH-DSA (about 0.25 s per address)
++            msg = _('Deriving post-quantum addresses...')
++            if p2mr.scheme_algo(data['p2mr_scheme']) == 'slhdsa128s':
++                msg += '\n' + _('SLH-DSA keys are slow to generate: this can take about 15 seconds.')
++            self.waiting_dialog(lambda: super(QENewWalletWizard, self).create_storage(path, data), msg)
++        else:
++            super().create_storage(path, data)
+ 
+         # minimally populate self after create
+         self._password = data['password']
+@@ -398,6 +406,9 @@ class WCWalletType(WalletWizardComponent):
+             ChoiceItem(key='imported', label=_('Import Bitcoin addresses or private keys')),
+         ]
+         choices = [c for c in wallet_kinds if c.key in wallet_types]
++        if p2mr.is_p2mr_network():
++            # only where receiving to P2MR is safe or being tested: btcxtest, and regtest against a BTCX node
++            choices.append(ChoiceItem(key='p2mr', label=_('Post-quantum P2MR wallet (BIP 360, test networks only)')))
+ 
+         self.choice_w = ChoiceWidget(message=message, choices=choices, default_key='standard')
+         self.layout().addWidget(self.choice_w)
+@@ -412,6 +423,10 @@ class WCKeystoreType(WalletWizardComponent):
+ 
+     def __init__(self, parent, wizard):
+         WalletWizardComponent.__init__(self, parent, wizard, title=_('Keystore'))
++        self.choice_w = None
++        self._valid = True
++
++    def on_ready(self):
+         message = _('Do you want to create a new seed, or to restore a wallet using an existing seed?')
+         choices = [
+             ChoiceItem(key='createseed', label=_('Create a new seed')),
+@@ -419,13 +434,16 @@ class WCKeystoreType(WalletWizardComponent):
+             ChoiceItem(key='masterkey', label=_('Use a master key')),
+             ChoiceItem(key='hardware', label=_('Use a hardware device')),
+         ]
++        if self.wizard_data.get('wallet_type') == 'p2mr':
++            # post-quantum keys are derived from the seed: there is no master key to import, no hardware support
++            choices = choices[:2]
+         self.choice_w = ChoiceWidget(message=message, choices=choices)
+         self.layout().addWidget(self.choice_w)
+         self.layout().addStretch(1)
+-        self._valid = True
+ 
+     def apply(self):
+-        self.wizard_data['keystore_type'] = self.choice_w.selected_key
++        if self.choice_w:
++            self.wizard_data['keystore_type'] = self.choice_w.selected_key
+ 
+ 
+ class WCExtendKeystore(WalletWizardComponent):
+@@ -595,6 +613,8 @@ class WCHaveSeed(WalletWizardComponent, Logger):
+         options = ['ext', 'electrum', 'bip39', 'slip39']
+         if self.wizard_data['wallet_type'] == '2fa':
+             options = ['ext', 'electrum']
++        elif self.wizard_data['wallet_type'] == 'p2mr':
++            options = ['ext', 'electrum', 'bip39']
+         else:
+             if self.params and 'seed_options' in self.params:
+                 options = self.params['seed_options']
+@@ -772,6 +792,77 @@ class WCScriptAndDerivation(WalletWizardComponent, Logger):
+         cosigner_data['derivation_path'] = str(self.derivation_path_edit.text())
+ 
+ 
++P2MR_SCHEME_INFO = {
++    'mldsa87': _('FIPS 204 ML-DSA-87 (NIST level 5, approved by CNSA 2.0). The default: the strongest of the lattice schemes.'),
++    'mldsa44': _('FIPS 204 ML-DSA-44 (NIST level 2). About half the size and fees of ML-DSA-87.'),
++    'slhdsa128s': _('FIPS 205 SLH-DSA-SHA2-128s: a hash-based scheme with minimal assumptions and a 32-byte public key. '
++                    'Signing is slow in this wallet (about {sign} seconds per input) and so is creating addresses '
++                    '(about 0.25 s each). Choose it only if you want to avoid lattice assumptions.'),
++    'hybrid-mldsa87': _('Every input needs a BIP 340 Schnorr signature and an ML-DSA-87 signature: the coins stay safe if either '
++                        'secp256k1 or ML-DSA falls. The Schnorr key is m/360\'/1\'/0\'/change/index of your seed.'),
++    'hybrid-mldsa44': _('Every input needs a BIP 340 Schnorr signature and an ML-DSA-44 signature: the coins stay safe if either '
++                        'secp256k1 or ML-DSA falls.'),
++    'hybrid-slhdsa128s': _('Every input needs a BIP 340 Schnorr signature and an SLH-DSA-SHA2-128s signature. Signing takes about '
++                           '{sign} seconds per input, and creating addresses is slow.'),
++}
++
++
++def p2mr_scheme_details(scheme: str) -> str:
++    """Explanation of a wallet scheme with its sizes, for the wizard and the wallet information."""
++    witness = p2mr.estimate_witness_size(scheme)
++    vsize = p2mr.estimate_input_vsize(scheme)
++    sizes = _('Each input has a witness of {witness} bytes and weighs about {vsize} vbytes '
++              '(a Taproot key-path input is 58): spending costs about {fee} sat per input at 1 sat/vbyte.')
++    return '\n\n'.join([
++        P2MR_SCHEME_INFO[scheme].format(sign=2),
++        sizes.format(witness=f'{witness:,}', vsize=f'{vsize:,}', fee=f'{vsize:,}'),
++    ])
++
++
++class WCP2MRScheme(WalletWizardComponent):
++    def __init__(self, parent, wizard):
++        WalletWizardComponent.__init__(self, parent, wizard, title=_('Post-quantum signature scheme'))
++        self.choice_w = None
++        self._valid = True
++
++    def on_ready(self):
++        intro = ' '.join([
++            _('Coins are held in BIP 360 Pay-to-Merkle-Root outputs and spent with post-quantum signatures.'),
++            _('Test networks only (btcxtest, regtest). The scheme is chosen once, for the whole wallet.'),
++            _('It is not part of your seed: write it down with the seed, you need both to restore.'),
++        ])
++        self.layout().addWidget(WWLabel(intro))
++        if constants.net.NET_NAME == 'regtest':
++            warn_icon = QLabel()
++            warn_icon.setPixmap(read_QIcon('warning.png').pixmap(24, 24))
++            warn_text = WWLabel(_('Regtest: only a BTCX node enforces BIP 360 and the post-quantum leaf. On a plain Bitcoin Core '
++                                  'regtest node these outputs can be spent by anyone.'))
++            warn = QHBoxLayout()
++            warn.addWidget(warn_icon, 0, Qt.AlignmentFlag.AlignTop)
++            warn.addWidget(warn_text, 1)
++            self.layout().addLayout(warn)
++        choices = [ChoiceItem(key=s, label=p2mr.SCHEME_NAMES[s]) for s in p2mr.SCHEMES]
++        self.choice_w = ChoiceWidget(message=_('Signature scheme'), choices=choices, default_key=p2mr.DEFAULT_SCHEME)
++        self.layout().addWidget(self.choice_w)
++        self.details = WWLabel('')
++        self.layout().addWidget(self.details)
++        self.choice_w.itemSelected.connect(self.on_selected)
++        self.layout().addWidget(WWLabel(' '.join([
++            _('Not available for this wallet type:'),
++            _('Lightning, hardware wallets, multisig, watch-only wallets and master public keys, exporting private keys, '
++              'and signing or encrypting messages.')])))
++        self.layout().addStretch(1)
++        self.on_selected()
++
++    def on_selected(self, *args):
++        self.details.setText(p2mr_scheme_details(self.choice_w.selected_key))
++        self.on_updated()
++
++    def apply(self):
++        if self.choice_w:
++            self.wizard_data['p2mr_scheme'] = self.choice_w.selected_key
++
++
+ class WCCosignerKeystore(WalletWizardComponent):
+     def __init__(self, parent, wizard):
+         WalletWizardComponent.__init__(self, parent, wizard)
+diff --git a/tests/qt/__init__.py b/tests/qt/__init__.py
+new file mode 100644
+index 000000000..e69de29bb
+diff --git a/tests/qt/test_p2mr_gui.py b/tests/qt/test_p2mr_gui.py
+new file mode 100644
+index 000000000..63b525481
+--- /dev/null
++++ b/tests/qt/test_p2mr_gui.py
+@@ -0,0 +1,366 @@
++"""Headless smoke test of the post-quantum P2MR wallet in the Qt GUI (pytest-qt, offscreen).
++
++    QT_QPA_PLATFORM=offscreen python -m pytest tests/qt/test_p2mr_gui.py
++
++It drives the new-wallet wizard to create a P2MR wallet on regtest, opens the main window, and checks the
++address list, the address dialog, the send confirmation dialog (fee and size), the transaction dialog and
++the menus. Screenshots of the key screens are saved to $P2MR_SCREENSHOT_DIR (default /opt/cursor/artifacts)
++as electrum-p2mr-<name>.png.
++"""
++import os
++
++import pytest
++
++pytest.importorskip("PyQt6")
++pytest.importorskip("pytestqt")
++os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
++
++from PyQt6.QtCore import Qt
++from PyQt6.QtWidgets import QApplication, QLabel
++
++from electrum import constants, p2mr, util
++from electrum.address_synchronizer import TX_HEIGHT_UNCONFIRMED
++from electrum.bitcoin import address_to_script
++from electrum.daemon import Daemon
++from electrum.fee_policy import FixedFeePolicy
++from electrum.plugin import Plugins
++from electrum.simple_config import SimpleConfig
++from electrum.transaction import PartialTxOutput, Transaction
++
++SCREENSHOT_DIR = os.environ.get("P2MR_SCREENSHOT_DIR", "/opt/cursor/artifacts")
++SEED = 'north rent dawn bunker hamster invest wagon market romance pig either squeeze'
++EXTERNAL_ADDRESS = 'bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080'
++
++
++def screenshot(widget, name):
++    os.makedirs(SCREENSHOT_DIR, exist_ok=True)
++    widget.show()
++    QApplication.processEvents()
++    assert widget.grab().save(os.path.join(SCREENSHOT_DIR, f"electrum-p2mr-{name}.png"))
++
++
++@pytest.fixture(scope="module")
++def gui(tmp_path_factory):
++    from electrum.gui.qt import ElectrumGui
++    from electrum.gui.qt.util import MessageBoxMixin
++    util.AS_LIB_USER_I_WANT_TO_MANAGE_MY_OWN_ASYNCIO_LOOP = True
++    loop, stop_loop, loop_thread = util.create_and_start_event_loop()
++    constants.BitcoinRegtest.set_as_network()
++    path = tmp_path_factory.mktemp("electrum")
++    config = SimpleConfig({'electrum_path': str(path), 'offline': True, 'regtest': True, 'dont_show_testnet_warning': True})
++    config.NETWORK_SKIPMERKLECHECK = True
++    config.AUTOMATIC_CENTRALIZED_UPDATE_CHECKS = False
++    config.FEE_POLICY = 'feerate:10000'   # offline: no fee estimates, so fix 10 sat/vB
++    daemon = Daemon(config, listen_jsonrpc=False)
++    plugins = Plugins(config, 'qt')
++    gui = ElectrumGui(config=config, daemon=daemon, plugins=plugins)
++    # modal message boxes would block a headless run: record them instead
++    gui.messages = []
++    gui_mp = pytest.MonkeyPatch()
++    for name in ('show_warning', 'show_message', 'show_error', 'show_critical'):
++        gui_mp.setattr(MessageBoxMixin, name, lambda self, msg, *a, _n=name, **kw: gui.messages.append((_n, msg)))
++    yield gui
++    gui_mp.undo()
++    for w in list(gui.windows):
++        w.close()
++    plugins.stop()
++    plugins.stopped_event.wait()
++    gui.app.processEvents()
++    loop.call_soon_threadsafe(stop_loop.set_result, 1)
++    loop_thread.join(timeout=5)
++    constants.BitcoinMainnet.set_as_network()
++
++
++def click_next(qtbot, wizard):
++    qtbot.waitUntil(lambda: wizard.next_button.isEnabled(), timeout=10000)
++    qtbot.mouseClick(wizard.next_button, Qt.MouseButton.LeftButton)
++    QApplication.processEvents()
++
++
++def current_page(wizard):
++    return wizard.main_widget.currentWidget()
++
++
++def run_p2mr_wizard(qtbot, gui, *, name, scheme='mldsa44', password='pw', shots=False):
++    from electrum.gui.qt.wizard.wallet import QENewWalletWizard, WCWalletName, WCWalletType, WCKeystoreType, WCHaveSeed, \
++        WCP2MRScheme, WCWalletPassword
++    path = os.path.join(gui.config.get_datadir_wallet_path(), name)
++    wizard = QENewWalletWizard(gui.config, gui.app, gui.plugins, gui.daemon, path)
++    qtbot.addWidget(wizard)
++    qtbot.waitUntil(lambda: isinstance(current_page(wizard), WCWalletName), timeout=10000)
++    click_next(qtbot, wizard)
++    qtbot.waitUntil(lambda: isinstance(current_page(wizard), WCWalletType), timeout=10000)
++    page = current_page(wizard)
++    assert 'p2mr' in [c.key for c in page.choice_w.choices]
++    page.choice_w.select('p2mr')
++    if shots:
++        screenshot(wizard, 'wizard-wallet-type')
++    click_next(qtbot, wizard)
++    qtbot.waitUntil(lambda: isinstance(current_page(wizard), WCKeystoreType), timeout=10000)
++    page = current_page(wizard)
++    assert [c.key for c in page.choice_w.choices] == ['createseed', 'haveseed']    # no master key, no hardware
++    page.choice_w.select('haveseed')
++    click_next(qtbot, wizard)
++    qtbot.waitUntil(lambda: isinstance(current_page(wizard), WCHaveSeed), timeout=10000)
++    page = current_page(wizard)
++    page.seed_widget.seed_e.setText(SEED)
++    qtbot.waitUntil(lambda: wizard.next_button.isEnabled(), timeout=10000)
++    if shots:
++        screenshot(wizard, 'wizard-restore-seed')
++    click_next(qtbot, wizard)
++    qtbot.waitUntil(lambda: isinstance(current_page(wizard), WCP2MRScheme), timeout=10000)
++    page = current_page(wizard)
++    assert [c.key for c in page.choice_w.choices] == list(p2mr.SCHEMES)
++    assert page.choice_w.selected_key == 'mldsa87'
++    if shots:
++        screenshot(wizard, 'wizard-scheme')
++    page.choice_w.select(scheme)
++    if shots:
++        screenshot(wizard, 'wizard-scheme-selected')
++        wizard.resize(760, 860)          # tall enough to show the explanation under the choices
++        QApplication.processEvents()
++        screenshot(wizard, 'wizard-scheme-details')
++        wizard.resize(600, 400)
++    assert f"witness of {p2mr.estimate_witness_size(scheme):,} bytes" in page.details.text()
++    click_next(qtbot, wizard)
++    qtbot.waitUntil(lambda: isinstance(current_page(wizard), WCWalletPassword), timeout=10000)
++    page = current_page(wizard)
++    page.pw_layout.new_pw.setText(password)
++    page.pw_layout.conf_pw.setText(password)
++    qtbot.waitUntil(lambda: wizard.next_button.isEnabled(), timeout=10000)
++    assert wizard.next_button.text() == wizard.finish_label     # last page
++    qtbot.mouseClick(wizard.next_button, Qt.MouseButton.LeftButton)
++    QApplication.processEvents()
++    d = wizard.get_wizard_data()
++    assert d['wallet_type'] == 'p2mr' and d['p2mr_scheme'] == scheme
++    wizard.create_storage()
++    wallet = gui.daemon.load_wallet(wizard.path, password, upgrade=True)
++    return wallet
++
++
++def fund(wallet, address, value):
++    tx = p2mr.Tx(2, [p2mr.TxIn(os.urandom(32), 1)], [p2mr.TxOut(value, address_to_script(address))])
++    tx = Transaction(tx.serialize().hex())
++    wallet.adb.receive_tx_callback(tx, tx_height=TX_HEIGHT_UNCONFIRMED)
++    return tx
++
++
++def test_wizard_and_main_window(qtbot, gui):
++    from electrum.gui.qt.main_window import ElectrumWindow
++    from electrum.gui.qt.address_dialog import AddressDialog
++    wallet = run_p2mr_wizard(qtbot, gui, name='p2mr_gui_wallet', scheme='mldsa44', shots=True)
++    assert wallet.wallet_type == 'p2mr' and wallet.p2mr_scheme == 'mldsa44'
++    window = ElectrumWindow(gui, wallet)
++    gui.windows.append(window)
++    qtbot.addWidget(window)
++    window.show()
++    QApplication.processEvents()
++
++    # addresses tab: bcrt1z... P2MR addresses
++    if window.tabs.indexOf(window.addresses_tab) < 0:
++        window.toggle_tab(window.addresses_tab)
++    window.tabs.setCurrentWidget(window.addresses_tab)
++    window.address_list.update()
++    model = window.address_list.std_model
++    addresses = [model.item(r, window.address_list.Columns.ADDRESS).text() for r in range(model.rowCount())]
++    assert len(addresses) == len(wallet.get_addresses()) > 0
++    assert all(a.startswith('bcrt1z') for a in addresses)
++    screenshot(window, 'addresses')
++
++    # receive tab: P2MR address, no Lightning, with a note
++    rt = window.receive_tab
++    assert not rt.create_lightning_invoice_button.isVisible()
++    assert 'Lightning is not available' in rt.p2mr_note.text()
++    rt.receive_message_e.setText('test')
++    rt.create_invoice(False)
++    QApplication.processEvents()
++    assert rt.addr.startswith('bcrt1z')
++    window.tabs.setCurrentWidget(rt)
++    screenshot(window, 'receive')
++
++    # address details
++    out = wallet.get_p2mr_output(addresses[0])
++    d = AddressDialog(window, addresses[0])
++    from electrum.gui.qt.util import ButtonsLineEdit, ButtonsTextEdit
++    assert d.findChild(ButtonsLineEdit, 'p2mr_scheme').text() == p2mr.SCHEME_NAMES['mldsa44']
++    assert d.findChild(ButtonsLineEdit, 'p2mr_algo_id').text().startswith('0x01')
++    assert d.findChild(ButtonsLineEdit, 'p2mr_pubkey').text() == out.pubkey.hex()
++    assert d.findChild(ButtonsTextEdit, 'p2mr_leaf_script').text() == out.leaf_script.hex()
++    assert d.findChild(ButtonsLineEdit, 'p2mr_padding_script').text() == out.padding_script.hex()
++    assert d.findChild(ButtonsLineEdit, 'p2mr_merkle_root').text() == out.merkle_root.hex()
++    assert d.findChild(ButtonsLineEdit, 'p2mr_control_block').text() == out.control_block.hex()
++    assert '3,778' in d.findChild(ButtonsLineEdit, 'p2mr_size').text() and '986' in d.findChild(ButtonsLineEdit, 'p2mr_size').text()
++    screenshot(d, 'address-details')
++    d.close()
++
++    # seed dialog works for the P2MR keystore
++    from electrum.gui.qt.seed_dialog import SeedDialog
++    sd = SeedDialog(window, wallet.keystore.get_seed('pw'), wallet.keystore.get_passphrase('pw'), config=window.config,
++                    note='The seed does not include the signature scheme')
++    assert any('signature scheme' in lbl.text() for lbl in sd.findChildren(QLabel))
++    sd.close()
++
++    # unsupported features are disabled, not crashing
++    assert not window.sign_verify_message_menu.isEnabled()
++    assert not window.encrypt_message_menu.isEnabled()
++    assert not window.export_menu.isEnabled()
++    assert not window.import_privkey_menu.isVisible()
++    assert not window.lightning_button.isVisible()
++    assert window.p2mr_pool_menu.isVisible()
++    assert wallet.can_have_lightning() is False
++
++    # wallet information
++    from electrum.gui.qt.wallet_info_dialog import WalletInfoDialog
++    info = WalletInfoDialog(window, window=window)
++    assert any('ML-DSA-44' in lbl.text() for lbl in info.findChildren(QLabel))
++    screenshot(info, 'wallet-info')
++    info.close()
++
++    # fund two addresses, then the send confirmation dialog: the fee and size reflect the PQ inputs
++    fund(wallet, addresses[0], 400_000)
++    fund(wallet, addresses[1], 400_000)
++    window.send_tab.payto_e.setText(EXTERNAL_ADDRESS)
++    from electrum.gui.qt.confirm_tx_dialog import ConfirmTxDialog
++    outputs = [PartialTxOutput.from_address_and_value(EXTERNAL_ADDRESS, 500_000)]
++
++    def make_tx(fee_policy, *, confirmed_only=False, base_tx=None):
++        return wallet.make_unsigned_transaction(fee_policy=fee_policy, coins=wallet.get_spendable_coins(None, confirmed_only=False),
++                                                outputs=outputs, base_tx=base_tx)
++    cd = ConfirmTxDialog(window=window, make_tx=make_tx, output_value=500_000, payee_outputs=outputs)
++    qtbot.waitUntil(lambda: cd.tx is not None, timeout=10000)
++    cd.update()
++    assert len(cd.tx.inputs()) == 2
++    size = cd.tx.estimated_size()
++    assert 2 * 986 <= size <= 2 * 986 + 150          # ML-DSA-44: ~986 vB per input
++    assert f"{size}" in cd.size_label.text()
++    assert 'post-quantum input' in cd.message_label.text() and 'ML-DSA-44' in cd.message_label.text()
++    assert cd.tx.get_fee() >= size                  # at least 1 sat/vB: about 2 kvB of fee
++    screenshot(cd, 'send-confirm')
++    # sign it, and look at the transaction dialog
++    wallet.sign_transaction(cd.tx, 'pw')
++    tx = cd.tx
++    cd.close()
++    assert tx.is_complete()
++    from electrum.gui.qt.transaction_dialog import TxDialog
++    td = TxDialog(tx, parent=window, prompt_if_unsaved=False, prompt_if_complete_unsaved=False, external_keypairs=None, invoice=None, on_closed=None)
++    td.show()
++    QApplication.processEvents()
++    assert td.pq_label.isVisible() or td.pq_label.text()
++    assert 'ML-DSA-44' in td.pq_label.text() and '3,778 bytes each' in td.pq_label.text()
++    assert 'weight' in td.size_label.text()
++    assert 'PQ witness 3,778 bytes' in td.io_widget.inputs_textedit.toPlainText()
++    screenshot(td, 'transaction')
++    td.close()
++    window.close()
++
++
++def test_pool_locked_notice(qtbot, gui):
++    from electrum.gui.qt.main_window import ElectrumWindow
++    wallet = run_p2mr_wallet_cached(qtbot, gui)
++    window = ElectrumWindow(gui, wallet)
++    gui.windows.append(window)
++    qtbot.addWidget(window)
++    window.show()
++    # use up the pool: the last address is used and deeply confirmed
++    last = wallet.get_receiving_addresses()[-1]
++    tx = fund(wallet, last, 10_000)
++    wallet.adb.receive_tx_callback(tx, tx_height=10)
++    wallet.adb.receive_history_callback(last, [(tx.txid(), 10)], {})
++    wallet.db.put('stored_height', 1000)
++    window.tabs.setCurrentWidget(window.receive_tab)
++    window.update_tabs()
++    assert wallet.p2mr_pool_needs_unlock()
++    assert window.receive_tab.p2mr_pool_box.isVisible()
++    assert 'unlock to extend the address pool' in window.receive_tab.p2mr_pool_notice.text()
++    assert '0 receiving addresses left past the last used one' in window.receive_tab.p2mr_pool_notice.text()
++    if window.tabs.indexOf(window.addresses_tab) < 0:
++        window.toggle_tab(window.addresses_tab)
++    window.tabs.setCurrentWidget(window.addresses_tab)
++    window.address_list.update()
++    assert 'unlock to extend it' in window.address_list.num_addr_label.text()
++    window.tabs.setCurrentWidget(window.receive_tab)
++    screenshot(window, 'pool-locked')
++    # the action asks for the password and extends the pool
++    n = len(wallet.get_receiving_addresses())
++    window.password_dialog = lambda *a, **kw: 'pw'
++    window.extend_p2mr_address_pool()
++    qtbot.waitUntil(lambda: len(wallet.get_receiving_addresses()) > n and not wallet.p2mr_pool_needs_unlock(), timeout=20000)
++    qtbot.waitUntil(lambda: not window.receive_tab.p2mr_pool_box.isVisible(), timeout=20000)
++    window.close()
++
++
++def run_p2mr_wallet_cached(qtbot, gui):
++    return run_p2mr_wizard(qtbot, gui, name='p2mr_gui_wallet_2', scheme='mldsa44')
++
++
++def test_psbt_v2_import_sign_in_transaction_dialog(qtbot, gui):
++    """A PSBT as the BTCX node creates it (version 2) is imported, signed and finalized in the transaction dialog."""
++    import base64
++    from electrum.gui.qt.main_window import ElectrumWindow
++    from electrum.gui.qt.transaction_dialog import TxDialog
++    from electrum.transaction import tx_from_any
++    from tests.test_p2mr_wallet import psbt_v0_to_v2
++    wallet = run_p2mr_wizard(qtbot, gui, name='p2mr_gui_wallet_psbt', scheme='hybrid-mldsa44')
++    window = ElectrumWindow(gui, wallet)
++    gui.windows.append(window)
++    qtbot.addWidget(window)
++    window.show()
++    addresses = wallet.get_receiving_addresses()
++    fund(wallet, addresses[0], 700_000)
++    unsigned = wallet.make_unsigned_transaction(
++        outputs=[PartialTxOutput.from_address_and_value(EXTERNAL_ADDRESS, 300_000)],
++        fee_policy=FixedFeePolicy(30_000))
++    psbt_v0 = unsigned.serialize()
++    assert base64.b64decode(psbt_v0)[:5] == b'psbt\xff'
++    psbt_v2 = base64.b64encode(psbt_v0_to_v2(base64.b64decode(psbt_v0))).decode()
++    assert psbt_v2 != psbt_v0
++    tx = tx_from_any(psbt_v2)
++    td = TxDialog(tx, parent=window, prompt_if_unsaved=False, prompt_if_complete_unsaved=False,
++                  external_keypairs=None, invoice=None, on_closed=None)
++    td.show()
++    QApplication.processEvents()
++    assert not tx.is_complete()
++    assert td.sign_button.isEnabled()                   # the wallet recognises its P2MR input
++    assert 'Hybrid Schnorr + ML-DSA-44' in td.pq_label.text()
++    assert 'estimated' in td.io_widget.inputs_textedit.toPlainText()    # unsigned: the witness size is an estimate
++    screenshot(td, 'transaction-unsigned-psbt')
++    window.password_dialog = lambda *a, **kw: 'pw'
++    td.sign()
++    qtbot.waitUntil(lambda: td.tx.is_complete(), timeout=30000)
++    QApplication.processEvents()
++    assert not td.sign_button.isEnabled()
++    assert 'estimated' not in td.io_widget.inputs_textedit.toPlainText()
++    raw = td.tx.serialize()
++    assert Transaction(raw).inputs()[0].witness_elements()[-2] == wallet.get_p2mr_output(addresses[0]).leaf_script
++    td.close()
++    window.close()
++
++
++def test_regtest_and_slhdsa_warnings(qtbot, gui):
++    from electrum.gui.qt.main_window import ElectrumWindow
++    wallet = run_p2mr_wizard(qtbot, gui, name='p2mr_gui_wallet_slh', scheme='slhdsa128s')   # slow: SLH-DSA keygen
++    assert wallet.p2mr_scheme == 'slhdsa128s'
++    window = ElectrumWindow(gui, wallet)
++    gui.windows.append(window)
++    qtbot.addWidget(window)
++    gui.messages.clear()
++    window.warn_if_p2mr()
++    kind, text = gui.messages[-1]
++    assert kind == 'show_warning'
++    assert 'only a BTCX node enforces BIP 360' in text and 'anyone' in text
++    assert 'SLH-DSA signing is slow' in text
++    assert 'Lightning' in text and 'hardware wallets' in text and 'watch-only' in text
++    window.close()
++
++
++def test_wizard_hides_p2mr_on_other_networks(qtbot, gui):
++    from electrum.gui.qt.wizard.wallet import QENewWalletWizard, WCWalletType
++    for net in (constants.BitcoinMainnet, constants.BitcoinTestnet, constants.BitcoinSignet):
++        net.set_as_network()
++        try:
++            wizard = QENewWalletWizard(gui.config, gui.app, gui.plugins, gui.daemon, os.path.join(gui.config.get_datadir_wallet_path(), 'x'))
++            qtbot.addWidget(wizard)
++            page = WCWalletType(wizard.main_widget, wizard)
++            assert 'p2mr' not in [c.key for c in page.choice_w.choices], net.NET_NAME
++        finally:
++            constants.BitcoinRegtest.set_as_network()
+-- 
+2.43.0
+

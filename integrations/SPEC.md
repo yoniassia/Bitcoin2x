@@ -15,6 +15,12 @@ against those vectors, and CI checks the reference against a real BTCX node.
 **Status: draft.** Anything below may change before a BIP is written. Nothing
 here is part of BIP 360.
 
+**v3 additions (5 Dec 2026, draft)**, used by the Sparrow and Electrum GUI
+patches: SLH-DSA-SHA2-128s as an opt-in wallet algorithm, the hybrid template
+(section 2.1), named wallet schemes and their sizes (section 5), how wallets
+use the node's PSBT records (section 6) and the address pool a wallet without
+xpubs needs (section 3.1). Nothing in v2 changed; every v2 vector still holds.
+
 **v2 (4 Dec 2026)** follows two node changes. The key push in a 0xc2 leaf is now
 `algorithm ID || public key`, so every address and vector changed. btcxtest was
 relaunched as a BIP 325 signet with its own genesis block. v1 addresses and the
@@ -71,6 +77,29 @@ Spend witness: `[signature, key_leaf, control_block]` with
 `createp2mraddress '[{"script":"<key_leaf>","leaf_version":194},{"script":"<pad_leaf>","leaf_version":192}]'`
 on a BTCX node returns the same address; the e2e test checks this.
 
+### 2.1 The hybrid output (draft v3)
+
+Same tree shape, but the key leaf (still version `0xc2`) requires a BIP 340
+Schnorr signature **and** a post-quantum one, so the coins stay safe if either
+secp256k1 or the post-quantum scheme falls:
+
+    <xonly_pubkey> OP_CHECKSIGVERIFY <algo_id || pq_pubkey> OP_CHECKSIGPQ
+    20 <32-byte x-only key> ad 4d <len> <algo_id || pq_pubkey> bb      (ML-DSA keys)
+
+The padding leaf is derived from this leaf's hash exactly as above. Both
+signatures commit to the same BIP 341/342 message with this leaf's hash. Spend
+witness: `[pq_signature, schnorr_signature, key_leaf, control_block]` (the
+Schnorr signature is popped first). This is the order the node's
+`p2mrfinalizepsbt` produces when the leaf's keys are listed in script order.
+
+The Schnorr key is BIP 32 from the same root seed at
+`m/360'/coin'/account'/change/index` (coin type 1 on every test network), used
+as an x-only key without a Taproot tweak. The post-quantum key is the
+BTCX/PQHD/v1 key for the same algorithm, account, change and index.
+`vectors/btcx-wallet-vectors.json` has hybrid vectors (`hybrid`), and the e2e
+test spends hybrid outputs signed both by the reference and by the node's PSBT
+RPCs.
+
 ## 3. Keys
 
 Algorithms, selected by the ID byte in front of the key (consensus fails a known
@@ -81,7 +110,7 @@ non-standard, so wallets must not use one):
 |---|---|---|---|---|---|
 | `0x02` | `mldsa87` | FIPS 204 ML-DSA-87, CNSA 2.0 | 2592 B | 4627 B | yes, the only default |
 | `0x01` | `mldsa44` | FIPS 204 ML-DSA-44 | 1312 B | 2420 B | |
-| `0x03` | `slhdsa128s` | FIPS 205 SLH-DSA-SHA2-128s | 32 B | 7856 B | not in wallet profile v2 |
+| `0x03` | `slhdsa128s` | FIPS 205 SLH-DSA-SHA2-128s | 32 B | 7856 B | opt-in from draft v3 (slow to sign) |
 
 When reading a leaf, take the algorithm from the ID, never from the key size.
 
@@ -89,6 +118,14 @@ A key is generated from a 32-byte seed exactly as the node's `pqkeygen`:
 
     xi = SHAKE256("BTCX/pqc/keygen/v1" || algo_id || seed, 32)   # algo_id 0x01 ML-DSA-44, 0x02 ML-DSA-87
     (pk, sk) = ML-DSA.KeyGen_internal(xi)
+
+    xi = SHAKE256("BTCX/pqc/keygen/v1" || 0x03 || seed, 48)       # SLH-DSA-SHA2-128s
+    (pk, sk) = slh_keygen_internal(SK.seed = xi[0:16], SK.prf = xi[16:32], PK.seed = xi[32:48])
+
+SLH-DSA signs deterministically (`opt_rand = PK.seed`), pure mode, empty
+context. [`_reference/slhdsa_sha2_128s.py`](_reference/slhdsa_sha2_128s.py)
+is a standard-library Python implementation that matches the node byte for
+byte (key generation about 0.25 s, signing about 2 s).
 
 ### HD derivation (BTCX/PQHD/v1)
 
@@ -103,6 +140,16 @@ reveals nothing about its post-quantum keys. There are no "xpubs": a watch-only
 wallet needs the list of public keys or addresses.
 
 Gap limit: as BIP 44 (20), over `change` 0 (receive) and 1 (change).
+
+### 3.1 Address pool (draft v3)
+
+Without xpubs a wallet cannot derive new addresses while its seed is
+encrypted. Wallets therefore derive a pool of addresses when the seed is
+available (at creation, and whenever the user enters the password to sign) and
+store only the addresses (32-byte Merkle roots), never per-address secrets.
+When the pool runs low the wallet tells the user to unlock it; it must never
+hand out an address it has not derived from the seed. The GUI patches keep at
+least twice the gap limit ahead of the last used index.
 
 ## 4. Signing
 
@@ -127,15 +174,46 @@ signatures byte-identical to the node's.
 Block weight and standardness limits are unchanged, so fee estimation must use
 the real witness size.
 
-## 6. What is not specified yet
+Wallet schemes (draft v3), the names the GUI patches use, with the size of one
+input (`vectors/btcx-wallet-vectors.json`, `input_size`; the e2e test checks
+them against mined transactions):
 
-Output descriptors
-(`p2mr(...)`), multi-key and hybrid (Schnorr + PQ) templates, hardware-wallet
-key export, and SLH-DSA in wallets. PSBT support exists on the node as
-proprietary `btcx` input records (type `0xFC`): subtype `0x00` maps a control
-block to `leaf_script || leaf_version`, subtype `0x01` maps
+| Scheme | Leaf | Witness | Input vsize |
+|---|---|---|---|
+| `mldsa87` (default) | `<0x02 \|\| pk> OP_CHECKSIGPQ` | 7,265 B | 1,858 vB |
+| `mldsa44` | `<0x01 \|\| pk> OP_CHECKSIGPQ` | 3,778 B | 986 vB |
+| `slhdsa128s` | `<0x03 \|\| pk> OP_CHECKSIGPQ` | 7,930 B | 2,024 vB |
+| `hybrid-mldsa87` | `<x> OP_CHECKSIGVERIFY <0x02 \|\| pk> OP_CHECKSIGPQ` | 7,364 B | 1,882 vB |
+| `hybrid-mldsa44` | `<x> OP_CHECKSIGVERIFY <0x01 \|\| pk> OP_CHECKSIGPQ` | 3,877 B | 1,011 vB |
+| `hybrid-slhdsa128s` | `<x> OP_CHECKSIGVERIFY <0x03 \|\| pk> OP_CHECKSIGPQ` | 8,029 B | 2,049 vB |
+
+A wallet holds one scheme; its coins all use it.
+
+## 6. PSBT (draft v3)
+
+The node keeps P2MR leaves in proprietary input records (type `0xFC`,
+identifier `btcx`): subtype `0x00` maps a control block to
+`leaf_script || leaf_version`, subtype `0x01` maps
 `leaf_hash || SHA256(key element)` to a signature, with the
 `p2mrupdatepsbt` / `p2mrsignpsbt` / `p2mrfinalizepsbt` RPCs
-([docs/btcx-pq-leaf.md#psbt](../docs/btcx-pq-leaf.md#psbt)); the wallet ports
-here do not read or write those records yet. Proposals welcome in
+([docs/btcx-pq-leaf.md#psbt](../docs/btcx-pq-leaf.md#psbt)). The key element
+is `algo_id || pq_pubkey` for the post-quantum key and the 32-byte x-only key
+for the Schnorr key of a hybrid leaf. Wallets:
+
+* write a `0x00` leaf record for every P2MR input they own in a PSBT they
+  create or export (the updater role), plus `PSBT_IN_WITNESS_UTXO` for every
+  input, because the signature message commits to all spent outputs;
+* sign by adding `0x01` records (the signer role) and, when they hold all of a
+  leaf's keys, finalize to `PSBT_IN_FINAL_SCRIPTWITNESS` and drop their `btcx`
+  records, as `p2mrfinalizepsbt` does;
+* read PSBT version 0 and version 2 (BIP 370). Bitcoin Core, and so the BTCX
+  node, creates version 2 by default (`createpsbt`, `walletcreatefundedpsbt`);
+  `p2mrupdatepsbt`, `p2mrsignpsbt` and `p2mrfinalizepsbt` accept both;
+* keep records they do not understand.
+
+## 7. What is not specified yet
+
+Output descriptors (`p2mr(...)`), multi-key templates, hardware-wallet key
+export, and watch-only P2MR wallets (they need a list of addresses, not an
+xpub). Proposals welcome in
 [GitHub issues](https://github.com/yoniassia/Bitcoin2x/issues).
