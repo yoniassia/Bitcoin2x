@@ -1,0 +1,192 @@
+From e5092784290fb4b4cc955a41d1f984e03322f265 Mon Sep 17 00:00:00 2001
+From: yoniassia <2175033+yoniassia@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 14:06:33 +0000
+Subject: [PATCH] Unlock once per signing session, keep the send form's tab
+ order
+
+Signing an encrypted wallet's transaction disables the Sign button while the
+wallet is decrypted and signed, and keeps the decrypted copy until the PSBT is
+finalized or the tab closes, so a second click (easy while slow post-quantum
+signatures are made) no longer asks for the password again.
+
+Typing a recipient address no longer moves focus to the label as soon as the
+address is valid; the next Tab did, so it skipped past the label into the
+amount. Addresses filled in from elsewhere still move focus on.
+---
+ .../transaction/HeadersController.java        | 38 +++++++++++++++++++
+ .../sparrow/wallet/PaymentController.java     |  5 ++-
+ .../sparrow/wallet/P2MRGuiTest.java           | 33 ++++++++++++++++
+ 3 files changed, 75 insertions(+), 1 deletion(-)
+
+diff --git a/src/main/java/com/sparrowwallet/sparrow/transaction/HeadersController.java b/src/main/java/com/sparrowwallet/sparrow/transaction/HeadersController.java
+index a01230fc..7c3bda6d 100644
+--- a/src/main/java/com/sparrowwallet/sparrow/transaction/HeadersController.java
++++ b/src/main/java/com/sparrowwallet/sparrow/transaction/HeadersController.java
+@@ -247,6 +247,11 @@ public class HeadersController extends TransactionFormController implements Init
+     @FXML
+     private Button signButton;
+ 
++    private boolean unlockingForSigning;
++
++    //The decrypted copy of the signing wallet, held from the first unlock until the PSBT is finalized or the tab closes
++    private Wallet unlockedSigningWallet;
++
+     @FXML
+     private HBox broadcastButtonBox;
+ 
+@@ -1275,6 +1280,11 @@ public class HeadersController extends TransactionFormController implements Init
+     }
+ 
+     public void signPSBT(ActionEvent event) {
++        //A second click while the wallet is being unlocked or signing would ask for the password again
++        if(unlockingForSigning) {
++            return;
++        }
++
+         signSoftwareKeystores();
+         signDeviceKeystores();
+     }
+@@ -1292,10 +1302,17 @@ public class HeadersController extends TransactionFormController implements Init
+             return;
+         }
+ 
++        if(unlockedSigningWallet != null && unlockedSigningWallet.getFullName().equals(headersForm.getSigningWallet().getFullName())) {
++            signUnencryptedKeystores(unlockedSigningWallet);
++            return;
++        }
++
+         Wallet copy = headersForm.getSigningWallet().copy();
+         String walletId = headersForm.getAvailableWallets().get(headersForm.getSigningWallet()).getWalletId(headersForm.getSigningWallet());
+ 
+         if(copy.isEncrypted()) {
++            unlockingForSigning = true;
++            signButton.setDisable(true);
+             WalletPasswordDialog dlg = new WalletPasswordDialog(copy.getMasterName(), WalletPasswordDialog.PasswordRequirement.LOAD);
+             dlg.initOwner(signButton.getScene().getWindow());
+             Optional<SecureString> password = dlg.showAndWait();
+@@ -1304,20 +1321,39 @@ public class HeadersController extends TransactionFormController implements Init
+                 decryptWalletService.setOnSucceeded(workerStateEvent -> {
+                     EventManager.get().post(new StorageEvent(walletId, TimedEvent.Action.END, "Done"));
+                     Wallet decryptedWallet = decryptWalletService.getValue();
++                    //Kept for the rest of this signing session, so signing again in this tab does not ask for the password again
++                    clearUnlockedSigningWallet();
++                    unlockedSigningWallet = decryptedWallet;
+                     signUnencryptedKeystores(decryptedWallet);
++                    endUnlockingForSigning();
+                 });
+                 decryptWalletService.setOnFailed(workerStateEvent -> {
+                     EventManager.get().post(new StorageEvent(walletId, TimedEvent.Action.END, "Failed"));
++                    endUnlockingForSigning();
+                     AppServices.showErrorDialog("Incorrect Password", decryptWalletService.getException().getMessage());
+                 });
+                 EventManager.get().post(new StorageEvent(walletId, TimedEvent.Action.START, "Decrypting wallet..."));
+                 decryptWalletService.start();
++            } else {
++                endUnlockingForSigning();
+             }
+         } else {
+             signUnencryptedKeystores(copy);
+         }
+     }
+ 
++    private void endUnlockingForSigning() {
++        unlockingForSigning = false;
++        signButton.setDisable(false);
++    }
++
++    private void clearUnlockedSigningWallet() {
++        if(unlockedSigningWallet != null) {
++            unlockedSigningWallet.clearPrivate();
++            unlockedSigningWallet = null;
++        }
++    }
++
+     private void signUnencryptedKeystores(Wallet unencryptedWallet) {
+         try {
+             Map<PSBTInput, WalletNode> signingNodes = unencryptedWallet.getSigningNodes(headersForm.getPsbt());
+@@ -1688,6 +1724,7 @@ public class HeadersController extends TransactionFormController implements Init
+ 
+     @Override
+     public void close() {
++        clearUnlockedSigningWallet();
+         super.close();
+         if(transactionMempoolService != null) {
+             transactionMempoolService.cancel();
+@@ -1926,6 +1963,7 @@ public class HeadersController extends TransactionFormController implements Init
+     @Subscribe
+     public void psbtFinalized(PSBTFinalizedEvent event) {
+         if(event.getPsbt().equals(headersForm.getPsbt())) {
++            clearUnlockedSigningWallet();
+             updateEditable(headersForm.isEditable());
+             learnSilentPaymentAddresses(headersForm.getSigningWallet(), headersForm.getPsbt());
+             if(headersForm.getSigningWallet() != null) {
+diff --git a/src/main/java/com/sparrowwallet/sparrow/wallet/PaymentController.java b/src/main/java/com/sparrowwallet/sparrow/wallet/PaymentController.java
+index 9aa04bfc..81bb32bf 100644
+--- a/src/main/java/com/sparrowwallet/sparrow/wallet/PaymentController.java
++++ b/src/main/java/com/sparrowwallet/sparrow/wallet/PaymentController.java
+@@ -264,7 +264,10 @@ public class PaymentController extends WalletFormController implements Initializ
+                     if(walletNode != null) {
+                         consolidationNodeProperty.set(walletNode);
+                     }
+-                    label.requestFocus();
++                    //Only move on for an address filled in from elsewhere; while the user is typing, focus stays put so Tab goes to the label
++                    if(!address.isFocused()) {
++                        label.requestFocus();
++                    }
+                 } catch(Exception e) {
+                     //ignore, not an address
+                 }
+diff --git a/src/test/java/com/sparrowwallet/sparrow/wallet/P2MRGuiTest.java b/src/test/java/com/sparrowwallet/sparrow/wallet/P2MRGuiTest.java
+index d697ae0e..0a636516 100644
+--- a/src/test/java/com/sparrowwallet/sparrow/wallet/P2MRGuiTest.java
++++ b/src/test/java/com/sparrowwallet/sparrow/wallet/P2MRGuiTest.java
+@@ -52,6 +52,10 @@ public class P2MRGuiTest {
+             Platform.startup(() -> future.complete(null));
+             future.get(30, TimeUnit.SECONDS);
+             Platform.setImplicitExit(false);
++            if(AppServices.get() == null) {
++                //The send view looks up open wallets; no application window is needed for that
++                AppServices.initialize(null);
++            }
+             started = true;
+         }
+     }
+@@ -183,6 +187,35 @@ public class P2MRGuiTest {
+         snapshot(root, "sparrow-settings-p2mr");
+     }
+ 
++    @Test
++    public void sendViewTabOrderReachesLabelThenAmount() throws Exception {
++        Wallet wallet = createWallet(P2MRScheme.MLDSA44);
++        Storage storage = new Storage(PersistenceType.DB, home.resolve("p2mr-send.mv.db").toFile());
++        WalletForm walletForm = onFx(() -> new WalletForm(storage, wallet));
++        WalletFormController[] controller = new WalletFormController[1];
++        Parent root = load("wallet/send.fxml", controller, walletForm);
++        String payTo = wallet.getFreshNode(KeyPurpose.CHANGE).getAddress().toString();
++
++        //Typing an address that becomes valid must not move focus, or the next Tab skips past the label into the amount
++        String focused = onFx(() -> {
++            javafx.scene.control.TextField address = (javafx.scene.control.TextField)root.lookup("#address");
++            address.requestFocus();
++            for(int i = 1; i <= payTo.length(); i++) {
++                address.setText(payTo.substring(0, i));
++            }
++            return root.getScene().getFocusOwner().getId();
++        });
++        Assertions.assertEquals("address", focused);
++        Assertions.assertEquals("label", onFx(() -> pressTab(root)));
++        Assertions.assertEquals("amount", onFx(() -> pressTab(root)));
++    }
++
++    private static String pressTab(Parent root) {
++        javafx.scene.Node owner = root.getScene().getFocusOwner();
++        javafx.event.Event.fireEvent(owner, new javafx.scene.input.KeyEvent(javafx.scene.input.KeyEvent.KEY_PRESSED, "", "", javafx.scene.input.KeyCode.TAB, false, false, false, false));
++        return root.getScene().getFocusOwner().getId();
++    }
++
+     @Test
+     public void settingsViewHidesP2MROnMainnet() throws Exception {
+         Network.set(Network.MAINNET);
+-- 
+2.43.0
+

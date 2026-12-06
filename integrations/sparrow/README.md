@@ -10,7 +10,7 @@ end to end in CI for all six schemes.
 |---|---|
 | Upstream | [sparrowwallet/sparrow](https://github.com/sparrowwallet/sparrow), [sparrowwallet/drongo](https://github.com/sparrowwallet/drongo) (both Apache-2.0) |
 | Base commits | sparrow `c82fe34e`, drongo `aa75a9b8` (2 Dec / 23 Nov 2026) |
-| Patches | [`drongo/patches/`](drongo/patches/) (0001 network and addresses, 0002 wallets), [`patches/`](patches/) (0001 network option, 0002 GUI) |
+| Patches | [`drongo/patches/`](drongo/patches/) (0001 network and addresses, 0002 wallets), [`patches/`](patches/) (0001 network option, 0002 GUI, 0003 signing and send form fixes) |
 | Draft upstream PRs | [drongo/PR.md](drongo/PR.md), [PR.md](PR.md) |
 | Wallet rules | [../SPEC.md](../SPEC.md) (draft v3) |
 
@@ -32,6 +32,12 @@ only be created on `btcxtest` and `regtest`.
 | PSBT | Save/Load Transaction, *Open Transaction → From Text* | loads v0 and v2 (the node's default); created as v2 and saved as v0, as upstream Sparrow does; P2MR inputs carry the BTCX `btcx` leaf and signature records the node's `p2mrupdatepsbt` / `p2mrsignpsbt` / `p2mrfinalizepsbt` use, kept even when xpubs are left out, so PSBTs go both ways between Sparrow and the node |
 | Transaction view | input detail | "P2MR Schnorr + ML-DSA-44: 2/2 signatures, witness 3,877 bytes" |
 | Safety checks | Cormorant | refuses to serve P2MR wallets from a node whose `getdeploymentinfo` does not show `p2mr` active |
+
+Patch 0003 has two general fixes from the regtest click-through: signing an encrypted
+wallet's transaction disables *Sign* while the wallet is unlocked and signed and keeps the
+unlocked copy until the PSBT is finalized or the tab closes, so the password is asked once per
+signing session; and typing a recipient address no longer moves focus to *Label* as soon as the
+address is valid, so Tab goes Pay to → Label → Amount (`sendViewTabOrderReachesLabelThenAmount`).
 
 Not available for P2MR wallets, with a message saying so: output descriptors
 (none exist for P2MR yet; the settings show `p2mr(<scheme>,<keystore>)` as a
@@ -63,7 +69,7 @@ Needs JDK 25 (Temurin 25 works) and, for the GUI test, a display (Xvfb is fine).
     cd /tmp/work/sparrow
     git submodule update --init lark
     rm -rf drongo && cp -r /tmp/work/drongo drongo       # the patched library replaces the submodule
-    ./gradlew :test                                      # 507 tests; the GUI smoke test skips without a display
+    ./gradlew :test                                      # 508 tests; the GUI smoke test skips without a display
     xvfb-run -a ./gradlew :test --tests '*P2MR*'         # P2MR tests including the headless GUI smoke test
 
 New tests:
@@ -75,10 +81,10 @@ New tests:
   wallet's PSBT from a decrypted copy, leaf key parsing.
 * Sparrow `P2MRPersistenceTest` (2): scheme and per-address keys survive the
   database, pool top-up from a decrypted copy, the transaction view text.
-* Sparrow `P2MRGuiTest` (3, headless JavaFX): loads the real settings and
+* Sparrow `P2MRGuiTest` (4, headless JavaFX): loads the real settings and
   receive views with their controllers; checks the P2MR script type is offered
   on regtest and not on mainnet, the scheme choice and warnings, and the
-  receive view's address and post-quantum details. It saves snapshots to
+  receive view's address and post-quantum details, and the send view's tab order. It saves snapshots to
   `build/p2mr-screenshots/`.
 * End to end (`integrations/tools/e2e/run_e2e.py --drongo-classpath …`, check
   `drongo-wallet`): for each of the six schemes, Sparrow's wallet layer gives

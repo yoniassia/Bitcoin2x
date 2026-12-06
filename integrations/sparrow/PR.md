@@ -36,6 +36,11 @@ enforces BIP 360 from block 1) and on `regtest` against a local BTCX node:
 Message signing, wallet export, extra accounts, PayNyms, hardware wallets,
 multisig and watch-only P2MR wallets are not available, and the UI says so.
 
+A separate small commit fixes two things found while testing, useful for any wallet: the
+password is asked once per signing session (Sign is disabled while the wallet is unlocked and
+signed, and the unlocked copy is kept until the PSBT is finalized), and typing a recipient
+address no longer moves focus to the label, which made Tab skip into the amount field.
+
 ## Design notes
 
 * **No xpubs.** Post-quantum keys come from the seed with a hash-only
@@ -63,7 +68,7 @@ multisig and watch-only P2MR wallets are not available, and the UI says so.
   the script type is offered on regtest but not mainnet, the scheme choice and
   warnings, and the receive view's address and post-quantum details. It skips
   without a display.
-* All 507 tests pass; drongo's 665 too.
+* All 508 tests pass; drongo's 665 too.
 * Manually on a Linux desktop against a BTCX regtest node: created a hybrid
   ML-DSA-44 wallet, received 1.5 BTC, sent 0.5 BTC (node accepted and mined the
   1,095 vB transaction, witness `[2420, 64, 1351, 33]` bytes), and signed and
