@@ -1,11 +1,23 @@
 # BIP 360 P2MR (post-quantum) wallets on BTCX test networks
 
-**Draft, test networks only.** This is for review and discussion; I don't
+**Draft for [sparrowwallet/sparrow](https://github.com/sparrowwallet/sparrow), test networks
+only.** Three commits on `master` at `c82fe34e`. This is for review and discussion; I don't
 expect it to be merged while BIP 360 is a proposal and the post-quantum leaf
 (`OP_CHECKSIGPQ`, leaf version 0xc2) exists only on the BTCX test network.
 Depends on the drongo PR (BIP 360 P2MR library support).
 
-## What
+## Motivation
+
+BIP 360 (Pay-to-Merkle-Root) removes Taproot's key path, so coins expose no public key until
+they are spent, which protects coins at rest from a future quantum computer. Spending still needs
+a signature a quantum computer cannot forge. The BTCX test network adds `OP_CHECKSIGPQ` in
+tapscript leaf version `0xc2` with NIST post-quantum signatures, ML-DSA-44/87 (FIPS 204) and
+SLH-DSA-SHA2-128s (FIPS 205), so a wallet can lock coins to a post-quantum key (optionally with a
+Schnorr key as well) and spend them today, on coins without value. This PR lets people try that in
+a real desktop wallet, which is where the design questions (fees for 1-2 kvB inputs, wallets
+without xpubs, PSBTs carrying script leaves) show up.
+
+## Scope
 
 Lets Sparrow hold single key **BIP 360 Pay-to-Merkle-Root** wallets whose
 addresses lock to post-quantum keys, on `btcxtest` (a BIP 325 signet that
@@ -33,10 +45,16 @@ enforces BIP 360 from block 1) and on `regtest` against a local BTCX node:
 * The transaction view describes P2MR inputs ("P2MR Schnorr + ML-DSA-44: 2/2
   signatures, witness 3,877 bytes").
 
-Message signing, wallet export, extra accounts, PayNyms, hardware wallets,
-multisig and watch-only P2MR wallets are not available, and the UI says so.
+## Disabled for post-quantum wallets
 
-A separate small commit fixes two things found while testing, useful for any wallet: the
+Message signing, wallet export, extra accounts, output descriptor editing and QR, PayNyms,
+hardware wallets (connected and airgapped), multisig and watch-only P2MR wallets are not
+available, and the UI says why instead of failing. P2MR wallets cannot be created on mainnet,
+testnet, testnet4 or signet.
+
+## Usability fixes
+
+A separate small commit (0003) fixes two things found while testing, useful for any wallet: the
 password is asked once per signing session (Sign is disabled while the wallet is unlocked and
 signed, and the unlocked copy is kept until the PSBT is finalized), and typing a recipient
 address no longer moves focus to the label, which made Tab skip into the amount field.
@@ -66,14 +84,27 @@ address no longer moves focus to the label, which made Tab skip into the amount 
 * `P2MRGuiTest` (headless JavaFX, `xvfb-run -a ./gradlew :test --tests '*P2MRGuiTest'`):
   loads the real settings and receive views with their controllers and checks
   the script type is offered on regtest but not mainnet, the scheme choice and
-  warnings, and the receive view's address and post-quantum details. It skips
-  without a display.
-* All 508 tests pass; drongo's 665 too.
+  warnings, the receive view's address and post-quantum details, and the send
+  view's tab order. It skips without a display.
+* Result: all 508 tests pass (Xvfb), and drongo's 665.
 * Manually on a Linux desktop against a BTCX regtest node: created a hybrid
   ML-DSA-44 wallet, received 1.5 BTC, sent 0.5 BTC (node accepted and mined the
   1,095 vB transaction, witness `[2420, 64, 1351, 33]` bytes), and signed and
-  broadcast a PSBT v2 created by the node. Steps:
+  broadcast a PSBT v2 created by the node; later a two-input spend, with one
+  password prompt per signing. Steps:
   https://github.com/yoniassia/Bitcoin2x/blob/master/integrations/sparrow/README.md
+
+## Known gaps
+
+* No output descriptor for P2MR (none is specified): no wallet export or
+  import, and a wallet is restored from its seed by choosing the same scheme.
+* Single key only (one post-quantum key, or a hybrid Schnorr + post-quantum
+  leaf); no multisig or miniscript P2MR wallets, no hardware wallets.
+* The address pool grows only while the seed is decrypted; if every derived
+  address is used and the wallet stays locked, *Get Next Address* repeats the
+  last one until the wallet is reopened, signs, or *Derive More Addresses…* is used.
+* SLH-DSA-SHA2-128s inputs are about 2 kvB and slow to sign.
+* The Electrum server path was not tested against a P2MR-aware ElectrumX (Cormorant was).
 
 ## Screenshots
 

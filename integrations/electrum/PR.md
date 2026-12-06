@@ -1,7 +1,8 @@
 # BIP 360 P2MR support: post-quantum wallets on test networks (Qt GUI, PSBT, CLI)
 
-**Draft for [spesmilo/electrum](https://github.com/spesmilo/electrum).** Five commits on top of
-`32fef249`. Read the scope first: this is **test networks only**.
+**Draft for [spesmilo/electrum](https://github.com/spesmilo/electrum).** Five commits; they apply
+unchanged to `master` at `51cc74eeb` (5 Dec 2026) and were tested on `32fef249`. Read the scope first:
+this is **test networks only**.
 
 ## Scope and honesty
 
@@ -36,7 +37,13 @@
 * **0005** (general fix) the Send tab's *Pay to* field kept a height computed before its font and style were
   applied, and shrank on first use, moving the form below it; it is now sized when shown.
 
-## Why
+## Motivation
+
+BIP 360 (Pay-to-Merkle-Root) removes Taproot's key path, so a coin exposes no public key until it is spent:
+that protects coins at rest from a future quantum computer, but a spend still needs signatures that a quantum
+computer cannot forge. The BTCX test network adds `OP_CHECKSIGPQ` in tapscript leaf version `0xc2` with NIST
+post-quantum signatures, ML-DSA-44 and ML-DSA-87 (FIPS 204) and SLH-DSA-SHA2-128s (FIPS 205), so a wallet can
+lock coins to a post-quantum key (optionally together with a Schnorr key) and spend them today, on coins without value.
 
 A post-quantum wallet that is only a command line tool is not testable by the people who would have to review
 the design. With this, the whole flow works in a normal wallet: create, back up, receive, see balance and history,
@@ -74,6 +81,13 @@ spends of 1 to 2 kvB per input, wallets without xpubs, and PSBTs that carry scri
   non-serialized `p2mr_path`; `Transaction.serialize_witness` uses them; `Abstract_Wallet.supports_messages()` gives the GUI a
   capability check; `load_keystore` knows `p2mr`. Everything else is new code.
 
+## Disabled for post-quantum wallets
+
+Post-quantum keys have no BIP 32 public derivation and no message-signing standard, so for `p2mr` wallets these are
+off, with a tooltip or note rather than an error: Lightning, *Sign/verify message*, *Encrypt/decrypt message*,
+*Private keys* (export, import), master public key and watch-only wallets, hardware wallets,
+multisig. The wallet type, wizard entry and commands are refused on mainnet, testnet, testnet4 and signet.
+
 ## Testing
 
 * `tests/test_p2mr.py` (unchanged tests still pass) and `tests/test_p2mr_wallet.py`: the shared wallet vectors (single
@@ -90,6 +104,10 @@ spends of 1 to 2 kvB per input, wallets without xpubs, and PSBTs that carry scri
   including version 2.
 * By hand, in the real Qt GUI against ElectrumX on a local BTCX regtest node: created a wallet in the wizard, received,
   saw the SPV-verified balance, sent back with a password, the node mined the 1,070 vB transaction.
+
+Results (on `32fef249` with the five patches): the full suite without `tests/qml`, `tests/regtest` and `tests/qt`
+1267 passed, 11 skipped; `tests/qt/test_p2mr_gui.py` 6 passed (offscreen; the layout test also on xcb);
+`tests/test_p2mr_regtest.py` 6 passed against a BTCX node.
 
 ## Screenshots
 
@@ -113,8 +131,16 @@ How to capture them:
   follow [README.md](README.md), "Run the patched GUI against a local BTCX regtest node". The files
   `screenshots/electrum-real-*.png` were taken this way.
 
-## Not in this PR
+## Known gaps
 
-QML (Android) GUI, hardware wallets, multisig, watch-only P2MR wallets, Lightning, descriptors, accounts other than 0, the
+* No output descriptor: none is specified for P2MR yet, so a wallet is restored from its seed plus the scheme,
+  which the seed does not encode (the wizard and seed dialog say so).
+* Single key only (one post-quantum key, or one Schnorr and one post-quantum key in a hybrid leaf).
+* The address pool only grows while the seed is decrypted; a restored wallet starts with 40 receiving and 20 change
+  addresses and extends when unlocked.
+* SLH-DSA is pure Python: about 15 s to create a wallet with the default pool and about 2 s per signature.
+* PSBT export is version 0 only; an ML-DSA-87 PSBT is too large for a QR code.
+
+Also not in this PR: QML (Android) GUI, hardware wallets, multisig, watch-only P2MR wallets, Lightning, descriptors, accounts other than 0, the
 public btcxtest network (no servers yet; the ElectrumX coin class is in its own PR), signature checks of imported
 `btcx` signature records (the node checks them on broadcast). Happy to keep this as a plugin, or to wait for a BIP.
