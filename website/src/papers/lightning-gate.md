@@ -60,10 +60,10 @@ Stablecoins have a real advantage in price stability. The gate handles this by s
 
 Paying at scale gives an attacker a second cost: a money trail. A free attack leaves no financial record. An attack that has to buy and spend bitcoin can leave one in two places:
 
-- **The public blockchain.** Opening and closing a Lightning channel normally records a permanent bitcoin transaction that anyone can inspect. One [study of data from 2018 to 2020](https://ar5iv.labs.arxiv.org/html/2007.00764) linked about 46% of Lightning nodes to bitcoin addresses. In the Colonial Pipeline case, US investigators [followed a ransom across the public ledger](https://www.justice.gov/archives/opa/pr/department-justice-seizes-23-million-cryptocurrency-paid-ransomware-extortionists-darkside) and seized 63.7 bitcoin.
+- **The public blockchain.** Opening and closing a Lightning channel normally records a permanent bitcoin transaction that anyone can inspect. One [study of data from 2018 to 2020](https://ar5iv.labs.arxiv.org/html/2007.00764) linked about 46% of Lightning nodes to bitcoin addresses. In the Colonial Pipeline case, US investigators [followed a ransom across the public ledger](https://www.justice.gov/archives/opa/pr/department-justice-seizes-23-million-cryptocurrency-paid-ransomware-extortionists-darkside) and seized about 63.7 bitcoin using the private key for the address where it ended up.
 - **The seller’s records.** Exchanges and custodial wallets often have to identify their customers. By July 2026, [91 of 109 jurisdictions surveyed](https://fiaumalta.org/app/uploads/2026/07/7th-targeted-update-on-implementation-fatf-standards-vas-vasps-2026.pdf.coredownload.pdf) had passed laws requiring providers to hold and share sender and recipient details.
 
-The trail is permanent, so an address linked to an attacker years later can still expose earlier activity. A larger attack needs more funding, which creates more chances for a mistake.
+The blockchain record is permanent, so an address linked to an attacker years later can still expose earlier activity. A larger attack needs more funding, which creates more chances for a mistake.
 
 The gate payments themselves are not public. Lightning payments are [not recorded on the blockchain](https://arxiv.org/pdf/2003.12470), and each node on a route sees only the nodes directly before and after it. The platform therefore does not normally learn the payer’s bitcoin address. Tracing an attacker takes an investigation, and often a legal request to an exchange or wallet provider.
 
@@ -229,14 +229,16 @@ The Bitcoin proposals are still moving. The [Waystone draft](https://en.cryptono
 
 In a small test, the gate cut successful automated sign-ups from 300 to 32. The [demo](https://github.com/yoniassia/Bitcoin2x/pull/25) used real Lightning payments on a private test network, with coins that have no value. Sixty simulated bots each tried five sign-ups at a base price of 10 sats.
 
-| Gate | Attempts | Admitted free | Admitted by paying | Gave up | Attacker spent |
+| Gate | Attempts | Admitted free | Admitted by paying | Kept out | Attacker spent |
 | --- | --- | --- | --- | --- | --- |
 | Off | 300 | 300 | 0 | 0 | 0 sats |
 | On | 300 | 16 | 16 | 268 | 582 sats |
 
-The result depends on one assumption: no bot would pay more than 50 sats for an account. Half of the admitted bots used free allowances, which shows the quota problem described above.
+The result depends on one assumption: no bot would pay more than 50 sats for an account. Half of the admitted sign-ups used free allowances, which shows the quota problem described above.
 
 The demo raises prices on a smooth curve, up to 50 times the base, instead of the three steps shown earlier. Only admitted requests feed its shared risk signals, so unpaid traffic cannot raise the price for others. New visitors still pay more during an attack, and slow attackers stay near the base price.
+
+The demo also shows the trail described earlier. Funding the bots’ wallet and opening its payment channel leave two public transactions on the test blockchain, while the platform’s record of a payment contains no payer address. Its wallets connect directly to the platform’s node, which can therefore tell which channel a payment used. On the real network, other nodes usually sit in between. The demo has no exchange, so it cannot show seller records.
 
 This was one run with simulated bots and direct payment channels. It shows that the mechanism works, not how it would perform against real attackers or real payment routes.
 
