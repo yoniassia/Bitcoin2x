@@ -227,7 +227,7 @@ The Bitcoin proposals are still moving. The [Waystone draft](https://en.cryptono
 
 ## Demonstration
 
-In a small test, the gate cut successful automated sign-ups from 300 to 32. The [demo](https://github.com/yoniassia/Bitcoin2x/pull/25) used real Lightning payments on a private test network, with coins that have no value. Sixty simulated bots each tried five sign-ups at a base price of 10 sats.
+In a small test, the gate cut successful automated sign-ups from 300 to 32. The [demo](https://github.com/yoniassia/Bitcoin2x/tree/master/lightning-gate) used real Lightning payments on a private test network, with coins that have no value. Sixty simulated bots each tried five sign-ups at a base price of 10 sats.
 
 | Gate | Attempts | Admitted free | Admitted by paying | Kept out | Attacker spent |
 | --- | --- | --- | --- | --- | --- |
