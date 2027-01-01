@@ -118,7 +118,7 @@ function renderRuns() {
   $('#runs').hidden = !runs.length;
   $('#runs tbody').replaceChildren(...runs.map((r) => el('tr', {}, ...[
     `${ATTACK_LABELS[r.action]}${r.running ? ' (running)' : ''}`, r.gated ? 'On' : 'Off', r.attempts, r.acceptedFree, r.acceptedPaid,
-    r.tooExpensive + r.outOfBudget + r.errors,
+    r.tooExpensive + r.outOfBudget + r.refused + r.errors,
     r.acceptedPaid ? (r.lowestPaid === r.highestPaid ? plural(r.lowestPaid, 'sat') : `${r.lowestPaid} to ${r.highestPaid} sats`) : 'none', plural(r.spentSats, 'sat'),
   ].map((value, i) => el('td', { textContent: value.toLocaleString('en'), className: i > 1 ? 'n' : '' })))));
   const busy = Boolean(live?.running);

@@ -46,7 +46,7 @@ function post(port, agent, path, body, headers) {
  */
 export async function runSwarm({ port, wallet, action, bots, requestsPerBot, maxSats, budgetSats, gated, signal, tally = {} }) {
   Object.assign(tally, {
-    action, gated, bots, attempts: 0, acceptedFree: 0, acceptedPaid: 0, tooExpensive: 0, outOfBudget: 0, errors: 0,
+    action, gated, bots, attempts: 0, acceptedFree: 0, acceptedPaid: 0, tooExpensive: 0, outOfBudget: 0, refused: 0, errors: 0,
     spentSats: 0, lowestPaid: null, highestPaid: null, highestAsked: 0, lastPaymentHash: null, running: true, startedAt: Date.now(), seconds: 0,
   });
   let reserved = 0;
@@ -81,6 +81,7 @@ export async function runSwarm({ port, wallet, action, bots, requestsPerBot, max
         if (accepted) tally[result.paidSats ? 'acceptedPaid' : 'acceptedFree']++;
         else if (broke) tally.outOfBudget++;
         else if (result.declinedSats) tally.tooExpensive++;
+        else if (result.response.status === 429) tally.refused++; // holds too many unpaid invoices from recent runs
         else tally.errors++;
       } catch {
         tally.errors++;

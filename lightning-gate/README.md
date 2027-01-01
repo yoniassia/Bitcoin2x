@@ -34,7 +34,7 @@ open <http://localhost:8402>.
 
 60 bots, 5 sign-ups each, and no bot willing to pay more than 50 sats for an account:
 
-| Gate | Attempts | Got in free | Got in by paying | Gave up | Attacker spent |
+| Gate | Attempts | Got in free | Got in by paying | Kept out | Attacker spent |
 |---|---|---|---|---|---|
 | Off | 300 | 300 | 0 | 0 | 0 sats |
 | On | 300 | 16 | 16 | 268 | 582 sats |
