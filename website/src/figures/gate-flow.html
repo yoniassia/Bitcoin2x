@@ -1,0 +1,10 @@
+<figure class="paper-fig">
+<svg viewBox="0 0 760 384" role="img" aria-label="Request flow through the gate. A request gets a risk and quota check. If free quota is left, it goes to the protected action. If not, the gate answers 402 with a price and an invoice, the client's wallet pays, the gate verifies the payment and spends it once, and the request goes to the protected action. Outcomes update the risk score, and the price rises with it." font-size="13">
+<defs><marker id="gate-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b727c"/></marker></defs>
+<g fill="none" stroke="#6b727c" stroke-width="1.25" marker-end="url(#gate-arrow)"><path d="M188 124H216"/><path d="M380 124H410"/><path d="M530 124H568"/><path d="M470 164V224"/><path d="M470 272V312"/><path d="M552 336H568"/><path d="M650 312V148"/><path d="M650 100V70H298V100"/></g>
+<g fill="#fff" stroke="#6b727c" stroke-width="1.25"><rect x="24" y="100" width="164" height="48" rx="8"/><rect x="216" y="100" width="164" height="48" rx="8"/><rect x="388" y="224" width="164" height="48" rx="8"/><rect x="388" y="312" width="164" height="48" rx="8"/><rect x="568" y="312" width="164" height="48" rx="8"/><path d="M410 124 470 84 530 124 470 164z"/><rect x="568" y="100" width="164" height="48" rx="8" fill="#fff4e6" stroke="#e8770b" stroke-width="2"/></g>
+<g fill="#111418" text-anchor="middle"><text x="106" y="128">Request arrives</text><text x="298" y="128">Risk and quota check</text><text x="470" y="128">Quota left?</text><text x="650" y="128" font-weight="600">Protected action</text><text x="470" y="252">402: price + invoice</text><text x="470" y="340">Client wallet pays</text><text x="650" y="340">Verify, spend once</text></g>
+<g fill="#474d55" font-size="11.5"><text x="548" y="114" text-anchor="middle">yes</text><text x="480" y="192">no</text><text x="474" y="62" text-anchor="middle">outcomes update the risk score</text><text x="376" y="252" text-anchor="end">price rises with the risk score</text></g>
+</svg>
+<figcaption>Only traffic beyond its free quota has to pay.</figcaption>
+</figure>

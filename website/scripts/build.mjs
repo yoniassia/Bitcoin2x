@@ -2,6 +2,8 @@
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync, rmSync } from "node:fs";
 import { join, basename } from "node:path";
 import { CLOUDS, INSTALL_CMD, SEEDS, promptText } from "../src/data/run-a-node.mjs";
+import { FORMULAS } from "../src/data/formulas.mjs";
+import { renderMarkdown } from "./markdown.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const SRC = join(root, "src/pages");
@@ -33,7 +35,13 @@ const promptsHtml = () => CLOUDS.map((c, i) => `<details class="prompt"${i === 0
 
 const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1.5 29 9v14l-13 7.5L3 23V9z" fill="#f7931a"/><g stroke="#111418" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M9.5 11 16 7.5l6.5 3.5v10L16 24.5 9.5 21z"/><path d="M9.5 11 16 14.5l6.5-3.5M16 14.5v10"/></g></svg>`;
 
-function layout({ slug, title, description, body }) {
+// Papers: src/papers/<slug>.md fills {{PAPER}} and {{PAPER_TOC}} in src/pages/<slug>.html.
+const DEMO_URL = `${GITHUB}/tree/master/lightning-gate`;
+const figures = Object.fromEntries(readdirSync(join(root, "src/figures")).map((f) => [basename(f, ".html"), readFileSync(join(root, "src/figures", f), "utf8")]));
+const papers = Object.fromEntries(readdirSync(join(root, "src/papers")).map((f) => [basename(f, ".md"), renderMarkdown(readFileSync(join(root, "src/papers", f), "utf8"), { formulas: FORMULAS, figures })]));
+const tocHtml = (toc) => `<ol>${toc.map(([id, label]) => `<li><a href="#${id}">${label}</a></li>`).join("")}</ol>`;
+
+function layout({ slug, title, description, body, image, ogType = "website" }) {
   const pageTitle = slug === "index" ? "Bitcoin2x (BTCX) · A lifeboat for Bitcoin's ledger" : `${title} · Bitcoin2x`;
   const url = slug === "index" ? `${SITE}/` : `${SITE}/${slug}/`;
   const nav = NAV.map(([s, label]) => `<a href="/${s}/"${s === slug ? ' aria-current="page"' : ""}>${label}</a>`).join("");
@@ -48,7 +56,9 @@ function layout({ slug, title, description, body }) {
 <meta property="og:title" content="${pageTitle}">
 <meta property="og:description" content="${description}">
 <meta property="og:url" content="${url}">
-<meta property="og:type" content="website">
+<meta property="og:type" content="${ogType}">${image ? `
+<meta property="og:image" content="${SITE}${image}">
+<meta name="twitter:card" content="summary_large_image">` : ""}
 <meta name="theme-color" content="#111418">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -70,7 +80,7 @@ ${body}
   <div class="cols">
     <div><h4>The plan</h4><a href="/plan/">Two tracks</a><a href="/migration/">Migration options</a><a href="/lifeboat/">Lifeboat mainnet</a><a href="/trigger/">Trigger rules</a><a href="/decisions/">Decision log</a><a href="/status/">Status</a></div>
     <div><h4>Testnet</h4><a href="/testnet/">Testnet and faucet</a><a href="/run-a-node/">Run a node</a><a href="/getting-started/">Get started</a><a href="/download/">Download</a><a href="/explorer/">Block explorer</a><a href="/ecosystem/">Wallets and pools</a><a href="/join/">Help test</a></div>
-    <div><h4>Learn</h4><a href="/how-it-works/">How it works</a><a href="/bip-360/">BIP 360 explained</a><a href="/faq/">FAQ</a><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a></div>
+    <div><h4>Learn</h4><a href="/how-it-works/">How it works</a><a href="/bip-360/">BIP 360 explained</a><a href="/lightning-gate/">Lightning gate paper</a><a href="/faq/">FAQ</a><a href="/developers/">Developer docs</a><a href="/developers/#p2mr-tool">P2MR address tool</a></div>
     <div><h4>Community</h4><a href="/community/">Get involved</a><a href="${GITHUB}">GitHub repository</a><a href="/community/#security">Report a vulnerability</a><a href="https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki">BIP 360 spec</a></div>
   </div>
   <p class="fine">Bitcoin2x (BTCX) is an independent, experimental open-source project. It is not Bitcoin, and it is not affiliated with bitcoin.org, Bitcoin Core, BTQ Technologies or the BIP 360 authors. Only a testnet runs today. There is no pre-sale, no premine and no BTCX token, and none will exist unless the lifeboat mainnet is ever triggered. No one from the project will ever ask for your seed, keys or coins. Nothing on this site is financial or legal advice. Content CC BY 4.0, code MIT. <a href="${GITHUB}">Source on GitHub</a>.</p>
@@ -156,6 +166,7 @@ function llmsTxt() {
 - [Help test (tester sign-up)](${SITE}/join/)
 - [How it works](${SITE}/how-it-works/)
 - [BIP 360 explained](${SITE}/bip-360/)
+- [White paper: Bitcoin Lightning as a security layer against AI attacks](${SITE}/lightning-gate/): a payment gate against automated abuse, on regular Bitcoin Lightning (not BTCX), with a video
 - [Developers](${SITE}/developers/)
 - [Source code on GitHub](${GITHUB})
 - [BIP 360 specification](https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki)
@@ -174,6 +185,9 @@ for (const f of readdirSync(SRC).filter((f) => f.endsWith(".html"))) {
   const meta = JSON.parse(m[1]);
   const slug = basename(f, ".html");
   const body = raw.slice(m[0].length).replaceAll("{{EXPLORER_API}}", EXPLORER_API)
+    .replaceAll("{{DEMO_URL}}", DEMO_URL)
+    .replaceAll("{{PAPER_TOC}}", () => tocHtml(papers[slug].toc))
+    .replaceAll("{{PAPER}}", () => papers[slug].html)
     .replaceAll("{{RUN_A_NODE_PROMPTS}}", promptsHtml())
     .replaceAll("{{INSTALL_CMD}}", esc(INSTALL_CMD))
     .replaceAll("{{SEEDS}}", SEEDS.map(([h, ip]) => `<code>${h}</code> (${ip})`).join(" and ")).replace(/<section class="page-head[^"]*">[\s\S]*?<\/section>/, (h) => `<div class="page-head-band">${h}</div>`);

@@ -204,3 +204,22 @@ nav.main a.gh svg { flex: none; }
 .eco-e2e, .eco-native { background: #e3f4e8; color: #17633a; }
 .eco-unit { background: #fff1dc; color: #8a4b00; }
 .eco-config { background: #eef0f4; color: #3b4252; }
+
+/* white paper page */
+.video-intro { display: grid; grid-template-columns: 300px 1fr; gap: 44px; align-items: start; padding-top: 44px; }
+.video-intro h2 { margin-top: 0; }
+.video-intro .lead { color: var(--heading); font-size: 1.2rem; }
+.video-intro .btns { margin: 26px 0 18px; }
+.video-box video { display: block; width: 100%; height: auto; aspect-ratio: 9 / 16; border-radius: 12px; background: var(--ink); }
+@media (max-width: 760px) { .video-intro { grid-template-columns: minmax(0, 1fr); gap: 28px; padding-top: 28px; } .video-box { max-width: 300px; width: 100%; margin: 0 auto; } }
+.paper { padding-top: 24px; }
+.paper h2, .paper h3 { scroll-margin-top: 16px; }
+.paper li { margin: 6px 0; }
+.toc { background: var(--soft); border-radius: 12px; padding: 18px 22px; margin: 28px 0; }
+.toc ol { margin: 8px 0 0; padding-left: 22px; columns: 2 260px; }
+.formula { background: var(--soft); border-radius: 8px; padding: 18px; margin: 18px 0; text-align: center; color: var(--heading); font-family: Georgia, "Times New Roman", serif; font-size: 1.2rem; overflow-x: auto; }
+.frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; line-height: 1.25; }
+.frac span:first-child { border-bottom: 1px solid currentColor; padding: 0 6px; }
+.paper-fig { margin: 24px 0; overflow-x: auto; }
+.paper-fig svg { min-width: 620px; width: 100%; height: auto; display: block; }
+.paper-fig figcaption { font-size: 0.9rem; margin-top: 6px; position: sticky; left: 0; }
