@@ -66,6 +66,10 @@ export async function bootstrap({ bitcoindUrl, lndDir, onStep = () => {} }) {
 
   const channelTo = async (lnd) => ((await lnd.call('GET', '/v1/channels')).channels ?? []).find((c) => c.remote_pubkey === gateKey);
   const pendingTo = async (lnd) => (await lnd.call('GET', '/v1/channels/pending')).pending_open_channels?.length > 0;
+  const connectToGate = (lnd) =>
+    lnd.call('POST', '/v1/peers', { addr: { pubkey: gateKey, host: 'lnd-gate:9735' }, timeout: '10' }).catch((error) => {
+      if (!/already connected/.test(error.message)) throw error;
+    });
   for (const [name, lnd] of [['user', user], ['swarm', swarm]]) {
     if (!(await channelTo(lnd)) && !(await pendingTo(lnd))) {
       onStep(`Opening a payment channel for the ${name}'s wallet`);
@@ -75,15 +79,18 @@ export async function bootstrap({ bitcoindUrl, lndDir, onStep = () => {} }) {
       await until('the wallet to see its coins', async () => Number((await lnd.call('GET', '/v1/balance/blockchain')).confirmed_balance) > CHANNEL_SATS);
       await synced(lnd);
       await synced(gateAdmin);
-      await lnd.call('POST', '/v1/peers', { addr: { pubkey: gateKey, host: 'lnd-gate:9735' }, timeout: '10' }).catch((error) => {
-        if (!/already connected/.test(error.message)) throw error;
-      });
+      await connectToGate(lnd);
       await lnd.call('POST', '/v1/channels', {
         node_pubkey: Buffer.from(gateKey, 'hex').toString('base64'), local_funding_amount: String(CHANNEL_SATS), sat_per_vbyte: '2',
       });
     }
     await mine(6);
-    await until(`the ${name}'s channel to open`, async () => (await channelTo(lnd))?.active);
+    await until(`the ${name}'s channel to open`, async () => {
+      if ((await channelTo(lnd))?.active) return true;
+      // After a restart the gate's container can have a new address, which lnd won't look up by itself.
+      await connectToGate(lnd);
+      return false;
+    });
   }
 
   // Keep blocks coming so the nodes stay synced while the demo is left running.
