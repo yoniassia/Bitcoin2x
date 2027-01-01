@@ -20,6 +20,7 @@ dormant "lifeboat" mainnet (a draft proposal, not implemented) that would fork o
 | `/lifeboat/` | Shadow mode, dormant rules, proposed mainnet spec, fork drills |
 | `/trigger/` | Trigger conditions, fork-block method, m-of-n signers, operator override |
 | `/status/` | Live testnet height, peers and last block (from the explorer API), BIP 360/361 status on Bitcoin, lifeboat items (UTXO hashes, drills, signers) |
+| `/lightning-gate/` | White paper on a Lightning payment gate against AI abuse, with its explainer video. Text: `src/papers/lightning-gate.md`; diagram: `src/figures/`; video and poster: `public/assets/lightning-gate/`. The build fails on Markdown it can't render |
 | `/decisions/` | Dated decision log |
 | `/join/` | **Help test**: ways to help and a tester sign-up form that opens a pre-filled public GitHub issue (`.github/ISSUE_TEMPLATE/tester-signup.yml`, label `tester`) |
 | `/how-it-works/` | Long vs short exposure attacks, what changes vs Bitcoin, signature sizes, how a lifeboat would split from Bitcoin, replay protection, why a testnet first |

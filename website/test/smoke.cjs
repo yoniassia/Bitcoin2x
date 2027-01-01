@@ -7,7 +7,7 @@
 const { chromium } = require("playwright");
 
 const BASE = (process.env.BASE_URL || "http://localhost:8765").replace(/\/$/, "");
-const PAGES = ["/", "/how-it-works/", "/bip-360/", "/getting-started/", "/download/", "/developers/", "/testnet/", "/community/", "/faq/", "/run-a-node/", "/plan/", "/migration/", "/lifeboat/", "/trigger/", "/decisions/", "/join/", "/ecosystem/", "/status/?api=http://127.0.0.1:9", "/explorer/?api=http://127.0.0.1:9", "/testnet/?api=http://127.0.0.1:9"];
+const PAGES = ["/", "/how-it-works/", "/bip-360/", "/getting-started/", "/download/", "/developers/", "/testnet/", "/community/", "/faq/", "/run-a-node/", "/plan/", "/migration/", "/lifeboat/", "/trigger/", "/decisions/", "/join/", "/ecosystem/", "/lightning-gate/", "/status/?api=http://127.0.0.1:9", "/explorer/?api=http://127.0.0.1:9", "/testnet/?api=http://127.0.0.1:9"];
 const EXPLORER = process.env.EXPLORER_URL;
 const VIEWPORTS = { desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } };
 const EXPECTED_ROOT = "ab179431c28d3b68fb798957faf5497d69c883c6fb1e1cd9f81483d87bac90cc";
@@ -95,6 +95,18 @@ async function liveExplorer(ctx, name) {
       }
       if (path.startsWith("/status/")) {
         await page.waitForFunction(() => /not reachable/.test(document.getElementById("s-note").innerText), null, { timeout: 15000 }).catch(() => problems.push("status offline state not shown"));
+      }
+      if (path === "/lightning-gate/") {
+        const r = await page.evaluate(async () => {
+          const v = document.querySelector("video");
+          const src = await fetch(v.querySelector("source").src, { headers: { Range: "bytes=0-99" } });
+          const poster = await fetch(v.poster);
+          const broken = [...document.querySelectorAll(".toc a")].filter((a) => !document.getElementById(a.hash.slice(1))).length;
+          return { video: src.ok && src.headers.get("content-type"), poster: poster.ok, broken, h2: document.querySelectorAll(".paper h2").length };
+        });
+        if (r.video !== "video/mp4") problems.push("video not served as video/mp4");
+        if (!r.poster) problems.push("video poster missing");
+        if (r.broken || r.h2 < 5) problems.push("paper contents broken: " + JSON.stringify(r));
       }
       if (path === "/join/") {
         await page.evaluate(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; });

@@ -1,0 +1,38 @@
+<!-- {"title":"Bitcoin Lightning as a security layer against AI attacks","description":"White paper and 80-second video: a small Lightning payment in front of sign-ups, logins and API calls makes automated abuse expensive at scale.","image":"/assets/lightning-gate/poster.jpg","ogType":"article"} -->
+<section class="page-head wrap">
+  <h1>Bitcoin Lightning as an energy-anchored security layer against AI attacks</h1>
+  <p>White paper · Bitcoin2x project · <time datetime="2027-01-01">January 1, 2027</time></p>
+</section>
+
+<section class="wrap video-intro">
+  <div class="video-box">
+    <video controls playsinline preload="metadata" width="1080" height="1920" poster="/assets/lightning-gate/poster.jpg" aria-label="Lightning gate explainer, 80 seconds, on-screen text and music, no narration" aria-describedby="video-text">
+      <source src="/assets/lightning-gate/explainer.mp4" type="video/mp4">
+      <a href="/assets/lightning-gate/explainer.mp4">Download the video (MP4)</a>
+    </video>
+  </div>
+  <div>
+    <h2>The idea in 80 seconds</h2>
+    <p class="lead">AI lets one person run thousands of bots for almost nothing. A gate that asks for a few sats per action, paid over Bitcoin’s Lightning network, makes that expensive at scale. Everyday use stays free.</p>
+    <p>It won’t stop every attack. It raises the cost of high-volume, low-value abuse such as spam, scraping and bulk sign-ups, and it works beside strong authentication, not instead of it.</p>
+    <div class="btns"><a class="btn primary" href="#abstract">Read the white paper</a><a class="btn" href="{{DEMO_URL}}">See the demo code</a></div>
+    <details id="video-text"><summary>What the video shows, in text</summary>
+      <ul>
+        <li>One bot can open 1,000 accounts, and it costs almost nothing. CAPTCHAs and rate limits are just rules, and smart bots learn to get around them.</li>
+        <li>So put a price on the door: a few sats, paid in bitcoin over Lightning. You ask to sign up, the gate asks for 10 sats (about half a US cent with bitcoin at $49,105), your wallet pays, and you’re in. Everyday use stays free.</li>
+        <li>For a swarm it adds up: $4.91 for 1,000 sign-ups and $4,911 for 1 million.</li>
+        <li>New bitcoin takes real electricity, about 4 watt-hours per sat on one of the most efficient machines. Software can’t print more of it.</li>
+        <li>Bitcoin’s ledger is public, so attackers risk leaving a trail. Lightning payments are mostly private, but loading the wallet often isn’t.</li>
+        <li>Under attack the price climbs, while verified users keep the normal price.</li>
+        <li>In one test run with 300 fake sign-ups, 300 got in with the gate off and 32 with it on. The bots were simulated, the coins were test coins, and we assumed no bot would pay over 50 sats.</li>
+        <li>It won’t stop every attack. It makes attacking at scale expensive.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<section class="wrap narrow paper">
+  <div class="note"><strong>About this paper</strong>It describes ordinary Bitcoin and the existing Lightning network. It doesn’t use BTCX, and the BTCX testnet has no Lightning support today. The design is a proposal tested only in a small simulation.</div>
+  <nav class="toc" aria-label="Contents"><strong>Contents</strong>{{PAPER_TOC}}</nav>
+{{PAPER}}
+</section>
