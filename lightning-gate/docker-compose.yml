@@ -1,0 +1,81 @@
+# A private Bitcoin + Lightning network on your machine (regtest), plus the demo.
+# The coins are made up on the spot and have no value. Nothing here touches mainnet.
+name: lightning-gate
+
+x-lnd: &lnd
+  image: lightninglabs/lnd:v0.22.0-beta
+  restart: unless-stopped
+  depends_on:
+    bitcoind:
+      condition: service_healthy
+
+services:
+  bitcoind:
+    image: bitcoin/bitcoin:31.0
+    restart: unless-stopped
+    # These credentials only open the private regtest node, which is not published to the host.
+    command: >-
+      -regtest -server -txindex -fallbackfee=0.00001 -rpcuser=demo -rpcpassword=demo
+      -rpcbind=0.0.0.0 -rpcallowip=0.0.0.0/0
+      -zmqpubrawblock=tcp://0.0.0.0:28332 -zmqpubrawtx=tcp://0.0.0.0:28333
+    volumes: ['bitcoin:/home/bitcoin/.bitcoin']
+    healthcheck:
+      test: ['CMD', 'bitcoin-cli', '-regtest', '-rpcuser=demo', '-rpcpassword=demo', 'getblockchaininfo']
+      interval: 2s
+      retries: 30
+
+  # The platform's node: issues invoices for the gate.
+  lnd-gate:
+    <<: *lnd
+    command: &lnd-args
+      - --noseedbackup
+      - --bitcoin.regtest
+      - --bitcoin.node=bitcoind
+      - --bitcoind.rpchost=bitcoind
+      - --bitcoind.rpcuser=demo
+      - --bitcoind.rpcpass=demo
+      - --bitcoind.zmqpubrawblock=tcp://bitcoind:28332
+      - --bitcoind.zmqpubrawtx=tcp://bitcoind:28333
+      - --restlisten=0.0.0.0:8080
+      - --tlsextradomain=lnd-gate
+      - --tlsextradomain=lnd-user
+      - --tlsextradomain=lnd-swarm
+    volumes: ['lnd-gate:/root/.lnd']
+
+  # An honest user's wallet.
+  lnd-user:
+    <<: *lnd
+    command: *lnd-args
+    volumes: ['lnd-user:/root/.lnd']
+
+  # The attacker's wallet.
+  lnd-swarm:
+    <<: *lnd
+    command: *lnd-args
+    volumes: ['lnd-swarm:/root/.lnd']
+
+  demo:
+    image: node:22-alpine
+    init: true
+    restart: unless-stopped
+    depends_on: [lnd-gate, lnd-user, lnd-swarm]
+    working_dir: /app
+    command: node --disable-warning=ExperimentalWarning src/demo/server.js
+    environment:
+      BITCOIND_URL: http://demo:demo@bitcoind:18443
+      LND_DIR: /lnd
+      GATE_DB: /data/gate.db
+    ports: ['127.0.0.1:8402:8402']
+    volumes:
+      - .:/app:ro
+      - data:/data
+      - lnd-gate:/lnd/lnd-gate:ro
+      - lnd-user:/lnd/lnd-user:ro
+      - lnd-swarm:/lnd/lnd-swarm:ro
+
+volumes:
+  bitcoin:
+  lnd-gate:
+  lnd-user:
+  lnd-swarm:
+  data:

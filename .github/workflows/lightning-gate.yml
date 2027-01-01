@@ -1,0 +1,40 @@
+name: Lightning gate
+
+# Tests the Lightning payment gate demo in lightning-gate/: unit tests, then real payments
+# between lnd nodes on a private regtest network.
+on:
+  push:
+    branches: [master]
+    paths: ['lightning-gate/**', '.github/workflows/lightning-gate.yml']
+  pull_request:
+    paths: ['lightning-gate/**', '.github/workflows/lightning-gate.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lightning-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: lightning-gate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unit tests
+        run: npm test
+      - name: Start the private Lightning network and the demo
+        run: docker compose up -d
+      - name: End-to-end tests with real test-coin payments
+        run: npm run test:e2e
+      - name: Logs
+        if: failure()
+        run: docker compose logs --tail 100

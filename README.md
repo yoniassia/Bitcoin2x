@@ -103,6 +103,7 @@ real integration data.
 | [`core/src/pqc/`](core/src/pqc/) | Vendored post-quantum signature code (MIT) and its provenance | [`core/src/pqc/README.md`](core/src/pqc/README.md) |
 | [`integrations/`](integrations/) | BTCX patches and proposals for open-source wallets and mining pools (Electrum, Sparrow, BDK, ckpool and ten more), the shared wallet profile and test vectors | [`integrations/README.md`](integrations/README.md) |
 | [`explorer/`](explorer/) | Block explorer and testnet faucet (Node.js, zero dependencies) | [`explorer/README.md`](explorer/README.md) |
+| [`lightning-gate/`](lightning-gate/) | Demo of an API gate that charges bots small Lightning payments, with a price that rises during an attack. Separate from the BTCX node, and uses regular Bitcoin test coins | [`lightning-gate/README.md`](lightning-gate/README.md) |
 | [`website/`](website/) | The bitcoin2x.org site (static, zero-dependency build) | [`website/README.md`](website/README.md) |
 | [`docs/`](docs/) | Fork plan, node guide and specifications: [post-quantum leaf](docs/btcx-pq-leaf.md), [btcxtest network](docs/btcxtest.md) | [`docs/btcx-fork-plan.md`](docs/btcx-fork-plan.md) |
 | [`alternatives/scheduled-fork/`](alternatives/scheduled-fork/) | An alternative mainnet plan (a scheduled fork at block 1,000,000, not adopted): plan, consensus spec and a patch to `core/` with its tests | [`alternatives/scheduled-fork/README.md`](alternatives/scheduled-fork/README.md) |

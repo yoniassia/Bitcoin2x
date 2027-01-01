@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lightning gate demo</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<p class="banner">Test coins only. The Lightning payments are real, on a private network on this machine. The coins are made up and worth nothing.</p>
+<header>
+  <div class="wrap">
+    <h1>Lightning gate</h1>
+    <p>People get through free. When traffic starts to look like an attack, each request costs a few sats, and the price climbs until the attack stops being worth it.</p>
+  </div>
+</header>
+<main class="wrap">
+  <p id="starting" class="notice" role="status" hidden></p>
+
+  <section aria-labelledby="h-person">
+    <h2 id="h-person">Use it as a person</h2>
+    <div class="columns">
+      <div>
+        <fieldset class="choice">
+          <legend>Who you are</legend>
+          <label><input type="radio" name="who" value="anonymous" checked> New visitor</label>
+          <label><input type="radio" name="who" value="verified"> Verified user</label>
+        </fieldset>
+        <div class="tiles" id="actions"></div>
+        <label class="inline"><input type="checkbox" id="autopay" checked> Let my wallet pay automatically, up to <input type="number" id="autopay-max" min="0" max="5000" value="20"> sats</label>
+        <p class="muted" id="wallet"></p>
+        <p id="balance-line" hidden><span id="balance"></span> <button class="quiet" id="topup">Add 100 sats</button></p>
+      </div>
+      <div>
+        <h3>What was sent</h3>
+        <ol id="wire" class="wire" aria-live="polite"><li class="muted">Press one of the actions. The requests, the invoice and the payment show up here.</li></ol>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-swarm">
+    <h2 id="h-swarm">Send a bot swarm</h2>
+    <p class="muted">The bots are simulated. Each has its own address, and they pay from a shared Lightning wallet of their own.</p>
+    <form id="swarm">
+      <label>Attack
+        <select name="action">
+          <option value="signup">Mass sign-ups</option>
+          <option value="login">Password guessing</option>
+          <option value="post">Spam posts</option>
+        </select>
+      </label>
+      <label>Bots <input type="number" name="bots" min="1" max="200" value="60"></label>
+      <label>Requests per bot <input type="number" name="requestsPerBot" min="1" max="20" value="5"></label>
+      <label>Most a bot will pay (sats) <input type="number" name="maxSats" min="0" max="5000" value="50"></label>
+      <label>Swarm budget (sats) <input type="number" name="budgetSats" min="0" max="200000" value="5000"></label>
+      <div class="buttons">
+        <button name="gated" value="true">Attack with the gate on</button>
+        <button name="gated" value="false" class="quiet">Attack with the gate off</button>
+        <button type="button" id="stop" class="quiet" hidden>Stop</button>
+      </div>
+    </form>
+    <div class="table-scroll">
+      <table id="runs" hidden>
+        <caption>Latest run of each attack</caption>
+        <thead><tr><th>Attack</th><th>Gate</th><th class="n">Attempts</th><th class="n">Got in free</th><th class="n">Got in by paying</th><th class="n">Kept out</th><th class="n">Price paid</th><th class="n">Attacker spent</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="muted" id="cost" hidden></p>
+    <div id="trail" hidden>
+      <h3>What the attacker leaves behind</h3>
+      <p>A free attack leaves no money trail. To pay, the attacker first has to put bitcoin in a wallet, and that usually leaves one. These records come from this demo's own nodes.</p>
+      <div class="columns">
+        <div>
+          <h4>On the public blockchain, for good</h4>
+          <ol id="chain"></ol>
+          <p class="muted">On the real network anyone can read this. If the coins came from an exchange, it may also know who bought them. This demo has no exchange.</p>
+        </div>
+        <div>
+          <h4>In the platform's records, for the last bot payment</h4>
+          <dl id="record"></dl>
+          <p class="muted">Lightning payments are not on the blockchain, so the gate does not expose a payer's address. Linking a payment to a person takes an investigation, and careful attackers can hide their trail.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-live">
+    <h2 id="h-live">Price right now</h2>
+    <div class="live-head">
+      <label>Action
+        <select id="watch"></select>
+      </label>
+      <p id="why"></p>
+      <button class="quiet" id="calm">Forget recent traffic</button>
+    </div>
+    <div class="charts">
+      <figure>
+        <figcaption>Price for a new visitor, in sats</figcaption>
+        <div class="chart" id="price-chart"></div>
+      </figure>
+      <figure>
+        <figcaption>Requests, per 3 seconds
+          <span class="legend"><i class="k-in"></i>Let through <i class="k-ask"></i>Asked to pay</span>
+        </figcaption>
+        <div class="chart" id="traffic-chart"></div>
+      </figure>
+    </div>
+    <details>
+      <summary>Show these charts as a table</summary>
+      <div class="table-scroll"><table id="series"><thead><tr><th>Seconds ago</th><th class="n">Price (sats)</th><th class="n">Let through</th><th class="n">Asked to pay</th></tr></thead><tbody></tbody></table></div>
+    </details>
+  </section>
+</main>
+</body>
+</html>
