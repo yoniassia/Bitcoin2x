@@ -36,7 +36,8 @@ const promptsHtml = () => CLOUDS.map((c, i) => `<details class="prompt"${i === 0
 const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1.5 29 9v14l-13 7.5L3 23V9z" fill="#f7931a"/><g stroke="#111418" stroke-width="1.7" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M9.5 11 16 7.5l6.5 3.5v10L16 24.5 9.5 21z"/><path d="M9.5 11 16 14.5l6.5-3.5M16 14.5v10"/></g></svg>`;
 
 // Papers: src/papers/<slug>.md fills {{PAPER}} and {{PAPER_TOC}} in src/pages/<slug>.html.
-const DEMO_URL = `${GITHUB}/tree/master/lightning-gate`;
+// The pull request link is public before and after the merge; switch to /tree/master/lightning-gate once it is merged.
+const DEMO_URL = `${GITHUB}/pull/25`;
 const figures = Object.fromEntries(readdirSync(join(root, "src/figures")).map((f) => [basename(f, ".html"), readFileSync(join(root, "src/figures", f), "utf8")]));
 const papers = Object.fromEntries(readdirSync(join(root, "src/papers")).map((f) => [basename(f, ".md"), renderMarkdown(readFileSync(join(root, "src/papers", f), "utf8"), { formulas: FORMULAS, figures })]));
 const tocHtml = (toc) => `<ol>${toc.map(([id, label]) => `<li><a href="#${id}">${label}</a></li>`).join("")}</ol>`;
