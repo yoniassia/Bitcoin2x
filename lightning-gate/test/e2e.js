@@ -72,6 +72,14 @@ assert.ok(gated.acceptedFree + gated.acceptedPaid < open.acceptedFree / 2);
 assert.ok(gated.highestAsked > 50);
 check('the gate stopped most of a sign-up swarm, and made the rest pay');
 
+const { chain, platform } = (await call('/demo/trail')).body;
+assert.equal(chain.length, 2);
+assert.equal(chain[0].address, chain[1].address);
+assert.ok(chain[0].block < chain[1].block && chain[1].sats === 5_000_000);
+assert.ok(platform.sats > 0 && /signup/.test(platform.memo));
+assert.ok(!JSON.stringify(platform).includes(chain[0].address));
+check("the swarm's funding shows on the chain, and the platform's payment record has no payer address");
+
 const verified = await call('/api/data', {}, VERIFIED);
 assert.equal(verified.headers['gate-admission'], 'quota');
 const signups = (await state()).actions.signup.now.sats;

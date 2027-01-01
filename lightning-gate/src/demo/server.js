@@ -6,6 +6,7 @@ import { Gate, addressKeys } from '../gate/index.js';
 import { Store } from '../gate/store.js';
 import { bootstrap } from './bootstrap.js';
 import { ATTACKS, runSwarm } from './swarm.js';
+import { onChainTrail, platformRecord } from './trail.js';
 
 const PORT = Number(process.env.PORT ?? 8402);
 const VERIFIED_KEY = 'demo-verified-user';
@@ -93,6 +94,7 @@ gate.on('challenged', ({ action }) => {
 });
 setInterval(row, 1000).unref();
 
+let lastSwarmPayment; // payment hash, kept when a later run pays nothing
 let swarm; // { tally, controller }
 const lastRuns = {}; // `${action}:${gated}` -> tally
 
@@ -120,6 +122,10 @@ const demo = {
     }
   },
   'GET /demo/wallet': async (req, res) => json(res, 200, { sats: await wallets.user.channelBalance() }),
+  'GET /demo/trail': async (req, res) => json(res, 200, {
+    chain: await onChainTrail(wallets),
+    platform: lastSwarmPayment ? await platformRecord(wallets.gate, lastSwarmPayment) : null,
+  }),
   'POST /demo/swarm': async (req, res) => {
     if (swarm?.tally.running) return json(res, 409, { error: 'a_swarm_is_already_running' });
     const b = req.body;
@@ -131,7 +137,10 @@ const demo = {
       port: PORT, wallet: wallets.swarm, action: b.action, gated: b.gated !== false, signal: controller.signal, tally,
       bots: int(b.bots, 1, 200, 60), requestsPerBot: int(b.requestsPerBot, 1, 20, 5),
       maxSats: int(b.maxSats, 0, 5000, 50), budgetSats: int(b.budgetSats, 0, 200_000, 5000),
-    }).then((t) => (lastRuns[`${t.action}:${t.gated}`] = t));
+    }).then((t) => {
+      lastRuns[`${t.action}:${t.gated}`] = t;
+      lastSwarmPayment = t.lastPaymentHash ?? lastSwarmPayment;
+    });
     return json(res, 202, tally);
   },
   'POST /demo/swarm/stop': async (req, res) => {

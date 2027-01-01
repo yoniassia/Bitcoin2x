@@ -132,6 +132,26 @@ function renderRuns() {
   }
 }
 
+let trailFor;
+
+/** Loads the trail once, and again after each finished run. */
+async function refreshTrail() {
+  const key = state.swarm?.running ? trailFor : `ready ${state.runs.map((r) => r.startedAt)}`;
+  if (!state.ready || key === trailFor) return;
+  trailFor = key;
+  const { status, body } = await call('/demo/trail');
+  if (status !== 200) return;
+  $('#chain').replaceChildren(...body.chain.map((t) => el('li', {},
+    `${t.step}: ${plural(t.sats, 'sat')}, block ${t.block}`,
+    el('code', { textContent: `address ${t.address}` }), el('code', { textContent: `transaction ${t.txid}` }))));
+  const p = body.platform;
+  $('#record').replaceChildren(...(p ? [
+    ['Amount', plural(p.sats, 'sat')], ['For', p.memo.replace('gate: ', '')], ['Paid at', new Date(p.paidAt).toLocaleTimeString()],
+    ['Payment hash', el('code', { textContent: p.paymentHash })], ['Came in through', `channel ${p.channel}, the bots' own in this demo. Usually it belongs to a node in between.`], ["Payer's address", 'not in the record'],
+  ] : [['None yet', 'run an attack with the gate on']]).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, v)]));
+  $('#trail').hidden = false;
+}
+
 // ---- Charts ----
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -260,6 +280,7 @@ async function refresh() {
     state = (await call('/demo/state')).body;
     if (state.ready && !wasReady) refreshWallet();
     render();
+    refreshTrail();
   } catch {
     $('#starting').hidden = false;
     $('#starting').textContent = 'The demo server is not answering. Trying again.';

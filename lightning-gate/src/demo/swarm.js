@@ -47,7 +47,7 @@ function post(port, agent, path, body, headers) {
 export async function runSwarm({ port, wallet, action, bots, requestsPerBot, maxSats, budgetSats, gated, signal, tally = {} }) {
   Object.assign(tally, {
     action, gated, bots, attempts: 0, acceptedFree: 0, acceptedPaid: 0, tooExpensive: 0, outOfBudget: 0, errors: 0,
-    spentSats: 0, lowestPaid: null, highestPaid: null, highestAsked: 0, running: true, startedAt: Date.now(), seconds: 0,
+    spentSats: 0, lowestPaid: null, highestPaid: null, highestAsked: 0, lastPaymentHash: null, running: true, startedAt: Date.now(), seconds: 0,
   });
   let reserved = 0;
   const bot = async (i) => {
@@ -72,6 +72,7 @@ export async function runSwarm({ port, wallet, action, bots, requestsPerBot, max
             tally.spentSats += paid.sats + paid.feeSats;
             tally.lowestPaid = Math.min(tally.lowestPaid ?? Infinity, paid.sats);
             tally.highestPaid = Math.max(tally.highestPaid ?? 0, paid.sats);
+            tally.lastPaymentHash = paid.paymentHash;
             return paid;
           },
         });

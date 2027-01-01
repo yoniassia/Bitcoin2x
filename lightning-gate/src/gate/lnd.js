@@ -50,7 +50,7 @@ export class Lnd {
       { payment_request: invoice, timeout_seconds: 20, fee_limit_sat: String(feeLimitSats), no_inflight_updates: true },
     );
     if (r.status !== 'SUCCEEDED') throw new Error(`payment failed: ${r.failure_reason ?? r.status}`);
-    return { preimage: r.payment_preimage, sats: Number(r.value_sat), feeSats: Number(r.fee_sat) };
+    return { preimage: r.payment_preimage, paymentHash: r.payment_hash, sats: Number(r.value_sat), feeSats: Number(r.fee_sat) };
   }
 
   /** Sats this node holds across its channels. */

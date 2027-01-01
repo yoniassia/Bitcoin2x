@@ -42,6 +42,30 @@ open <http://localhost:8402>.
 Numbers vary a little between runs. The 50-sat limit is our assumption about what an account is worth to
 an attacker. It decides the result, so change it on the page and see what happens.
 
+The price is not the attacker's only cost. See [the trail an attacker leaves](#the-trail-an-attacker-leaves).
+
+## The trail an attacker leaves
+
+A free attack leaves no money trail. An attacker who has to pay must first get bitcoin into a wallet, and
+that usually leaves one, in public on-chain transactions or in an exchange's customer records. The
+page shows both sides with live data from the demo's nodes:
+
+![The swarm's on-chain funding next to the platform's record of a payment](docs/trail.png)
+
+- **Public:** the transaction that funded the swarm's wallet, and the one that opened its Lightning channel
+  from the same address. On the real network anyone can read these, permanently.
+- **Not public:** the payments to the gate. Lightning payments are not on the blockchain, and the platform's
+  record of a paid invoice has no payer address in it.
+
+So attacking at scale adds a risk of being traced. It doesn't expose every attacker: tracing takes an
+investigation, often with a legal request to an exchange, and careful attackers can use stolen wallets,
+mixing services or sellers that skip identity checks. Honest users leave the same trail, so the gate does
+not try to identify payers.
+
+In this demo the wallets connect straight to the platform's node, so its node could tell which channel a
+payment came through. On the real network payments usually pass through other nodes, and each one only
+sees its direct neighbours.
+
 ## What is real and what is simulated
 
 | Part | |
@@ -51,6 +75,7 @@ an attacker. It decides the result, so change it on the page and see what happen
 | The gate, its pricing and its checks | Real: the code in `src/gate/` |
 | Payment route | Simplified: both wallets have a direct channel to the platform, so there are no routing fees or failed routes |
 | The bots | Simulated by `src/demo/swarm.js`. They send real HTTP requests, each from its own loopback address |
+| The swarm's on-chain trail | Real transactions on the private chain. The coins were mined for the demo, so there is no exchange and no identity behind them |
 | The protected platform (accounts, posts, data) | A stub |
 
 ## How it decides

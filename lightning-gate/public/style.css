@@ -16,6 +16,7 @@ h1, h2, h3 { font-family: 'Space Grotesk', Inter, system-ui, sans-serif; color: 
 h1 { color: #fff; margin: 0; font-size: 34px; border-left: 5px solid var(--orange); padding-left: 14px; }
 h2 { font-size: 24px; margin: 0 0 12px; }
 h3 { font-size: 16px; margin: 0 0 8px; }
+h4 { font-size: 15px; margin: 0 0 8px; color: var(--ink); }
 section { padding: 32px 0; border-bottom: 1px solid var(--line); }
 section:last-child { border: 0; }
 .muted { color: var(--muted); font-size: 14px; }
@@ -55,6 +56,13 @@ caption { text-align: left; font-weight: 600; color: var(--ink); padding-bottom:
 th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { color: var(--muted); font-weight: 500; }
 .n { text-align: right; }
+#trail { margin-top: 28px; }
+#trail p { max-width: 75ch; }
+#chain { margin: 0; padding-left: 20px; }
+#chain li { margin-bottom: 10px; color: var(--ink); }
+#trail dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+#trail dd { margin: 0; color: var(--ink); }
+#trail code { display: block; font: 13px/1.5 'JetBrains Mono', ui-monospace, monospace; color: var(--text); overflow-wrap: anywhere; }
 .live-head { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; margin-bottom: 16px; }
 .live-head p { margin: 0; flex: 1 1 320px; color: var(--ink); }
 .charts { display: grid; gap: 20px; }

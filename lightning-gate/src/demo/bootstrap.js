@@ -41,7 +41,7 @@ async function connect(dir, host, macaroonFile) {
   return lnd;
 }
 
-/** Returns { gate, user, swarm }. `gate` holds lnd's invoice-only credentials: it can't spend. */
+/** Returns { gate, user, swarm, bitcoin }. `gate` holds lnd's invoice-only credentials: it can't spend. */
 export async function bootstrap({ bitcoindUrl, lndDir, onStep = () => {} }) {
   const bitcoin = bitcoindClient(bitcoindUrl);
   onStep('Starting a private Bitcoin network');
@@ -95,5 +95,5 @@ export async function bootstrap({ bitcoindUrl, lndDir, onStep = () => {} }) {
 
   // Keep blocks coming so the nodes stay synced while the demo is left running.
   setInterval(() => mine(1).catch(() => {}), 600_000).unref();
-  return { gate: await connect(lndDir, 'lnd-gate', 'invoice.macaroon'), user, swarm };
+  return { gate: await connect(lndDir, 'lnd-gate', 'invoice.macaroon'), user, swarm, bitcoin };
 }

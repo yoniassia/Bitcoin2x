@@ -69,6 +69,22 @@
       </table>
     </div>
     <p class="muted" id="cost" hidden></p>
+    <div id="trail" hidden>
+      <h3>What the attacker leaves behind</h3>
+      <p>A free attack leaves no money trail. To pay, the attacker first has to put bitcoin in a wallet, and that usually leaves one. These records come from this demo's own nodes.</p>
+      <div class="columns">
+        <div>
+          <h4>On the public blockchain, for good</h4>
+          <ol id="chain"></ol>
+          <p class="muted">On the real network anyone can read this. If the coins came from an exchange, it may also know who bought them. This demo has no exchange.</p>
+        </div>
+        <div>
+          <h4>In the platform's records, for the last bot payment</h4>
+          <dl id="record"></dl>
+          <p class="muted">Lightning payments are not on the blockchain, so the gate does not expose a payer's address. Linking a payment to a person takes an investigation, and careful attackers can hide their trail.</p>
+        </div>
+      </div>
+    </div>
   </section>
 
   <section aria-labelledby="h-live">
