@@ -1,0 +1,17 @@
+{
+  "name": "lightning-gate",
+  "version": "0.1.0",
+  "description": "API gate that asks for a small Lightning payment when traffic looks abusive. Dynamic pricing, free quotas, L402 headers. Zero dependencies. Test coins only.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "src/gate/index.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node src/demo/server.js",
+    "test": "node --test test/*.test.js",
+    "test:e2e": "node test/e2e.js"
+  }
+}
